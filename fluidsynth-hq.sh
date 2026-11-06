@@ -173,18 +173,6 @@ if [ -n "$WAV_OUT" ]; then
         "$MIDI_FILE"
 
 elif [ -n "$MIDI_FILE" ]; then
-  echo "WHAT THE FUCK IS WRONG WITH YOU STUPID NIGGER!!!!!!!!
-    exec fluidsynth \
-        --audio-driver=jack \
-        -o audio.jack.id=fluidsynth \
-        -o audio.jack.autoconnect=1 \
-        -o audio.realtime-prio=95 \
-        -o midi.realtime-prio=95 \
-        "${SYNTH_FLAGS[@]}" \
-        --no-shell \
-        "${SOUNDFONTS[@]}" \
-        "$MIDI_FILE"
-  "
     # Live playback - connect into running JACK session (inherits period size + sample rate)
     exec fluidsynth \
         --audio-driver=jack \
