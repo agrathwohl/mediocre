@@ -197,15 +197,17 @@ Create a MIX of different sizes - NOT all big shapes!
 - At LEAST ${Math.ceil(count * 0.2)} shapes should be SMALL (5x3 to 8x5)
 - Remaining shapes can be MEDIUM or LARGE
 - Use Nerd Font glyphs (       󰎈 󰎁  etc.) for compact, iconic shapes
-- Use emojis (✨🌟💫⭐🔥💧🌊🎵🎶🎼) for instant recognizable tiny elements
+- Use emojis (✨🌟💫⭐🔥💧🌊) for instant recognizable tiny elements
 - Mix character types: Unicode symbols (◆◇▲▼◀▶★☆●○■□), box drawing (╔╗╚╝║═), blocks (█▓▒░)
 
 🌟 CREATIVE DIRECTION:
 Create artistic, conceptual, and magical forms - NOT literal stick figures or simple human forms. Use abstract symbolism, flowing patterns, ethereal shapes, mystical symbols, energy manifestations, or conceptual representations of musical elements. Think surreal, dreamlike, and artistic rather than representational.
 
+Avoid cliché music imagery (note glyphs, staves) and do not recite chords or note names in descriptions. Draw from the piece's character and world instead.
+
 Examples by size:
 - TINY: Single glyphs/emojis (✨ 󰎈 ⭐), small pairs (◆◇), compact symbols
-- SMALL: Musical notes, energy bursts, flowing ribbons, abstract mini-dancers
+- SMALL: Energy bursts, flowing ribbons, abstract mini-dancers
 - MEDIUM: Swirling vortexes, fractal patterns, ethereal beings
 - LARGE: Cosmic shapes, complex energy manifestations, elaborate abstract forms
 
@@ -233,7 +235,7 @@ Generate all ${count} shapes with SIZE DIVERSITY now.`;
 function parseAsciiArtShapes(response) {
   const shapes = [];
   // Match both "SHAPE", "# SHAPE", and "## SHAPE" formats (markdown optional)
-  const shapePattern = /(?:##?)?\s*SHAPE\s+\d+\s*\nDescription:\s*(.+?)\s*\nIntensity:\s*([^\n]+)\s*\nArt:\s*\n```?\s*\n?([\s\S]+?)(?:\n```)?(?=\n(?:##?)?\s*SHAPE\s+\d+|$)/gi;
+  const shapePattern = /(?:##?)?\s*SHAPE\s+\d+\s*\nDescription:\s*(.+?)\s*\nIntensity:\s*([^\n]+)\s*\nArt:\s*\n(?:```?\s*\n)?([\s\S]+?)(?:\n```)?(?=\n(?:##?)?\s*SHAPE\s+\d+|$)/gi;
 
   let match;
   while ((match = shapePattern.exec(response)) !== null) {

@@ -300,6 +300,7 @@ CRITICAL RULES:
 - template MUST be from AVAILABLE TEMPLATES
 - Space events throughout ${metadata.duration}s duration
 - Align to onset times when appropriate
+- KEEP EVERY OBJECT MOVING: give each spawned object a chain of MOVE actions that covers its whole lifetime, with a new destination every 2-4 seconds. Put each MOVE in its own event whose trigger "at" is the time the previous move ends. Do not chain moves with delay. No object may sit still. Vary the paths: arcs, loops, zigzags, bounces, floating up and down.
 
 OBJECT LIFETIME COORDINATION:
 Your lifecycle decisions directly impact Agent 4b (operations agent) downstream:
@@ -369,7 +370,7 @@ SPAWNED OBJECT IDs: ${objectIds}
 
 DESCRIPTION: ${description}${formatLibrettoContext(libretto)}${onsetInfo}${backgroundInfo}
 
-Generate 15-40 operation events with THREE ACTION TYPES:
+Generate 50-80 operation events with THREE ACTION TYPES:
 
 MOVE (change position):
 {
@@ -894,18 +895,29 @@ export async function generateChoreographyMultiAgent(prompt, metadata, descripti
     // ========================================================================
     // AGENT 3: Background Events
     // ========================================================================
-    console.log(chalk.yellow('🌈 Agent 3: Generating background events...'));
+    if (options.ghostty) {
+      console.log(chalk.yellow('🌈 Agent 3: skipped, the Ghostty shader is the background'));
+      backgroundResult = {
+        backgroundEvents: [{
+          label: 'Ghostty shader is the background',
+          trigger: { type: 'time', at: 0 },
+          actions: [{ type: 'background', mode: 'disabled' }]
+        }]
+      };
+    } else {
+      console.log(chalk.yellow('🌈 Agent 3: Generating background events...'));
 
-    const { partialOutputStream: backgroundStream } = streamText({
-      model,
-      output: Output.object({ schema: buildBackgroundSchema() }),
-      prompt: buildBackgroundPrompt(metadataResult.metadata, librettoText, downloadedImages),
-      temperature: 0.7,
-      maxTokens: 8000
-    });
+      const { partialOutputStream: backgroundStream } = streamText({
+        model,
+        output: Output.object({ schema: buildBackgroundSchema() }),
+        prompt: buildBackgroundPrompt(metadataResult.metadata, librettoText, downloadedImages),
+        temperature: 0.7,
+        maxTokens: 8000
+      });
 
-    for await (const partial of backgroundStream) {
-      backgroundResult = partial;
+      for await (const partial of backgroundStream) {
+        backgroundResult = partial;
+      }
     }
 
     // SAVE AGENT 3 OUTPUT

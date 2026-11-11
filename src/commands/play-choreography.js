@@ -36,6 +36,7 @@ import { ChoreographyManager } from '../playback/choreography/choreography-manag
 import { RenderManager } from '../playback/rendering/render-manager.js';
 import { ColorSystem } from '../playback/core/color-system.js';
 import { ObjectPool } from '../playback/core/object-pool.js';
+import { findGhosttyPid, isStateFileIncluded, loadGhosttyPlan, createGhosttyController, GHOSTTY_INCLUDE_LINE } from '../utils/ghostty.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -246,7 +247,7 @@ async function startScreenRecording(audioFile, outputDir = './recordings') {
   const logFile = path.join(outputDir, `${audioBasename}-recording-${timestamp}.log`);
 
   // Detect audio device (default to pulse)
-  const audioDevice = 'default';
+  const audioDevice = 'default_output';
 
   console.log(chalk.blue(`\n🔴 Starting screen recording...`));
   console.log(chalk.gray(`   Output: ${recordingOutputFile}`));
@@ -254,12 +255,12 @@ async function startScreenRecording(audioFile, outputDir = './recordings') {
   const recorderArgs = [
     '-w', 'portal',            // Desktop portal (user selects window)
     '-f', '60',                // 60fps
-    '-k', 'h264',              // H.264 codec
-    '-bm', 'cbr',              // Constant bitrate mode
-    '-q', '25000',             // 25 Mbps
+    '-k', 'hevc',              // HEVC codec (NVENC)
+    '-bm', 'qp',               // Constant quality, no bitrate cap
+    '-q', 'ultra',             // Highest quality
     '-keyint', '60',           // Keyframe every 60 frames
     '-a', audioDevice,         // Audio device
-    '-ac', 'opus',             // Opus audio codec
+    '-ac', 'opus',             // Opus audio codec (this recorder disables FLAC)
     '-ab', '510',              // Audio bitrate 510kbps
     '-c', 'mkv',               // Matroska container
     '-o', recordingOutputFile  // Output file
@@ -318,6 +319,25 @@ async function startScreenRecording(audioFile, outputDir = './recordings') {
   return { process: recorderProcess, outputFile: recordingOutputFile };
 }
 
+function prepareGhostty(choreographyPath) {
+  const pid = findGhosttyPid();
+  if (!pid) {
+    console.log(chalk.yellow('   --ghostty ignored: this is not a Ghostty terminal'));
+    return null;
+  }
+  const planPath = choreographyPath.replace(/\.json$/, '.ghostty.json');
+  if (!fs.existsSync(planPath)) {
+    console.log(chalk.yellow(`   --ghostty ignored: ${planPath} not found (make it with generate-choreography --ghostty)`));
+    return null;
+  }
+  if (!isStateFileIncluded()) {
+    console.log(chalk.yellow(`   --ghostty ignored: add this line to your Ghostty config and reload it: ${GHOSTTY_INCLUDE_LINE}`));
+    return null;
+  }
+  console.log(chalk.green('👻 Ghostty shader sync on'));
+  return createGhosttyController(pid, loadGhosttyPlan(planPath));
+}
+
 /**
  * Play audio file with choreography visualization
  * @param {Object} options - Command options
@@ -335,7 +355,8 @@ export async function playChoreography(options) {
     osd = false, 
     noTitle = false, 
     noDescript = false,
-    record = false 
+    record = false,
+    ghostty = false
   } = options;
 
   // Validate audio file
@@ -460,6 +481,8 @@ export async function playChoreography(options) {
     }
   }
 
+  const ghosttyController = ghostty ? prepareGhostty(choreographyPath) : null;
+
   // Clear terminal and show title
   console.clear();
 
@@ -514,12 +537,15 @@ export async function playChoreography(options) {
 
     // Check if playback should end
     if (elapsed >= audioAnalysis.duration) {
+      ghosttyController?.stop();
       renderManager.clear();
       console.log(chalk.green('\n✓ Playback complete'));
       mpv.kill();
       if (recorderProcess) recorderProcess.kill();
       return;
     }
+
+    ghosttyController?.tick(elapsed);
 
     // Get current audio sample
     currentSampleIndex = Math.floor(elapsed * 30);
@@ -539,6 +565,7 @@ export async function playChoreography(options) {
   // Handle interrupt
   process.on('SIGINT', () => {
     console.log(chalk.yellow('\n\n⚠ Playback interrupted'));
+    ghosttyController?.stop();
     renderManager.clear();
     mpv.kill();
     if (recorderProcess) recorderProcess.kill();

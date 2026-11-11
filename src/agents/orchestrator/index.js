@@ -24,6 +24,82 @@ import fs from 'fs/promises';
 import path from 'path';
 import { buildSessionData } from '../../control/session-persistence.js';
 import { getAnthropic, getModel, supportsContextManagement } from '../../utils/llm-client.js';
+import { OUTPUT_TOKEN_LIMIT, SEGMENT_VOICE_BARS, MAX_SEGMENT_GROWTH, splitSegments, barCounts, secondsPerBar } from '../shared/segments.js';
+
+const segmentPlanSchema = z.object({
+  title: z.string(),
+  meter: z.string().describe('M: value for the piece, e.g. "4/4"'),
+  unitNoteLength: z.string().describe('L: value, e.g. "1/16"'),
+  key: z.string().describe('K: value, e.g. "C" or "Ebm"'),
+  voices: z.array(z.object({
+    id: z.string().describe('Voice id written after V:, e.g. "1" or "drums"'),
+    name: z.string(),
+    clef: z.enum(['treble', 'bass', 'alto', 'tenor', 'perc']),
+    role: z.string().describe('What this voice does across the piece'),
+  })),
+  segments: z.array(z.object({
+    name: z.string(),
+    bars: z.number().int().describe('Number of bars, the same in every voice'),
+    tempo: z.string().describe('Tempo at the start of the segment as a Q: value, e.g. "1/4=96"'),
+    brief: z.string().describe('What happens in this segment: material, which voices play, dynamics, and how it joins the segments before and after it'),
+  })),
+});
+
+/**
+ * Plan a composition as segments that each fit in one model response.
+ * The composition agent then writes the segments in order, each call continuing from the music before it.
+ */
+export async function planSegments(options) {
+  const anthropic = getAnthropic();
+  const { genre, classicalGenre, modernGenre, style = 'standard', genreResearch = null, drumPrescription = null, userInstructions = '', instruments = '', solo = false } = options;
+
+  const prompt = `You plan a ${genre} composition (${classicalGenre} × ${modernGenre}, style: ${style}). The composition agent writes it from your plan, one segment per call.
+${ADVENTUROUSNESS_MANDATE}
+${userInstructions ? `## ⚠️ HARD REQUIREMENTS — NON-NEGOTIABLE\n${userInstructions}\n` : ''}${genreResearch ? `## GENRE RESEARCH\n${genreResearch}\n` : ''}${drumPrescription ? `## DRUM KIT\nThe piece has one percussion voice (clef perc) for this kit: ${drumPrescription.drumKit.map((d) => d.name).join(', ')}.\n` : '## DRUMS\nNo drum kit voice (no clef perc). Pitched percussion goes on melodic voices.\n'}${instruments ? `## REQUIRED INSTRUMENTS\n${instruments}\n` : ''}${solo ? 'Include a dedicated solo section for the lead instrument.\n' : ''}
+## LIMITS — WHY YOU PLAN IN SEGMENTS
+- One model response holds at most ${OUTPUT_TOKEN_LIMIT} output tokens, thinking included. A long score does not fit in one response.
+- The composition agent writes one segment per call, in your order. Each call gets your whole plan and all the music written before it, so the music continues across segment boundaries.
+- Each segment: bars × number of voices ≤ ${SEGMENT_VOICE_BARS}. For example, 8 voices → at most ${Math.floor(SEGMENT_VOICE_BARS / 8)} bars, 12 voices → at most ${Math.floor(SEGMENT_VOICE_BARS / 12)} bars.
+- Plan as many segments as the target length needs. Seconds in a segment = bars × beats per bar × 60 / BPM. The segments must add up to the target length.
+- A long section can span several segments; the brief of each part says where it is inside the section.
+
+## YOUR TASK
+Decide the title, meter, unit note length, key, the voice roster (every voice plays in every segment, with rests where it is silent), and the segments in performance order.`;
+
+  const { output: plan } = await generateText({
+    model: anthropic(getModel('claude-opus-5-5')),
+    output: Output.object({ schema: segmentPlanSchema }),
+    prompt,
+  });
+
+  if (!plan?.voices?.length || !plan?.segments?.length || plan.segments.some((s) => !(s.bars >= 1))) {
+    throw new Error(`Segment planner returned an unusable plan: ${JSON.stringify(plan)}`);
+  }
+
+  const maxBars = Math.max(1, Math.floor(SEGMENT_VOICE_BARS / plan.voices.length));
+  plan.segments = plan.segments.flatMap((s) => {
+    const parts = Math.ceil(s.bars / maxBars);
+    if (parts === 1) return [s];
+    console.warn(`⚠️ Segment "${s.name}" has ${s.bars} bars × ${plan.voices.length} voices, over the ${SEGMENT_VOICE_BARS} voice-bar limit: split into ${parts} parts`);
+    return Array.from({ length: parts }, (_, i) => ({
+      ...s,
+      name: `${s.name} (part ${i + 1}/${parts})`,
+      bars: Math.floor(s.bars / parts) + (i < s.bars % parts ? 1 : 0),
+      brief: `${s.brief}\nThis is part ${i + 1} of ${parts} of this section.`,
+    }));
+  });
+
+  let totalSeconds = 0;
+  console.log(`\n🗺️ Segment plan: "${plan.title}" — ${plan.voices.length} voices, ${plan.segments.length} segments, M:${plan.meter} L:${plan.unitNoteLength} K:${plan.key}`);
+  console.log(`   Voices: ${plan.voices.map((v) => `${v.id} ${v.name}`).join(' | ')}`);
+  plan.segments.forEach((s, i) => {
+    const seconds = s.bars * secondsPerBar(plan.meter, s.tempo);
+    totalSeconds += seconds;
+    console.log(`   ${i + 1}. ${s.name} — ${s.bars} bars at ${s.tempo} (${Number.isNaN(seconds) ? 'unknown length' : `${seconds.toFixed(0)}s`})`);
+  });
+  console.log(`   Planned length: ${Number.isNaN(totalSeconds) ? 'unknown (a tempo did not parse)' : `${(totalSeconds / 60).toFixed(1)} min`}`);
+  return plan;
+}
 
 /**
  * Orchestrator decision schema
@@ -38,6 +114,9 @@ const orchestratorDecisionSchema = z.object({
 
   directive: z.string()
     .describe('Specific instructions for the agent. Always provide even when action is "done".'),
+
+  segments: z.array(z.number().int())
+    .describe('Segment numbers the agent works on, in order. Empty array = every segment.'),
 
   expectedImprovement: z.string()
     .describe('What improvement this should achieve. Always provide even when action is "done".'),
@@ -122,6 +201,8 @@ ${context.musicalContextSummary}
 - Classical: ${genres.classical}
 - Modern: ${genres.modern}
 - Hybrid: ${genres.hybrid}
+
+${segmentLimitsSection(currentAbc)}
 
 ## WORK HISTORY (${workHistory.length} iterations so far)
 ${context.workHistorySummary}
@@ -254,7 +335,7 @@ ${iteration >= maxIterations - 1 ? `
         prev.expected = partial.expectedImprovement;
       }
     }
-    process.stdout.write('\n');
+    process.stdout.write(`\n   Segments: ${decision.segments?.length ? decision.segments.join(', ') : 'all'}\n`);
 
     // Validate decision
     if (decision.action === 'invoke' && (!decision.agent || !decision.directive)) {
@@ -268,6 +349,7 @@ ${iteration >= maxIterations - 1 ? `
       decision.action = 'invoke';
       decision.agent = 'composition';
       decision.directive = `Fix ${abc2midiErrors.length} abc2midi hard error(s) that are causing corrupted/truncated MIDI output. Errors: ${abc2midiErrors.slice(0, 10).join('; ')}`;
+      decision.segments = segmentsForErrors(currentAbc, abc2midiErrors);
       decision.expectedImprovement = 'Eliminate abc2midi errors so MIDI output is valid and complete';
     }
 
@@ -284,6 +366,7 @@ ${iteration >= maxIterations - 1 ? `
       console.log(`⚠️  Duration gate override: forcing composition agent (was: ${decision.agent})`);
       decision.agent = 'composition';
       decision.directive = expansionDirective;
+      decision.segments = [];
       decision.expectedImprovement = 'Expand composition to meet duration requirements before post-processing';
     }
 
@@ -370,6 +453,8 @@ ${context.musicalContextSummary}
 - Modern: ${genres.modern}
 - Hybrid: ${genres.hybrid}
 
+${segmentLimitsSection(currentAbc)}
+
 ## WORK HISTORY (${workHistory.length} iterations so far)
 ${context.workHistorySummary}
 
@@ -441,6 +526,7 @@ This is the first iteration. Read the composition with read_abc_file first, then
     if (decision.reasoning) process.stdout.write(`   Reasoning: ${decision.reasoning}\n`);
     if (decision.directive) process.stdout.write(`   Directive: ${decision.directive}\n`);
     if (decision.expectedImprovement) process.stdout.write(`   Expected: ${decision.expectedImprovement}\n`);
+    process.stdout.write(`   Segments: ${decision.segments?.length ? decision.segments.join(', ') : 'all'}\n`);
 
     if (decision.action === 'invoke' && (!decision.agent || !decision.directive)) {
       throw new Error('Orchestrator returned "invoke" without agent or directive');
@@ -452,6 +538,7 @@ This is the first iteration. Read the composition with read_abc_file first, then
       decision.action = 'invoke';
       decision.agent = 'composition';
       decision.directive = `Fix ${abc2midiErrors.length} abc2midi hard error(s). Errors: ${abc2midiErrors.slice(0, 10).join('; ')}`;
+      decision.segments = segmentsForErrors(currentAbc, abc2midiErrors);
       decision.expectedImprovement = 'Eliminate abc2midi errors so MIDI output is valid and complete';
     }
 
@@ -466,6 +553,7 @@ This is the first iteration. Read the composition with read_abc_file first, then
       console.log(`⚠️  Duration gate override: forcing composition agent (was: ${decision.agent})`);
       decision.agent = 'composition';
       decision.directive = expansionDirective;
+      decision.segments = [];
       decision.expectedImprovement = 'Expand composition to meet duration requirements before post-processing';
     }
 
@@ -475,6 +563,41 @@ This is the first iteration. Read the composition with read_abc_file first, then
     console.error('Orchestrator agent error (enhance):', error.message);
     throw error;
   }
+}
+
+// Line numbers match abc2midi's "line-char L-C" because the score on disk is the joined segments.
+function segmentTable(abc) {
+  const { header, segments } = splitSegments(abc);
+  let line = header ? header.split('\n').length + 1 : 1;
+  return segments.map((s, i) => {
+    const counts = [...barCounts(header, s.text).values()];
+    const firstLine = line;
+    line += s.text.split('\n').length;
+    return { num: i + 1, name: s.name, firstLine, lastLine: line - 1, bars: Math.max(0, ...counts), voices: counts.length };
+  });
+}
+
+function segmentLimitsSection(abc) {
+  const rows = segmentTable(abc);
+  const growCap = (r) => Math.max(r.bars, Math.floor((SEGMENT_VOICE_BARS * MAX_SEGMENT_GROWTH) / Math.max(1, r.voices)));
+  return `## SEGMENTS AND LIMITS
+One model response holds at most ${OUTPUT_TOKEN_LIMIT} output tokens, thinking included, so no agent rewrites the whole score in one response.
+- The composition and ornamentation agents rewrite one segment per call, in order. The midi-expression agent edits one segment per round. Every call sees the whole current score.
+- Put the segment numbers the agent works on in "segments" ([] = every segment). Choose only the segments your directive needs; every segment costs one call.
+- A rewritten segment can grow only up to the "max bars" below. To lengthen the piece, lengthen several segments.
+${rows.map((r) => `${r.num}. ${r.name} — lines ${r.firstLine}-${r.lastLine}, ${r.bars} bars × ${r.voices} voices, max ${growCap(r)} bars`).join('\n')}`;
+}
+
+function segmentsForErrors(abc, errors) {
+  const rows = segmentTable(abc);
+  const nums = new Set();
+  for (const e of errors) {
+    const m = e.match(/line-char (\d+)-/);
+    if (!m) return [];
+    const row = rows.findLast((r) => r.firstLine <= Number(m[1])) || rows[0];
+    nums.add(row.num);
+  }
+  return [...nums].sort((a, b) => a - b);
 }
 
 /**
@@ -646,6 +769,7 @@ export async function orchestratePostProcessing(options) {
           newAbc = await modifyMusicWithAgent({
             currentAbc,
             modificationDirective: decision.directive,
+            segments: decision.segments,
             qaFeedback: lastQaResult,
             genre: genres.hybrid,
             classicalGenre: genres.classical,
@@ -659,12 +783,14 @@ export async function orchestratePostProcessing(options) {
           newAbc = await addOrnamentation({
             abc: currentAbc,
             directive: decision.directive,
+            segments: decision.segments,
             customSystemPrompt,
           });
         } else if (decision.agent === 'midi-expression') {
           newAbc = await addMidiExpression({
             abc: currentAbc,
             directive: decision.directive,
+            segments: decision.segments,
             customSystemPrompt,
           });
         } else {
@@ -746,6 +872,7 @@ export async function orchestratePostProcessing(options) {
           action: decision.action,
           agent: decision.agent,
           directive: decision.directive,
+          segments: decision.segments,
           expectedImprovement: decision.expectedImprovement,
           reasoning: decision.reasoning,
         },

@@ -24,6 +24,8 @@ import { TriggerEvaluator } from './trigger-evaluator.js';
 import { TimelineProcessor } from './timeline-processor.js';
 import { ActionExecutor } from './action-executors.js';
 import { ObjectPool } from '../core/object-pool.js';
+import { PhysicsEngine } from '../physics/physics-engine.js';
+import { MotionController } from '../physics/motion-controller.js';
 
 /**
  * Default object pool capacity
@@ -75,6 +77,9 @@ export class ChoreographyManager {
 
     // Initialize object pool
     this.objectPool = new ObjectPool(maxObjects);
+
+    this.physics = new PhysicsEngine();
+    this.motion = new MotionController();
 
     // Store render manager reference
     this.renderManager = renderManager;
@@ -177,6 +182,10 @@ export class ChoreographyManager {
       (action) => this.actionExecutor.executeBackground(action)
     );
 
+    for (const obj of this.objectPool.getAllObjects()) {
+      this.stepMotion(obj, deltaTime, audioData.velocity || 0);
+    }
+
     // Update statistics
     this.stats.eventsExecuted += timelineResult.executedCount + backgroundResult.executedCount;
     this.stats.objectsSpawned = this.objectPool.getObjectCount();
@@ -192,8 +201,33 @@ export class ChoreographyManager {
   }
 
   /**
+   * Moves one object for this frame: timed moves, circular and path motion run on time;
+   * velocity drift and rotation follow the audio velocity.
+   *
+   * @param {Object} obj - Object to move
+   * @param {number} deltaTime - Seconds since the last frame
+   * @param {number} audioVelocity - Audio velocity (0.0 to 1.0)
+   */
+  stepMotion(obj, deltaTime, audioVelocity) {
+    const move = obj.moveAnimation;
+    if (move) {
+      move.elapsed += deltaTime;
+      const t = Math.min(1, move.elapsed / move.duration);
+      const eased = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+      obj.x = move.startX + (move.targetX - move.startX) * eased;
+      obj.y = move.startY + (move.targetY - move.startY) * eased;
+      if (t === 1) delete obj.moveAnimation;
+    }
+    this.motion.applyCircularMotion(obj, deltaTime, undefined, undefined, process.stdout.columns || 80, process.stdout.rows || 24);
+    this.motion.applyPathAnimation(obj, deltaTime);
+    this.physics.applyFriction(obj, deltaTime);
+    this.physics.updatePosition(obj, deltaTime, audioVelocity);
+    this.physics.updateRotation(obj, deltaTime, audioVelocity);
+  }
+
+  /**
    * Gets the current playback state
-   * 
+   *
    * @returns {Object} Current state
    */
   getState() {

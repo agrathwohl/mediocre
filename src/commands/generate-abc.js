@@ -16,7 +16,7 @@ import { generateMusicWithAgent } from '../agents/composition/index.js';
 import { researchGenresForComposition } from '../agents/genre-research/index.js';
 import { ensureUniqueTitleWithAgent } from '../agents/title/index.js';
 import { loadCompositionContext } from '../utils/orchestrator-context.js';
-import { orchestratePostProcessing } from '../agents/orchestrator/index.js';
+import { orchestratePostProcessing, planSegments } from '../agents/orchestrator/index.js';
 import { arrangeSoundfontsAndGenerateConfig } from '../agents/timidity-config/index.js';
 import { GateController } from '../control/gate-controller.js';
 import { selectDrumKit } from '../agents/drum-arranger/index.js';
@@ -323,6 +323,8 @@ Compose ONLY this movement as a complete standalone ABC piece; it is rendered as
             drumPrescription: sharedDrums,
             userInstructions: mvtUserInstructions,
           };
+          agentArgs.segmentPlan = await planSegments(agentArgs);
+          await logStep('segment_plan', { movement: m.number, voices: agentArgs.segmentPlan.voices.length, segments: agentArgs.segmentPlan.segments.length });
 
           let mvtAbc;
           try {
@@ -551,6 +553,8 @@ ${mvtDescription.analysis}`;
             drumPrescription,
             userInstructions,
           };
+          agentArgs.segmentPlan = await planSegments(agentArgs);
+          await logStep('segment_plan', { voices: agentArgs.segmentPlan.voices.length, segments: agentArgs.segmentPlan.segments.length });
           // Retry once on SIGSEGV — a fresh generation often avoids whatever caused the crash
           try {
             abcNotation = await generateMusicWithAgent(agentArgs);

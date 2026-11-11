@@ -10,6 +10,7 @@ import asciiArtManager from '../utils/ascii-art-manager.js';
 import { createOnsetQueryTool, getOnsetStatistics } from '../utils/onset-query-tool.js';
 import { repairJSONEscapes, parseTemplatesField } from '../utils/json-repair.js';
 import { generateChoreographyMultiAgent } from './generate-choreography-multi-agent.js';
+import { generateGhosttyShader } from './generate-ghostty-shader.js';
 import {
   evaluateChoreographyDensity,
   generateImprovementStrategy,
@@ -1070,7 +1071,7 @@ export async function generateChoreographyNew(options) {
     console.log(chalk.cyan('🎭 Generating Choreography (Schema v1.1)...\n'));
 
     // Load description and metadata using helper functions
-    const description = await loadDescription(options);
+    let description = await loadDescription(options);
     const metadata = await loadAndParseMetadata(options);
 
     // Load ASCII art shapes
@@ -1336,9 +1337,15 @@ export async function generateChoreographyNew(options) {
       mode = 'initial';
       console.log(chalk.yellow('🎬 No existing choreography found - creating initial version...\n'));
 
+      outputPath = path.join(outputDir, `${abcBasename}-choreography.v1.1.json`);
+
+      if (options.ghostty) {
+        const { summary } = await generateGhosttyShader({ metadata, description, abcPath: options.abc, outputPath });
+        description += `\n\n${summary}`;
+      }
+
       // Build choreography prompt
       const prompt = buildChoreographyPromptV1_1(description, metadata, asciiShapes);
-      outputPath = path.join(outputDir, `${abcBasename}-choreography.v1.1.json`);
 
       // Generate using sequential expansion with fallbacks
       const onsetCachePath = options.abc ?
@@ -1359,6 +1366,10 @@ export async function generateChoreographyNew(options) {
     // Write choreography to file
     await fs.writeFile(outputPath, JSON.stringify(choreography, null, 2));
     console.log(chalk.green(`✅ Choreography saved: ${outputPath}\n`));
+
+    if (options.ghostty && mode !== 'initial') {
+      console.log(chalk.yellow('⚠️  --ghostty only applies when a new choreography is created; skipped for this improvement run\n'));
+    }
 
     // Optionally validate against schema
     if (options.validate) {

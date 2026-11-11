@@ -1,6 +1,6 @@
 
 function savePartialOutput(error) {
-  writeFailure('composition-object', { error: error.message, stack: error.stack, finishReason: error.finishReason, usage: error.usage, text: error.text });
+  writeFailure('composition', { error: error.message, stack: error.stack, finishReason: error.finishReason, usage: error.usage, text: error.text, partialAbc: error.abcNotation });
 }
 
 /**
@@ -18,8 +18,9 @@ import { createStepLogger, logCallEnd, writeFailure } from '../shared/utils.js';
 import { validateAbcNotation, cleanAbcNotation } from '../../utils/claude.js';
 import { ABC2MIDI_REFERENCE } from '../shared/abc2midi-reference.js';
 import { formatDrumKitForPrompt } from '../drum-arranger/gm-percussion-reference.js';
-import { getAnthropic, getModel, supportsContextManagement, getAbc2midiBinary } from '../../utils/llm-client.js';
+import { getAnthropic, getModel, getAbc2midiBinary } from '../../utils/llm-client.js';
 import { FORK_DIRECTIVES_REFERENCE } from '../shared/fork-directives-reference.js';
+import { SEGMENT_VOICE_BARS, MAX_SEGMENT_GROWTH, splitSegments, joinSegments, barCounts, pickSegments, segmentedPrompt } from '../shared/segments.js';
 
 /**
  * Assemble structured ABC notation into proper format
@@ -524,7 +525,7 @@ ${exampleNotes.map(m => `    %%MIDI drummap ${m.abcNote} ${m.gm}`).join('\n')}
   }
 
   return `You are a music composer specializing in fusion genres.
-Output ONLY valid ABC notation — no markdown fences, no explanatory text, no reasoning, nothing before X:1.
+Output ONLY valid ABC notation — no markdown fences, no explanatory text, no reasoning, nothing before the first ABC line.
 ${ADVENTUROUSNESS_MANDATE}
 
 MUSICOLOGICAL PRINCIPLES:
@@ -562,12 +563,154 @@ ${EXPRESSIVE_ABC_GUIDE}
 - Lyrics: add w: lines immediately under a voice's music line. Voice grouping: add a %%score directive in the header (after K:).`;
 }
 
+const TIMING_WARNING = /time units/;
+
+function stripFences(text) {
+  return text.replace(/^```[^\n]*\n?/gm, '').replace(/^```$/gm, '').trim();
+}
+
+function formatSegmentPlan(plan) {
+  return `Title: ${plan.title} | M:${plan.meter} | L:${plan.unitNoteLength} | K:${plan.key}
+Voices, in this order and with these ids, in every segment:
+${plan.voices.map((v) => `  [V:${v.id}] ${v.name} (clef=${v.clef}) — ${v.role}`).join('\n')}
+Segments:
+${plan.segments.map((s, i) => `  ${i + 1}. ${s.name} — ${s.bars} bars, starts at Q:${s.tempo}\n     ${s.brief}`).join('\n')}`;
+}
+
+// Object mode: one structured segment as ABC. Segment 1 carries the headers, global directives and voice declarations.
+function assembleSegment(output, { segNum, segName, withHeader, allowedDrumNumbers }) {
+  const marker = `% SEGMENT ${segNum}: ${segName}`;
+  if (segNum === 1) {
+    const abc = assembleAbcNotation(output, { allowedDrumNumbers });
+    const at = abc.search(/^\[V:/m);
+    const marked = at === -1 ? `${abc}\n${marker}` : `${abc.slice(0, at)}${marker}\n${abc.slice(at)}`;
+    return withHeader ? marked : marked.slice(marked.indexOf(marker));
+  }
+  const lines = [marker];
+  for (const voice of output.voices) {
+    lines.push(`[V:${voice.id}]`);
+    if (voice.midiProgram !== undefined) lines.push(`%%MIDI program ${voice.midiProgram}`);
+    for (const dir of voice.forkDirectives || []) lines.push(`%%${dir}`);
+    lines.push(Array.isArray(voice.notes) ? voice.notes.join('\n') : voice.notes);
+    for (const w of voice.lyrics || []) lines.push(`w:${w}`);
+  }
+  return lines.join('\n');
+}
+
+async function callSegmentModel({ label, system, messages, objectMode, drumMapTable, allowedDrumNumbers, segNum, segName, withHeader }) {
+  if (objectMode) {
+    const agent = createCompositionAgent({ drumMapTable });
+    const objectStream = await agent.stream({ messages, onStepFinish: createStepLogger(`${label}[object]`) });
+    return assembleSegment(await objectStream.output, { segNum, segName, withHeader, allowedDrumNumbers });
+  }
+  const anthropic = getAnthropic();
+  const startedAt = Date.now();
+  const result = streamText({
+    model: anthropic(getModel('claude-opus-5-5'), { cacheControl: { type: 'ephemeral' } }),
+    system,
+    messages,
+  });
+  let text = '';
+  for await (const delta of result.textStream) {
+    process.stdout.write(delta);
+    text += delta;
+  }
+  process.stdout.write('\n');
+  await logCallEnd(`${label}[text]`, result, startedAt, true);
+  return enforcePercVoiceNotes(stripFences(text));
+}
+
+// One segment: one model call, then a check of its bar counts and of the abc2midi errors and bar-length warnings
+// it adds to the score before it. Problems get one correction call that lists them. Voices with different bar
+// counts would put every later segment out of sync, so if they remain the run stops.
+async function writeSegment(opts) {
+  const { label, messages, header, before, segNum, segName, withHeader, expectBars = null, maxBars = null } = opts;
+
+  const run = async (msgs) => {
+    let out = cleanAbcNotation(await callSegmentModel({ ...opts, messages: msgs }));
+    if (!withHeader) {
+      const at = out.search(/^% SEGMENT \d+:/m);
+      if (at > 0) out = out.slice(at);
+      return { header, text: out };
+    }
+    const split = splitSegments(out);
+    return { header: split.header, text: split.segments.map((s) => s.text).join('\n') };
+  };
+
+  const inspect = async (result) => {
+    const counts = barCounts(result.header, result.text);
+    const values = [...counts.values()];
+    const barProblems = [];
+    if (values.length === 0) barProblems.push('The segment has no voice blocks ([V:id] lines).');
+    else if (new Set(values).size > 1) barProblems.push(`Voices have different bar counts (${[...counts].map(([id, n]) => `V:${id}=${n}`).join(', ')}). Every voice must have the same number of bars.`);
+    const otherProblems = [];
+    if (expectBars && values.some((n) => n !== expectBars)) otherProblems.push(`The plan gives this segment ${expectBars} bars in every voice.`);
+    if (maxBars && Math.max(...values) > maxBars) otherProblems.push(`The segment has ${Math.max(...values)} bars; the limit is ${maxBars}.`);
+    const known = await validateAbcNotation(joinSegments(result.header, before));
+    const now = await validateAbcNotation(joinSegments(result.header, [...before, { text: result.text }]));
+    const seen = new Set([...known.issues, ...known.warnings]);
+    for (const e of now.issues) if (!seen.has(e)) otherProblems.push(`abc2midi error: ${e}`);
+    for (const w of now.warnings) if (TIMING_WARNING.test(w) && !seen.has(w)) otherProblems.push(`abc2midi warning: ${w}`);
+    return { counts, barProblems, otherProblems, crashed: isAbcCrash(now.issues) && !isAbcCrash(known.issues) };
+  };
+
+  let result = await run(messages);
+  let found = await inspect(result);
+  const problems = [...found.barProblems, ...found.otherProblems];
+  if (problems.length > 0) {
+    const startLine = joinSegments(result.header, before).split('\n').length + 1;
+    console.warn(`⚠️ ${label}: ${problems.length} problem(s) — one correction call:\n${problems.map((p) => `   - ${p}`).join('\n')}`);
+    const fix = `## YOUR OUTPUT FOR THIS SEGMENT HAD PROBLEMS
+Line numbers count from the top of the score; this segment starts at line ${startLine}.
+${problems.map((p) => `- ${p}`).join('\n')}
+
+Your output was:
+\`\`\`
+${withHeader ? joinSegments(result.header, [{ text: result.text }]) : result.text}
+\`\`\`
+Output the corrected segment ${segNum} in full, in the same format.`;
+    result = await run([{ role: 'user', content: [...messages[0].content, { type: 'text', text: fix }] }]);
+    found = await inspect(result);
+  }
+  if (found.crashed) throw new Error(`abc2midi crashed (SIGSEGV/SIGABRT) on segment ${segNum} "${segName}"`);
+  if (found.barProblems.length > 0) throw new Error(`Segment ${segNum} "${segName}": ${found.barProblems.join(' ')}`);
+  for (const p of found.otherProblems) console.warn(`   ⚠️ segment ${segNum} still has: ${p}`);
+  console.log(`✅ Segment ${segNum} "${segName}": ${[...found.counts.values()][0]} bars × ${found.counts.size} voices`);
+  return result;
+}
+
+function composeTask(plan, k, objectMode) {
+  const seg = plan.segments[k - 1];
+  const n = plan.segments.length;
+  const count = `exactly ${seg.bars} bars in every voice (a multi-bar rest Zn counts as n bars)`;
+  if (objectMode) {
+    return `## YOUR TASK: SEGMENT ${k} OF ${n} — "${seg.name}"
+Fill the structured output with segment ${k} only: the plan's voices in the plan's order with the plan's ids, each with ${count}.
+${k === 1
+    ? `Use title "${plan.title}", meter ${plan.meter}, default note length ${plan.unitNoteLength}, key ${plan.key}, tempo ${seg.tempo}. Global directives (drummap etc.) go in midiExtensions.`
+    : `Header fields and midiExtensions are ignored after segment 1 (fill them with the plan values); settings from earlier segments stay in force. New per-voice directives go in forkDirectives. If the tempo changes to ${seg.tempo}, start the first voice's first measure with [Q:${seg.tempo}].`}
+Do not call validate_abc: the code checks each segment against the score so far.`;
+  }
+  return `## YOUR TASK: SEGMENT ${k} OF ${n} — "${seg.name}"
+Write ONLY segment ${k}, with ${count}. Output, in this order:
+${k === 1
+    ? `1. The headers X:1, T:${plan.title}, M:${plan.meter}, L:${plan.unitNoteLength}, Q:${seg.tempo}, K:${plan.key} (and %%score if you group voices).
+2. The line: % SEGMENT 1: ${seg.name}
+3. For each voice, in the plan's order: its [V:id name="..." clef=...] line, its %%MIDI program line (the percussion voice gets %%MIDI channel 10 and its %%MIDI drummap lines), then its ${seg.bars} bars.`
+    : `1. The line: % SEGMENT ${k}: ${seg.name}
+2. For each voice, in the plan's order: a bare [V:id] line, then its ${seg.bars} bars. Do not repeat headers, voice names, programs or drummaps; they stay in force from earlier segments. Add %% directives only where something changes.
+If the tempo changes to ${seg.tempo}, start the first voice's first bar with [Q:${seg.tempo}].`}
+Continue ties, phrases and dynamics from the score so far, and end where the next segment can pick up.
+NO blank lines. Output only ABC: no fences, no commentary.`;
+}
+
 /**
- * Generate ABC notation using the composition agent
+ * Generate ABC notation with the composition agent, one segment per call, from the orchestrator's segment plan.
  * @param {Object} options - Generation options
  * @param {string} options.genre - Full genre name (e.g., "baroque_x_synthwave")
  * @param {string} options.classicalGenre - Classical component
  * @param {string} options.modernGenre - Modern component
+ * @param {Object} options.segmentPlan - From planSegments() in the orchestrator
  * @param {string} [options.style] - Style descriptor
  * @param {boolean} [options.objectMode=false] - Use structured object output (default: text mode)
  * @param {boolean} [options.solo] - Include solo section
@@ -577,7 +720,6 @@ ${EXPRESSIVE_ABC_GUIDE}
  * @returns {Promise<string>} Generated ABC notation
  */
 export async function generateMusicWithAgent(options) {
-  const anthropic = getAnthropic();
   const {
     genre,
     classicalGenre,
@@ -591,11 +733,16 @@ export async function generateMusicWithAgent(options) {
     genreResearch = null,
     drumPrescription = null,
     userInstructions = '',
+    segmentPlan = null,
   } = options;
+  if (!segmentPlan) throw new Error('generateMusicWithAgent needs options.segmentPlan from planSegments()');
 
   // Build drum constraints from drum arranger's selection
   const drumMapTable = drumPrescription
     ? buildDrumMapTable(drumPrescription.drumKit)
+    : null;
+  const allowedDrumNumbers = drumPrescription
+    ? new Set(drumPrescription.drumKit.map(s => s.gm))
     : null;
 
   const drumKitSection = drumPrescription
@@ -611,8 +758,8 @@ export async function generateMusicWithAgent(options) {
     ? `\n## ⚠️ HARD REQUIREMENTS — NON-NEGOTIABLE\nThe following requirements OVERRIDE all other considerations. You MUST comply fully:\n${userInstructions}\nDo NOT deviate from these requirements for any reason.\n`
     : '';
 
-  // Build comprehensive user prompt with all requirements
-  const userPrompt = `Generate a ${genre} composition that fuses ${classicalGenre} and ${modernGenre}.
+  const brief = `Generate a ${genre} composition that fuses ${classicalGenre} and ${modernGenre}.
+The orchestrator planned it as segments. You write one segment per call, continuing the score so far.
 ${instructionsBlock}${genreResearch ? `## GENRE RESEARCH (read this first — it determines what you MUST include)
 ${genreResearch}
 ` : ''}${drumKitSection}${drumMapSection}Style: ${style}
@@ -633,154 +780,48 @@ Guidelines:
    Follow the MIXTURE STRATEGY from the genre research. Your structural decisions (form, voice assignment, sectional organization, harmonic trajectory) should all serve this strategy. Do not simply alternate genres or layer them arbitrarily — commit to the recommended approach and make it audible in the structure.
 
 4. Technical requirements:
-   - SUBSTANTIAL LENGTH: Target at least 4-5 minutes of music. At 120 BPM in 4/4 this means approximately 120+ measures per voice. DO NOT write a short sketch — write a complete, developed work.
-   - Include multiple distinct sections: introduction, at least two developmental sections, climax, and resolution/coda
-   - Complete structure with development and conclusion
    - Use appropriate time signatures, key signatures, and tempos
    - Include articulations, dynamics, and musical notations
 ${solo ? '   - Include a dedicated solo section for the lead instrument, clearly marked\n' : ''}${recordLabel ? `   - Style to sound like it was released on "${recordLabel}"\n` : ''}${producer ? `   - Style as if produced by ${producer}, with noticeable production characteristics\n` : ''}${instruments ? `   - MUST include these instruments: ${instruments}\n   - Use appropriate MIDI program numbers for each instrument\n` : ''}
-Generate complete ABC notation with:
-- Unique title (T:)
-- Proper headers (X:, M:, L:, K:)
-- Multi-voice arrangement if appropriate
-- MIDI program assignments (%%MIDI program)
-- Authentic genre fusion in both harmony and melody
+## THE PLAN
+${formatSegmentPlan(segmentPlan)}`;
 
-Remember: NO BLANK LINES between voice sections or elements!`;
-
+  const system = buildTextModeSystemPrompt(drumMapTable);
+  const total = segmentPlan.segments.length;
+  let header = '';
+  const segments = [];
   try {
-    let abcNotation;
-
-    if (objectMode) {
-      // Create agent with dynamic drum constraints
-      const agent = createCompositionAgent({ drumMapTable });
-      const objectStream = await agent.stream({
-        prompt: userPrompt,
-        onStepFinish: createStepLogger('CompositionAgent[object]'),
+    for (let k = 1; k <= total; k++) {
+      const seg = segmentPlan.segments[k - 1];
+      console.log(`\n✍️ Composing segment ${k}/${total}: ${seg.name} (${seg.bars} bars)`);
+      const result = await writeSegment({
+        label: `CompositionAgent[segment ${k}/${total}]`,
+        system,
+        messages: segmentedPrompt({
+          lead: brief,
+          scoreTitle: '## THE SCORE SO FAR (ABC, one block per segment)',
+          header,
+          segments,
+          cacheThrough: segments.length,
+          tail: composeTask(segmentPlan, k, objectMode),
+        }),
+        objectMode,
+        drumMapTable,
+        allowedDrumNumbers,
+        header,
+        before: [...segments],
+        segNum: k,
+        segName: seg.name,
+        withHeader: k === 1,
+        expectBars: seg.bars,
       });
-      const output = await objectStream.output;
-      const allowedDrumNumbers = drumPrescription
-        ? new Set(drumPrescription.drumKit.map(s => s.gm))
-        : null;
-      abcNotation = assembleAbcNotation(output, { allowedDrumNumbers });
-      console.log(`✅ Composition generated [object]: ${output.title} (${output.voices.length} voice(s))`);
-    } else {
-      const startedAt = Date.now();
-      const result = streamText({
-        model: anthropic(getModel('claude-opus-5-5'), { cacheControl: { type: 'ephemeral' } }),
-        system: buildTextModeSystemPrompt(drumMapTable),
-        prompt: userPrompt,
-        providerOptions: {
-          anthropic: {
-            ...(supportsContextManagement() && {
-              contextManagement: {
-                edits: [
-                  {
-                    type: 'clear_tool_uses_20250919',
-                    trigger: { type: 'input_tokens', value: 20000 },
-                    keep: { type: 'tool_uses', value: 2 },
-                    clearToolInputs: true,
-                  },
-                ],
-              },
-            }),
-          },
-        },
-      });
-      let text = '';
-      for await (const delta of result.textStream) {
-        process.stdout.write(delta);
-        text += delta;
-      }
-      process.stdout.write('\n');
-      await logCallEnd('CompositionAgent[text]', result, startedAt, true);
-      // Strip any accidental markdown fences
-      abcNotation = text.replace(/^```[^\n]*\n?/gm, '').replace(/^```$/gm, '').trim();
-      // Safety net: enforce perc voice notes (replace unmapped notes with rests)
-      abcNotation = enforcePercVoiceNotes(abcNotation);
-      const titleMatch = abcNotation.match(/^T:(.+)$/m);
-      console.log(`✅ Composition generated [text]: ${titleMatch ? titleMatch[1].trim() : '(untitled)'}`);
+      header = result.header;
+      segments.push({ name: seg.name, text: result.text });
     }
-
-    // Clean before validating — catches control chars, malformed MIDI directives, etc.
-    abcNotation = cleanAbcNotation(abcNotation);
-
-    // Validate assembled ABC with actual abc2midi -c
-    let validation = await validateAbcNotation(abcNotation);
-    let warnings = validation.warnings || [];
-    let errors = validation.issues || [];
-
-    // Multi-pass error correction (up to 3 attempts)
-    // On initial SIGSEGV: cleanAbcNotation already ran, so throw — nothing more to try here
-    if (errors.length > 0) {
-      if (isAbcCrash(errors)) {
-        const crashErr = new Error(`abc2midi crashed (SIGSEGV/SIGABRT) on initial generation — aborting`);
-        crashErr.abcNotation = abcNotation;
-        throw crashErr;
-      }
-      for (let pass = 1; pass <= 3 && errors.length > 0; pass++) {
-        console.warn(`⚠️ abc2midi reported ${errors.length} error(s) - correction pass ${pass}/3...`);
-        try {
-          const corrected = await modifyMusicWithAgent({
-            currentAbc: abcNotation,
-            modificationDirective: `Fix these abc2midi errors (${errors.length} total). Each error is a syntax or structural problem that will cause corrupted MIDI output. Fix ALL of them: ${errors.slice(0, 20).join('; ')}`,
-            genre,
-            classicalGenre,
-            modernGenre,
-            objectMode: false,
-            _isCorrection: true,
-          });
-          abcNotation = corrected;
-          const revalidation = await validateAbcNotation(abcNotation);
-          errors = revalidation.issues || [];
-          warnings = revalidation.warnings || [];
-          if (isAbcCrash(errors)) {
-            const crashErr = new Error(`abc2midi crashed (SIGSEGV/SIGABRT) after correction pass ${pass} — aborting`);
-            crashErr.abcNotation = abcNotation;
-            throw crashErr;
-          }
-          if (errors.length === 0) {
-            console.log(`✅ All errors resolved after correction pass ${pass}`);
-          } else {
-            console.warn(`   Still ${errors.length} error(s) after pass ${pass}`);
-          }
-        } catch (correctionError) {
-          console.warn(`⚠️ Error correction pass ${pass} failed:`, correctionError.message);
-          if (correctionError.message.includes('SIGSEGV') || correctionError.message.includes('SIGABRT') || correctionError.message.includes('crashed')) {
-            if (!correctionError.abcNotation) correctionError.abcNotation = abcNotation;
-            throw correctionError;
-          }
-          break;
-        }
-      }
-      if (errors.length > 0) {
-        console.warn(`⚠️ ${errors.length} error(s) remain after correction — orchestrator will gate on this`);
-      }
-    }
-
-    // Warning correction pass (single pass, after errors are handled)
-    if (warnings.length > 0) {
-      console.warn(`⚠️ ${warnings.length} abc2midi timing warning(s) - sending to agent for self-correction...`);
-      const sampleWarnings = warnings.slice(0, 10);
-      try {
-        const corrected = await modifyMusicWithAgent({
-          currentAbc: abcNotation,
-          modificationDirective: `Fix ${warnings.length} abc2midi timing warning(s). Each warning means a bar's note values don't sum to the correct duration for the time signature. Fix every bar so its notes sum exactly to the meter. Sample warnings: ${sampleWarnings.join('; ')}`,
-          genre,
-          classicalGenre,
-          modernGenre,
-            objectMode: false,
-          _isCorrection: true,
-        });
-        abcNotation = corrected;
-      } catch (correctionError) {
-        console.warn('⚠️ Warning self-correction failed, continuing with warnings:', correctionError.message);
-      }
-    }
-
-    return abcNotation;
-
+    console.log(`✅ Composition generated: ${segmentPlan.title} (${total} segments)`);
+    return cleanAbcNotation(joinSegments(header, segments));
   } catch (error) {
+    if (!error.abcNotation && segments.length > 0) error.abcNotation = joinSegments(header, segments);
     savePartialOutput(error);
     console.error('Composition agent error:', error.message);
     throw error;
@@ -788,10 +829,12 @@ Remember: NO BLANK LINES between voice sections or elements!`;
 }
 
 /**
- * Modify existing ABC notation using the composition agent
+ * Modify existing ABC notation with the composition agent, one segment per call, in order.
+ * Each call sees the whole current score, including the segments this pass already rewrote.
  * @param {Object} options - Modification options
  * @param {string} options.currentAbc - Current ABC notation to modify
  * @param {string} options.modificationDirective - What specifically to change
+ * @param {number[]} [options.segments] - Segment numbers to rewrite; empty = every segment
  * @param {Object} [options.qaFeedback] - QA evaluation feedback
  * @param {string} [options.genre] - Full genre name
  * @param {string} [options.classicalGenre] - Classical component
@@ -799,16 +842,15 @@ Remember: NO BLANK LINES between voice sections or elements!`;
  * @returns {Promise<string>} Modified ABC notation
  */
 export async function modifyMusicWithAgent(options) {
-  const anthropic = getAnthropic();
   const {
     currentAbc,
     modificationDirective,
+    segments: chosen = [],
     qaFeedback = null,
     genre = '',
     classicalGenre = '',
     modernGenre = '',
     objectMode = false,
-    _isCorrection = false,
     drumPrescription = null,
     userInstructions = '',
     customSystemPrompt = null,
@@ -817,6 +859,9 @@ export async function modifyMusicWithAgent(options) {
   // Build drum constraints from drum arranger's selection
   const drumMapTable = drumPrescription
     ? buildDrumMapTable(drumPrescription.drumKit)
+    : null;
+  const allowedDrumNumbers = drumPrescription
+    ? new Set(drumPrescription.drumKit.map(s => s.gm))
     : null;
 
   const qaSection = qaFeedback ? `
@@ -834,172 +879,59 @@ ${qaFeedback.recommendations?.filter(r => r.priority === 'medium').map(r => `- [
     ? `\n## ⚠️ HARD REQUIREMENTS — NON-NEGOTIABLE\nThese requirements MUST be maintained throughout all modifications:\n${userInstructions}\n`
     : '';
 
-  const userPrompt = objectMode
-    ? `You are modifying an existing ${genre} composition (${classicalGenre} x ${modernGenre}).
-${modifyInstructionsBlock}
-## MODIFICATION DIRECTIVE
-${modificationDirective}
-${qaSection}
-
-## CURRENT ABC NOTATION
-\`\`\`
-${currentAbc}
-\`\`\`
-
-## YOUR TASK
-Return the COMPLETE modified composition as structured output.
-- Apply ONLY the changes described in the directive
-- Preserve everything else exactly as-is (key, meter, tempo, other voices)
-- Keep the same title unless the directive asks to change it
-- The output must be a complete valid composition, not just the changed parts
-
-Remember: NO BLANK LINES between voice sections or elements!`
-    : `You are modifying an existing ${genre} composition (${classicalGenre} x ${modernGenre}).
-${modifyInstructionsBlock}
-## MODIFICATION DIRECTIVE
-${modificationDirective}
-${qaSection}
-
-## CURRENT ABC NOTATION
-\`\`\`
-${currentAbc}
-\`\`\`
-
-## YOUR TASK
-Output ONLY the COMPLETE modified ABC notation — no markdown fences, no explanation.
-- Apply ONLY the changes described in the directive
-- Preserve everything else exactly as-is (key, meter, tempo, other voices)
-- Keep the same title unless the directive asks to change it
-- NO BLANK LINES between voice sections or elements`;
+  const system = buildTextModeSystemPrompt(drumMapTable) + (customSystemPrompt ? '\n\n## EXTENDED DIRECTIVE SET\n' + customSystemPrompt : '');
+  const { header, segments } = splitSegments(currentAbc);
+  const targets = pickSegments(chosen, segments.length);
 
   try {
-    let abcNotation;
-
-    if (objectMode) {
-      // Create agent with dynamic drum constraints
-      const agent = createCompositionAgent({ drumMapTable });
-      const objectStream = await agent.stream({
-        prompt: userPrompt,
-        onStepFinish: createStepLogger('CompositionAgent[modify/object]'),
+    for (const k of targets) {
+      const seg = segments[k - 1];
+      const counts = barCounts(header, seg.text);
+      const bars = Math.max(0, ...counts.values());
+      const maxBars = Math.max(bars, Math.floor((SEGMENT_VOICE_BARS * MAX_SEGMENT_GROWTH) / Math.max(1, counts.size)));
+      const voiceLines = k === 1
+        ? 'its full [V:id name=... clef=...] line and its %%MIDI program/channel/drummap lines'
+        : 'a bare [V:id] line';
+      const task = objectMode
+        ? `Fill the structured output with the new segment ${k} only: the same voices with the same ids in the same order, every voice with the same number of measures (at most ${maxBars}). Header fields and midiExtensions are ignored; settings from earlier segments stay in force. Do not call validate_abc.`
+        : `Output ONLY the new segment ${k}:
+1. The line: % SEGMENT ${k}: ${seg.name}
+2. Every voice of this segment, in the same order: ${voiceLines}, then its bars.
+- Every voice must have the same number of bars (a multi-bar rest Zn counts as n bars). You may change the number of bars if the directive needs it, up to ${maxBars}.
+- NO blank lines. Output only ABC: no fences, no commentary.`;
+      console.log(`\n✍️ Rewriting segment ${k}/${segments.length}: ${seg.name} (${bars} bars × ${counts.size} voices)`);
+      const result = await writeSegment({
+        label: `CompositionAgent[modify segment ${k}/${segments.length}]`,
+        system,
+        messages: segmentedPrompt({
+          lead: `You are modifying an existing ${genre} composition (${classicalGenre} x ${modernGenre}).
+${modifyInstructionsBlock}
+## MODIFICATION DIRECTIVE
+${modificationDirective}
+${qaSection}`,
+          scoreTitle: `## CURRENT SCORE (ABC, one block per segment; ${segments.length} segments; the segments before ${k} already include this pass's changes)`,
+          header,
+          segments,
+          cacheThrough: k - 1,
+          tail: `## YOUR TASK: REWRITE SEGMENT ${k} OF ${segments.length} — "${seg.name}" (now ${bars} bars × ${counts.size} voices)
+Apply the directive to this segment only. Keep everything the directive does not ask you to change. The segment must still join the segments before and after it.
+${task}`,
+        }),
+        objectMode,
+        drumMapTable,
+        allowedDrumNumbers,
+        header,
+        before: segments.slice(0, k - 1),
+        segNum: k,
+        segName: seg.name,
+        withHeader: false,
+        maxBars,
       });
-      const output = await objectStream.output;
-      const modAllowedDrums = drumPrescription
-        ? new Set(drumPrescription.drumKit.map(s => s.gm))
-        : null;
-      abcNotation = assembleAbcNotation(output, { allowedDrumNumbers: modAllowedDrums });
-      console.log(`✅ Composition modified [object]: ${output.title}`);
-    } else {
-      const startedAt = Date.now();
-      const modResult = streamText({
-        model: anthropic(getModel('claude-opus-5-5'), { cacheControl: { type: 'ephemeral' } }),
-        system: buildTextModeSystemPrompt(drumMapTable) + (customSystemPrompt ? '\n\n## EXTENDED DIRECTIVE SET\n' + customSystemPrompt : ''),
-        prompt: userPrompt,
-        providerOptions: {
-          anthropic: {
-            ...(supportsContextManagement() && {
-              contextManagement: {
-                edits: [
-                  {
-                    type: 'clear_tool_uses_20250919',
-                    trigger: { type: 'input_tokens', value: 20000 },
-                    keep: { type: 'tool_uses', value: 2 },
-                    clearToolInputs: true,
-                  },
-                ],
-              },
-            }),
-          },
-        },
-      });
-      let text = '';
-      for await (const delta of modResult.textStream) {
-        if (!_isCorrection) process.stdout.write(delta);
-        text += delta;
-      }
-      if (!_isCorrection) process.stdout.write('\n');
-      await logCallEnd(_isCorrection ? 'CompositionAgent[correction]' : 'CompositionAgent[modify/text]', modResult, startedAt, true);
-      abcNotation = text.replace(/^```[^\n]*\n?/gm, '').replace(/^```$/gm, '').trim();
-      // Safety net: enforce perc voice notes (replace unmapped notes with rests)
-      abcNotation = enforcePercVoiceNotes(abcNotation);
-      const titleMatch = abcNotation.match(/^T:(.+)$/m);
-      console.log(`✅ Composition modified [text]: ${titleMatch ? titleMatch[1].trim() : '(untitled)'}`);
+      segments[k - 1] = { name: seg.name, text: result.text };
     }
-
-    abcNotation = cleanAbcNotation(abcNotation);
-
-    let validation = await validateAbcNotation(abcNotation);
-    let warnings = validation.warnings || [];
-    let errors = validation.issues || [];
-
-    // Multi-pass error correction (up to 3 attempts, only when not already in correction)
-    if (errors.length > 0 && !_isCorrection) {
-      if (isAbcCrash(errors)) {
-        throw new Error(`abc2midi crashed (SIGSEGV/SIGABRT) — aborting modification`);
-      }
-      for (let pass = 1; pass <= 3 && errors.length > 0; pass++) {
-        console.warn(`⚠️ abc2midi reported ${errors.length} error(s) - correction pass ${pass}/3...`);
-        try {
-          const corrected = await modifyMusicWithAgent({
-            currentAbc: abcNotation,
-            modificationDirective: `Fix these abc2midi errors (${errors.length} total). Each error is a syntax or structural problem that will cause corrupted MIDI output. Fix ALL of them: ${errors.slice(0, 20).join('; ')}`,
-            genre,
-            classicalGenre,
-            modernGenre,
-            objectMode: false,
-            _isCorrection: true,
-          });
-          abcNotation = corrected;
-          const revalidation = await validateAbcNotation(abcNotation);
-          errors = revalidation.issues || [];
-          warnings = revalidation.warnings || [];
-          if (isAbcCrash(errors)) {
-            throw new Error(`abc2midi crashed (SIGSEGV/SIGABRT) after correction pass ${pass} — aborting`);
-          }
-          if (errors.length === 0) {
-            console.log(`✅ All errors resolved after correction pass ${pass}`);
-          } else {
-            console.warn(`   Still ${errors.length} error(s) after pass ${pass}`);
-          }
-        } catch (correctionError) {
-          console.warn(`⚠️ Error correction pass ${pass} failed:`, correctionError.message);
-          if (correctionError.message.includes('SIGSEGV') || correctionError.message.includes('SIGABRT') || correctionError.message.includes('crashed')) {
-            throw correctionError;
-          }
-          break;
-        }
-      }
-      if (errors.length > 0) {
-        console.warn(`⚠️ ${errors.length} error(s) remain after correction — orchestrator will gate on this`);
-      }
-    } else if (errors.length > 0) {
-      console.warn(`⚠️ abc2midi still has ${errors.length} error(s) (in correction pass, not recursing)`);
-    }
-
-    // Warning correction (single pass, only when not in correction)
-    if (warnings.length > 0 && !_isCorrection) {
-      console.warn(`⚠️ ${warnings.length} abc2midi timing warning(s) - sending to agent for self-correction...`);
-      const sampleWarnings = warnings.slice(0, 10);
-      try {
-        const corrected = await modifyMusicWithAgent({
-          currentAbc: abcNotation,
-          modificationDirective: `Fix ${warnings.length} abc2midi timing warning(s). Each warning means a bar's note values don't sum to the correct duration for the time signature. Fix every bar so its notes sum exactly to the meter. Sample warnings: ${sampleWarnings.join('; ')}`,
-          genre,
-          classicalGenre,
-          modernGenre,
-            objectMode: false,
-          _isCorrection: true,
-        });
-        abcNotation = corrected;
-      } catch (correctionError) {
-        console.warn('⚠️ Warning self-correction failed, continuing with warnings:', correctionError.message);
-      }
-    } else if (warnings.length > 0) {
-      console.warn(`⚠️ abc2midi still has ${warnings.length} timing warning(s) (in correction pass, not recursing)`);
-    }
-
-    return abcNotation;
-
+    return cleanAbcNotation(joinSegments(header, segments));
   } catch (error) {
+    if (!error.abcNotation) error.abcNotation = joinSegments(header, segments);
     savePartialOutput(error);
     console.error('Composition modification error:', error.message);
     throw error;

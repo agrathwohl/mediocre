@@ -65,6 +65,7 @@ export class ActionExecutor {
       case 'transform':
         this.executeTransform(action, objectPool, activeObjects);
         break;
+      case 'despawn':
       case 'destroy':
         this.executeDestroy(action, objectPool, activeObjects);
         break;
@@ -200,26 +201,18 @@ export class ActionExecutor {
 
     // Simple "to" coordinate movement
     if (action.to) {
-      const duration = (action.duration || 1) * 1000; // ms
+      const termCols = process.stdout.columns || 80;
+      const termRows = process.stdout.rows || 24;
 
       for (const obj of targets) {
-        // Scale from 1920x1080 to terminal
-        const targetX = (action.to.x / DEFAULT_RESOLUTION.width) * this.termCols;
-        const targetY = (action.to.y / DEFAULT_RESOLUTION.height) * this.termRows;
-
-        // Calculate velocity to reach target
-        const deltaX = targetX - obj.x;
-        const deltaY = targetY - obj.y;
-        const framesNeeded = duration / (1000 / 30); // 30 FPS
-
-        obj.velocityX = deltaX / framesNeeded;
-        obj.velocityY = deltaY / framesNeeded;
-
         obj.moveAnimation = {
-          targetX,
-          targetY,
-          startTime: Date.now(),
-          duration
+          startX: obj.x,
+          startY: obj.y,
+          // Scale from 1920x1080 to terminal
+          targetX: (action.to.x / DEFAULT_RESOLUTION.width) * termCols,
+          targetY: (action.to.y / DEFAULT_RESOLUTION.height) * termRows,
+          duration: action.duration || 1,
+          elapsed: 0
         };
       }
       return;
@@ -364,7 +357,8 @@ export class ActionExecutor {
    * @param {Map} activeObjects - Active objects map
    */
   executeDestroy(action, objectPool, activeObjects) {
-    if (action.target === 'all') {
+    const targetId = action.target || action.objectId;
+    if (targetId === 'all') {
       // Remove all objects
       const allObjects = objectPool.getAllObjects();
       for (const obj of allObjects) {
@@ -373,12 +367,12 @@ export class ActionExecutor {
         }
       }
       objectPool.clear();
-    } else if (activeObjects.has(action.target)) {
-      const obj = activeObjects.get(action.target);
+    } else if (activeObjects.has(targetId)) {
+      const obj = activeObjects.get(targetId);
       if (obj && obj.id !== undefined) {
         objectPool.removeObject(obj.id);
       }
-      activeObjects.delete(action.target);
+      activeObjects.delete(targetId);
     }
   }
 

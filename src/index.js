@@ -40,7 +40,7 @@ import { compose } from './commands/compose.js';
 import { resolveMirrorFile } from './utils/abc-mirror.js';
 import { evolve } from './commands/evolve.js';
 import { playbackCommand } from './playback-tui/cli.js';
-import { setAnthropicConfig, setLlamaServer, setAbc2midiBinary, getAbc2midiBinary } from './utils/llm-client.js';
+import { setAnthropicConfig, setLlamaServer, setClaudeCode, setAbc2midiBinary, getAbc2midiBinary } from './utils/llm-client.js';
 
 // ES module path resolution
 const __filename = fileURLToPath(import.meta.url);
@@ -55,12 +55,22 @@ program
   .option('--proxy-url <url>', 'Custom base URL for Anthropic API proxy')
   .option('--api-key <key>', 'Custom API key for Anthropic')
   .option('--llama-server <url>', 'Use a local llama-server (OpenAI-compatible API) instead of Anthropic (e.g. http://localhost:8001/v1)')
+  .option('--claude-code', 'Send every model call through `claude -p` (Claude Code CLI) instead of an API')
   .option('--abc2midi <path>', 'Path to a custom abc2midi binary (e.g. for Pneuma fork)');
 
 program.hook('preAction', (thisCommand) => {
-  const { model, proxyUrl, apiKey, llamaServer, abc2midi } = thisCommand.opts();
+  const { model, proxyUrl, apiKey, llamaServer, claudeCode, abc2midi } = thisCommand.opts();
   if (abc2midi) {
     setAbc2midiBinary(abc2midi);
+  }
+  if (claudeCode) {
+    if (llamaServer || proxyUrl || apiKey) {
+      console.error('Error: --claude-code cannot be combined with --llama-server, --proxy-url or --api-key.');
+      process.exit(1);
+    }
+    setClaudeCode();
+    if (model) setAnthropicConfig({ model });
+    return;
   }
   if (llamaServer) {
     setLlamaServer(llamaServer);
@@ -931,6 +941,7 @@ program
   .option('-o, --output <path>', 'Output directory', './output')
   .option('--sequential', 'Use iterative expansion to reach target density (0.18 events/s, 0.80 actions/s)')
   .option('-v, --verbose', 'Show detailed progress')
+  .option('--ghostty', 'Also have the LLM compose Ghostty shaders and a music-synced config timeline for play-choreography --ghostty')
     .action(async (options) => {
       try {
         await generateChoreographyNew(options);
@@ -950,6 +961,7 @@ program
   .option('-o, --output <path>', 'Output directory', './output')
   .option('--sequential', 'Use iterative expansion to reach target density (0.18 events/s, 0.80 actions/s)')
   .option('-v, --verbose', 'Show detailed progress')
+  .option('--ghostty', 'Also have the LLM compose Ghostty shaders and a music-synced config timeline for play-choreography --ghostty')
   .action(async (options) => {
     await generateChoreographyNew(options);
   });
@@ -976,6 +988,7 @@ program
   .option('--no-title', 'Skip title card and ASCII art starring displays')
   .option('--no-descript', 'Skip subtitle/descript text overlay')
   .option('--record', 'Record screen to video file using gpu-screen-recorder')
+  .option('--ghostty', 'Switch Ghostty shaders and colors in time with the music (ignored outside Ghostty)')
   .action(async (audio, choreography, options) => {
     await playChoreography({
       audio,
@@ -983,7 +996,8 @@ program
       osd: options.osd,
       noTitle: options.noTitle,
       noDescript: options.noDescript,
-      record: options.record
+      record: options.record,
+      ghostty: options.ghostty
     });
   });
 

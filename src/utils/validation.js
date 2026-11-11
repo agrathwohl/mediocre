@@ -58,6 +58,32 @@ export async function validateAbcNotation(abcNotation) {
   return result;
 }
 
+const KEY_FIFTHS = { Cb: -7, Gb: -6, Db: -5, Ab: -4, Eb: -3, Bb: -2, F: -1, C: 0, G: 1, D: 2, A: 3, E: 4, B: 5, 'F#': 6, 'C#': 7 };
+const MODE_FIFTHS = [['maj', 0], ['ion', 0], ['mix', -1], ['m', -3], ['aeo', -3], ['dor', -2], ['phr', -4], ['lyd', 1], ['loc', -5]];
+
+// Letters the key signature alters, or null when the key cannot be read safely (no K:, several K:, unknown tonic).
+function keyAlteredLetters(abc) {
+  const keys = abc.match(/^K:.*$|\[K:[^\]]*\]/gm) || [];
+  if (keys.length !== 1) return null;
+  const m = keys[0].match(/K:\s*([A-G][b#]?)\s*([A-Za-z]*)/);
+  if (!m || KEY_FIFTHS[m[1]] === undefined) return null;
+  const mode = m[2].toLowerCase();
+  const n = KEY_FIFTHS[m[1]] + (MODE_FIFTHS.find(([p]) => mode.startsWith(p))?.[1] ?? 0);
+  return new Set(n > 0 ? 'FCGDAEB'.slice(0, n) : 'BEADGCF'.slice(0, -n));
+}
+
+// abc2midi applies an accidental to every later note of the same letter in the bar, in any octave, so a tied
+// chord such as [CDEG_e] cannot find its tied E. Writing =E in a chord that also holds a flat or sharp E fixes the tie.
+function naturalizeMixedChords(abc) {
+  const altered = keyAlteredLetters(abc);
+  if (!altered) return abc;
+  return abc.split('\n').map(line => (/^(%|[A-Za-z]:)/.test(line) ? line : line.replace(/\[([_^=A-Ga-g,'\d/]+)\]/g, (chord, body) => {
+    const marked = new Set([...body.matchAll(/([_^=]+)([A-Ga-g])/g)].map(n => n[2].toUpperCase()));
+    if (!marked.size) return chord;
+    return `[${body.replace(/([_^=]*)([A-Ga-g])/g, (t, acc, l) => (!acc && marked.has(l.toUpperCase()) && !altered.has(l.toUpperCase()) ? `=${l}` : t))}]`;
+  }))).join('\n');
+}
+
 export function cleanAbcNotation(abcNotation) {
   // Drop leading model reasoning before the X: tune header. Text-mode generation
   // and self-correction passes sometimes emit chain-of-thought prose before the ABC,
@@ -126,7 +152,7 @@ export function cleanAbcNotation(abcNotation) {
     return line;
   }).join('\n');
 
-  return cleanedText + "\n";
+  return naturalizeMixedChords(cleanedText) + "\n";
 }
 
 export async function validateWithAbc2Midi(abcFilePath) {

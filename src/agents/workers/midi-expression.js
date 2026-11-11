@@ -17,7 +17,8 @@ import { ADVENTUROUSNESS_MANDATE } from '../shared/adventurousness-directive.js'
 import { FORK_DIRECTIVES_REFERENCE } from '../shared/fork-directives-reference.js';
 import { writeFailure, trace } from '../shared/utils.js';
 import { validateAbcNotation } from '../../utils/validation.js';
-import { createAbcEditSession } from './abc-edit-tools.js';
+import { createAbcEditSession, indexBars } from './abc-edit-tools.js';
+import { splitSegments, pickSegments, segmentedPrompt } from '../shared/segments.js';
 import { getAnthropic, getModel, getAbc2midiBinary } from '../../utils/llm-client.js';
 
 /**
@@ -29,7 +30,7 @@ import { getAnthropic, getModel, getAbc2midiBinary } from '../../utils/llm-clien
  */
 export async function addMidiExpression(options) {
   const anthropic = getAnthropic();
-  const { abc, directive, customSystemPrompt = null } = options;
+  const { abc, directive, segments: chosen = [], customSystemPrompt = null } = options;
 
   console.log('\n🎹 MIDI Expression Worker executing...');
   console.log(`   Directive: ${directive}`);
@@ -124,27 +125,61 @@ You never write the score out. You change it only by calling the tools; the scor
     return response.messages;
   };
 
+  // Bar range of segment k in every voice, in the session's per-voice bar numbering.
+  const segmentScope = (text, k, count, name) => {
+    const markers = [...text.matchAll(/^% SEGMENT \d+:.*$/gm)].map((m) => m.index);
+    const from = markers[k - 1];
+    const to = markers[k] ?? text.length;
+    const ranges = [...indexBars(text).values()].map((v) => {
+      const inside = v.bars.map((b, i) => (b.start >= from && b.start < to ? i + 1 : null)).filter(Boolean);
+      return inside.length ? `V:${v.id} bars ${inside[0]}-${inside[inside.length - 1]}` : null;
+    }).filter(Boolean);
+    return `\n\nWork ONLY on segment ${k} of ${count} ("${name}"): ${ranges.join(', ')}. Do not edit bars outside it; the other segments get their own rounds.`;
+  };
+
   try {
-    const firstMessage = {
-      role: 'user',
-      content: `Add MIDI expression following this directive: "${directive}"\n\nVoices:\n${session.voiceSummary()}\n\nScore:\n\`\`\`\n${abc}\n\`\`\``,
-    };
-    const history = [firstMessage, ...(await runRound([firstMessage], 40))];
+    const { segments } = splitSegments(abc);
+    let history;
+    for (const k of pickSegments(chosen, segments.length)) {
+      const text = session.getText();
+      const scope = segments.length > 1 ? segmentScope(text, k, segments.length, segments[k - 1].name) : '';
+      if (scope) console.log(`\n🎹 MIDI expression: segment ${k}/${segments.length}: ${segments[k - 1].name}`);
+      const current = splitSegments(text);
+      const [firstMessage] = segmentedPrompt({
+        lead: `Add MIDI expression following this directive: "${directive}"\n\nVoices:\n${session.voiceSummary()}`,
+        scoreTitle: 'Score (ABC, one block per segment):',
+        header: current.header,
+        segments: current.segments,
+        cacheThrough: k - 1,
+        tail: scope.trim(),
+      });
+      history = [firstMessage, ...(await runRound([firstMessage], 40))];
+    }
 
     // toolChoice 'required' is not available on this model (forced tool use is rejected), so check it here.
     const editCount = session.stats.insertedLines + session.stats.dynamicsSet + session.stats.decorationsReplaced;
     if (editCount === 0) throw new Error('the model made no edits');
 
     // New abc2midi errors (not present in the original score) get one fix round.
+    const withoutPosition = (e) => e.replace(/line-char \d+-\d+/, '');
     const errorsOf = async (t) => (await validateAbcNotation(t)).issues;
-    const originalErrors = new Set(await errorsOf(abc));
-    let newErrors = (await errorsOf(session.getText())).filter((e) => !originalErrors.has(e));
+    const originalCounts = new Map();
+    for (const e of await errorsOf(abc)) originalCounts.set(withoutPosition(e), (originalCounts.get(withoutPosition(e)) ?? 0) + 1);
+    const newErrorsOf = async (t) => {
+      const seen = new Map();
+      return (await errorsOf(t)).filter((e) => {
+        const key = withoutPosition(e);
+        seen.set(key, (seen.get(key) ?? 0) + 1);
+        return seen.get(key) > (originalCounts.get(key) ?? 0);
+      });
+    };
+    let newErrors = await newErrorsOf(session.getText());
     if (newErrors.length > 0) {
       console.warn(`\n⚠️ abc2midi reports ${newErrors.length} new error(s) after the edits; asking the model to fix them`);
       trace(`\n===== fix round: new abc2midi errors =====\n${newErrors.join('\n')}\n`);
       const fixMessage = { role: 'user', content: `abc2midi now reports these errors that were not in the original score:\n${newErrors.join('\n')}\nFix them with the tools (remove_directive or replace_decoration), then call validate.` };
       await runRound([...history, fixMessage], 15);
-      newErrors = (await errorsOf(session.getText())).filter((e) => !originalErrors.has(e));
+      newErrors = await newErrorsOf(session.getText());
       if (newErrors.length > 0) throw new Error(`edits still cause abc2midi errors: ${newErrors.join(' | ')}`);
     }
 

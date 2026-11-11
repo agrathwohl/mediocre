@@ -12,9 +12,11 @@ import { homedir } from "os";
 import fs from "fs";
 import path from "path";
 import { writeFailure, trace } from "../agents/shared/utils.js";
+import { createClaudeCodeModel } from "./claude-code-provider.js";
 
 let _customConfig = null;
 let _llamaServerURL = null;
+let _claudeCode = false;
 let _abc2midiBinary = null;
 
 /**
@@ -49,6 +51,11 @@ export function setLlamaServer(url) {
   if (!_llamaServerURL.endsWith('/v1')) {
     _llamaServerURL += '/v1';
   }
+}
+
+/** Route every model call through `claude -p` (Claude Code CLI) instead of an API. */
+export function setClaudeCode() {
+  _claudeCode = true;
 }
 
 /** Returns true if --llama-server is active */
@@ -161,6 +168,12 @@ function recordingMiddleware(modelId) {
 }
 
 export function getAnthropic() {
+  if (_claudeCode) {
+    return (modelId) => {
+      const id = getModel(modelId);
+      return wrapLanguageModel({ model: createClaudeCodeModel(id), middleware: recordingMiddleware(id) });
+    };
+  }
   // If llama-server is configured, use Chat Completions API directly.
   // AI SDK v6 defaults to /v1/responses (Responses API), but llama-server only
   // implements /v1/chat/completions. Returning openaiProvider.chat() forces the
@@ -409,7 +422,7 @@ export function supportsAnthropicSamplingParams(defaultModel = 'claude-opus-5-5'
 
 /** Returns true only for models that support Anthropic context management features. */
 export function supportsContextManagement() {
-  if (_llamaServerURL) return false;  // llama-server doesn't support cache control
+  if (_llamaServerURL || _claudeCode) return false;  // neither supports API cache control
   return !getModel('claude-opus-5-5').includes('haiku');
 }
 

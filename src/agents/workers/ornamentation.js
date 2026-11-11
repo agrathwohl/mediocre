@@ -16,6 +16,7 @@ import { ABC2MIDI_REFERENCE } from '../shared/abc2midi-reference.js';
 import { ADVENTUROUSNESS_MANDATE } from '../shared/adventurousness-directive.js';
 import { logCallEnd } from '../shared/utils.js';
 import { getAnthropic, getModel } from '../../utils/llm-client.js';
+import { splitSegments, joinSegments, barCounts, pickSegments, segmentedPrompt } from '../shared/segments.js';
 
 /**
  * Add ornamentation to ABC notation
@@ -26,7 +27,7 @@ import { getAnthropic, getModel } from '../../utils/llm-client.js';
  */
 export async function addOrnamentation(options) {
   const anthropic = getAnthropic();
-  const { abc, directive, customSystemPrompt = null } = options;
+  const { abc, directive, segments: chosen = [], customSystemPrompt = null } = options;
 
   console.log('\n🎵 Ornamentation Worker executing...');
   console.log(`   Directive: ${directive}`);
@@ -54,40 +55,56 @@ ${ADVENTUROUSNESS_MANDATE}
 ${ABC2MIDI_REFERENCE}${customSystemPrompt ? '\n\n## EXTENDED DIRECTIVE SET\n' + customSystemPrompt : ''}`;
 
   try {
-    const startedAt = Date.now();
-    const result = streamText({
-      model: anthropic(getModel('claude-opus-5-5'), { cacheControl: { type: 'ephemeral' } }),
-      system: systemPrompt,
-      providerOptions: { anthropic: { effort: 'low' } },
-      messages: [
-        {
-          role: 'user',
-          content: `OUTPUT FORMAT: Raw ABC notation ONLY. No prose, no analysis, no commentary, no markdown fences. Your entire response must be valid ABC notation that abc2midi can compile. Any non-ABC text will destroy the file.\n\nAdd ornaments following this directive: "${directive}"\n\n${abc}`,
-        },
-      ],
-    });
+    const { header, segments } = splitSegments(abc);
+    for (const k of pickSegments(chosen, segments.length)) {
+      const seg = segments[k - 1];
+      console.log(`\n🎵 Ornamenting segment ${k}/${segments.length}: ${seg.name}`);
+      const startedAt = Date.now();
+      const result = streamText({
+        model: anthropic(getModel('claude-opus-5-5'), { cacheControl: { type: 'ephemeral' } }),
+        system: systemPrompt,
+        providerOptions: { anthropic: { effort: 'low' } },
+        messages: segmentedPrompt({
+          lead: `OUTPUT FORMAT: Raw ABC notation ONLY. No prose, no analysis, no commentary, no markdown fences. Your entire response must be valid ABC notation that abc2midi can compile. Any non-ABC text will destroy the file.\n\nAdd ornaments following this directive: "${directive}"`,
+          scoreTitle: 'The whole score, as context (ABC, one block per segment):',
+          header,
+          segments,
+          cacheThrough: k - 1,
+          tail: `Output ONLY segment ${k} of ${segments.length} ("${seg.name}") with your ornaments, in full: start with its "% SEGMENT ${k}:" line and keep every [V:...] line, directive and bar. Do not change the number of bars in any voice.\n\nSegment ${k} now:\n${seg.text}`,
+        }),
+      });
 
-    let enhancedAbc = '';
-    for await (const delta of result.textStream) {
-      process.stdout.write(delta);
-      enhancedAbc += delta;
+      let enhanced = '';
+      for await (const delta of result.textStream) {
+        process.stdout.write(delta);
+        enhanced += delta;
+      }
+      process.stdout.write('\n');
+      await logCallEnd(`Ornamentation[segment ${k}/${segments.length}]`, result, startedAt, true);
+
+      if (!enhanced.trim()) {
+        throw new Error(`Ornamentation worker got no text from the model for segment ${k} (finishReason: ${await result.finishReason}, usage: ${JSON.stringify(await result.usage)})`);
+      }
+
+      // Clean up the response (remove markdown code fences if present)
+      let cleaned = enhanced
+        .replace(/^```[a-z]*\n/gm, '')
+        .replace(/\n```$/gm, '')
+        .trim();
+      const at = cleaned.search(/^% SEGMENT \d+:/m);
+      if (at > 0) cleaned = cleaned.slice(at);
+
+      const barsBefore = JSON.stringify([...barCounts(header, seg.text)]);
+      const barsAfter = JSON.stringify([...barCounts(header, cleaned)]);
+      if (barsAfter !== barsBefore) {
+        throw new Error(`Ornamentation changed the bar counts of segment ${k} (before ${barsBefore}, after ${barsAfter})`);
+      }
+      segments[k - 1] = { name: seg.name, text: cleaned };
     }
-    process.stdout.write('\n');
-    await logCallEnd('Ornamentation', result, startedAt, true);
-
-    if (!enhancedAbc.trim()) {
-      throw new Error(`Ornamentation worker got no text from the model (finishReason: ${await result.finishReason}, usage: ${JSON.stringify(await result.usage)})`);
-    }
-
-    // Clean up the response (remove markdown code fences if present)
-    const cleaned = enhancedAbc
-      .replace(/^```[a-z]*\n/gm, '')
-      .replace(/\n```$/gm, '')
-      .trim();
 
     console.log('   ✅ Ornamentation applied');
 
-    return cleaned;
+    return joinSegments(header, segments);
 
   } catch (error) {
     console.error('Ornamentation worker error:', error.message);
