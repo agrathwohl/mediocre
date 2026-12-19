@@ -144,12 +144,18 @@ export function getMusicPieceInfo(baseFilename, directory = config.get('outputDi
     baseFilename = baseFilename.substring(0, baseFilename.indexOf('.'));
   }
 
-  // Use robust glob-based discovery instead of fragile string manipulation
-  // This handles all naming variations in the corpus:
-  // - ABC: {base}.abc or {base}.fixed.abc
-  // - MIDI: {base}.mid or {base}1.mid or {base}.abc.mid
-  // - WAV: {base}.mid.wav or {base}1.mid.wav
-  const discovered = discoverCompositionFiles(baseFilename, directory);
+  // Use robust glob-based discovery instead of fragile string manipulation.
+  // If called with an abc2midi numbered basename (e.g. "...-12345678901" from "...1.mid")
+  // and no ABC/description matches, retry with the trailing tune digit stripped.
+  let discovered = discoverCompositionFiles(baseFilename, directory);
+  if (!discovered.abc && !discovered.description && /\d\d+$/.test(baseFilename)) {
+    const trimmed = baseFilename.slice(0, -1);
+    const alt = discoverCompositionFiles(trimmed, directory);
+    if (alt.abc || alt.description) {
+      baseFilename = trimmed;
+      discovered = alt;
+    }
+  }
 
   const files = {};
 
@@ -240,8 +246,8 @@ export function getMusicPieceInfo(baseFilename, directory = config.get('outputDi
 
     for (const match of programMatches) {
       const programNumber = parseInt(match[1], 10);
-      if (programNumber >= 1 && programNumber <= 128) {
-        const instrumentName = gMidiInstruments[programNumber - 1];
+      if (programNumber >= 0 && programNumber < 128) {
+        const instrumentName = gMidiInstruments[programNumber];
         instruments.push(instrumentName);
       }
     }

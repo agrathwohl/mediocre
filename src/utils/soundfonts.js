@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { generateText } from "ai";
-import { getAnthropic, stripMarkdownCodeFences } from "./llm-client.js";
+import { getAnthropic, getModel, stripMarkdownCodeFences } from "./llm-client.js";
 import {
   exploreSoundFontsForComposition,
   generateTimidityConfig,
@@ -99,7 +99,7 @@ export async function selectSoundfontsWithClaude(options) {
 
   console.log('📝 Using traditional soundfont selection...');
   const myAnthropic = getAnthropic();
-  const model = myAnthropic("claude-3-5-haiku-20241022");
+  const model = myAnthropic(getModel("claude-haiku-4-5"));
 
   const genre = options.genre || "Classical_x_Contemporary";
   const classicalGenre = options.classicalGenre || "Classical";

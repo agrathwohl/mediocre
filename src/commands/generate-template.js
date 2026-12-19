@@ -42,7 +42,7 @@ export async function generateTemplate(options) {
     params.spatial = 'none';
     params.transform = 'none';
   } else {
-    params.pneuma = 'none';
+    params.pneuma = options.pneuma || 'none';
     params.ensemble = 'none';
     params.spatial = 'none';
     params.transform = 'none';

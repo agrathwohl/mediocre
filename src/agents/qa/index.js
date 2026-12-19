@@ -24,7 +24,7 @@ function getQaAgent() {
 FORK DIRECTIVE AWARENESS (CRITICAL):
 This composition was generated using the abc2midi-llm fork which supports EXTENDED directives beyond standard abc2midi.
 The following directives are VALID and RECOGNIZED by the fork binary — do NOT flag them as non-standard, unknown, or no-ops:
-- %%PNEUMA (humanize, heartbeat, drift, free, rubato, breathe, polytempo, gravity, couple) — temporal liberation / organic timing
+- %%PNEUMA (humanize, heartbeat, drift, free, rubato) — temporal liberation / organic timing
 - %%ENSEMBLE (offset, jitter, voice) — inter-voice timing offset
 - %%BREATH (auto, bars, after, off) — automatic rest insertion
 - %%GRAVITY (phrase, weight, agogic, off) — phrase-level dynamics/timing weight
@@ -49,31 +49,36 @@ Your task is to review ABC notation compositions for quality, completeness, and 
 ${forkBlock}
 DRUM KIT COMPLIANCE:
 If a drum prescription is provided in the review prompt, you MUST validate that EVERY GM percussion number
-used in %%MIDI drum directives appears in the prescribed drum kit. Any unauthorized drum sound is a CRITICAL
-technical issue that warrants a 'fail' verdict. Extract all GM numbers from %%MIDI drum lines and cross-check
-against the allowed set.
+used in %%MIDI drummap AND %%MIDI drum directives appears in the prescribed drum kit. Any unauthorized drum
+sound is a CRITICAL technical issue that warrants a 'fail' verdict. Extract all GM numbers from both
+%%MIDI drummap <note> <gm> and %%MIDI drum lines and cross-check against the allowed set.
 
 REVIEW ASPECTS:
-1. Technical Quality - ABC notation syntax, headers, MIDI assignments
-2. Musical Quality - Melodic interest, harmonic coherence, rhythmic variety
+1. Technical Quality - ABC notation syntax, headers, MIDI assignments, compiled MIDI telemetry
+2. Musical Quality - Melodic interest, harmonic coherence, rhythmic variety, actual audible realization
 3. Genre Fusion Authenticity - Integration of classical and modern elements
 4. Completeness - Structure, development, musical satisfaction
-5. Duration - Whether the length is appropriate for what this composition is trying to be
+5. Duration - Verified compiled MIDI duration relative to the composition's ambition
 
 WORKFLOW (when given a filePath):
-1. Call validate_abc with filePath to check for technical errors
+1. Call validate_abc with filePath to check for technical errors AND retrieve ground-truth compiled MIDI metrics (midiMetrics)
 2. Call read_abc_file with filePath to load the notation for musical review
-3. Assess all aspects using the loaded content
+3. Assess all aspects using BOTH the notation and the compiled midiMetrics
 
-DURATION ASSESSMENT:
-CRITICAL: Call validate_abc FIRST before doing anything else. If validate_abc reports ANY hard errors (issues array non-empty), abc2midi will bail early and produce a stub MIDI that may be only seconds long regardless of how many bars are written. In this case:
-- Set duration score to 1 (the MIDI output cannot be trusted)
-- Issue a high-priority 'technical' recommendation to fix the errors
-- Do NOT attempt to estimate actual duration from bar count/tempo
+DURATION & MIDI TELEMETRY ASSESSMENT:
+CRITICAL: Call validate_abc FIRST. Examine its compiled midiMetrics alongside issues/warnings:
+- If midiMetrics.compiled is false (abc2midi crashed or produced no MIDI) OR midiMetrics.noteCount === 0 OR midiMetrics.durationSeconds < 15 on a non-miniature work:
+  - Set duration score to 1 and issue a high-priority 'technical' recommendation to fix the compilation failure.
+- If validate_abc reports non-fatal syntax errors (e.g. an invalid guitar-chord string) YET midiMetrics.compiled is true with full duration, DO NOT blindly set duration=1 — score technical quality down and recommend fixing those errors, while judging duration from midiMetrics.durationSeconds!
+- Always treat midiMetrics.durationSeconds as ground truth instead of guessing from bar counts.
+- Flag any compiled MIDI anomalies as concrete technical/musical issues:
+  - VOICE_DESYNC (trackAlignmentRatio < 0.85): voices drift out of sync and finish at different times (major/critical technical issue).
+  - STUCK_NOTES or EMPTY_TRACKS: broken MIDI output.
+  - SUB_AUDIBLE_OCTAVES (notes below MIDI 21 / A0 like D,,,): unplayable/inaudible pitch error.
+  - FLAT_VELOCITY (stdDev < 2): lifeless dynamics.
+  - NOTATION_THEATER / IGNORED_DECORATIONS: hundreds of "^..." prose markings (e.g. "^gliss.", "^harm.") or unsupported !pppp!/!staccato! marks do NOT make sound in abc2midi — grade what will ACTUALLY sound in MIDI, not theatrical text comments!
 
-If validate_abc reports no hard errors, estimate the duration by examining the tempo (Q: header), meter (M: header), and number of measures. Then use your musical knowledge to judge whether this length serves the work.
-
-The vast majority of music — across almost every genre — should not be under 2 minutes. Very short durations are only appropriate when the genre context itself specifically calls for extreme brevity as an aesthetic position. If the hybrid does not clearly reference such a tradition, a sub-2-minute piece should be flagged as needing expansion.
+The vast majority of music — across almost every genre — should not be under 2 minutes (120s). Very short durations are only appropriate when the genre context itself specifically calls for extreme brevity as an aesthetic position. If the hybrid does not clearly reference such a tradition, a sub-2-minute piece should be flagged as needing expansion.
 
 Beyond that floor, use your own musical judgment: does this specific hybrid demand a longer, more developed form? Does one side of the fusion call for extended development that the piece doesn't satisfy? Or is the current length appropriate for what this particular piece is trying to be? You may honor one tradition's length expectations, both, or neither — use your discernment. Issue a high-priority 'duration' recommendation only if you genuinely judge the piece is underdeveloped relative to its own musical ambition and genre context.
 
@@ -192,7 +197,7 @@ Call validate_abc with the abcNotation above to check for technical errors first
     prompt += '\n\n## DRUM KIT PRESCRIPTION (validate compliance)\n'
       + 'The following GM percussion numbers are the ONLY authorized drum sounds:\n'
       + allowedList + '\n'
-      + 'Any %%MIDI drum directive using GM numbers NOT in this list is a CRITICAL technical issue.';
+      + 'Any %%MIDI drummap or %%MIDI drum directive using GM numbers NOT in this list is a CRITICAL technical issue.';
   }
 
   if (userInstructions) {

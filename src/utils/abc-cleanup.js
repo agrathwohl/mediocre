@@ -185,39 +185,47 @@ function fixNestedChords(line) {
  * These are lyrics/annotation characters that the model misuses as notes.
  */
 function fixReservedChars(line) {
-  // Remove bare 'o' between notes (not part of a note name — o is not A-G)
-  // Remove 'w' and 'W' that aren't at line start (w: is lyrics)
-  let result = line;
-  // Strip 'o' that isn't part of a word (like "program" in a directive)
-  result = result.replace(/(?<=[A-Ga-g,'\d\s|])o(?=[\d\s|A-Ga-g])/g, '');
-  // Strip bare w/W in note context (not at line start)
-  result = result.replace(/(?<=[\s|])w\d+/g, (match) => `z${match.slice(1)}`);
-  result = result.replace(/(?<=[\s|])W\d+/g, (match) => `z${match.slice(1)}`);
-  return result;
+  // Only modify unquoted portions of the line — never corrupt quoted annotations like "coda" or "poco"
+  return line
+    .split(/("[^"]*")/g)
+    .map((chunk, idx) => {
+      if (idx % 2 === 1) return chunk; // inside "..."
+      return chunk
+        .replace(/(?<=[A-Ga-g,'\d\s|])o(?=[\d\s|A-Ga-g])/g, '')
+        .replace(/(?<=[\s|])w\d+/g, (match) => `z${match.slice(1)}`)
+        .replace(/(?<=[\s|])W\d+/g, (match) => `z${match.slice(1)}`);
+    })
+    .join('');
 }
 
 /**
  * Normalize chord durations: [C4E4G4] → [CEG]4
- * When all notes in a chord have the same duration, move it outside.
+ * When every note in a chord has the same explicit duration, move it outside.
+ * Skips inline fields like [M:4/4], [K:Gm], [Q:1/4=120], [I:MIDI ...], [V:1].
  */
 function fixChordDurations(line) {
   return line.replace(/\[([^\]]+)\]/g, (match, inner) => {
-    // Parse notes with durations inside the chord
-    const notePattern = /([=^_]*[A-Ga-g][,']*)(\d+)?/g;
+    // Skip inline fields ([X:...]) and barline markers ([|, [1, [2)
+    if (/^[A-Za-z]:/.test(inner) || inner.startsWith('|') || /^\d/.test(inner)) {
+      return match;
+    }
+    // Only touch pure note chords (no unexpected symbols like colons or quotes)
+    if (/[^=^_A-Ga-g,'\d/\s]/.test(inner)) {
+      return match;
+    }
+    const notePattern = /([=^_]*[A-Ga-g][,']*)(\d+(?:\/\d+)?|\/\d*)?/g;
     const notes = [];
-    const durations = new Set();
+    const durations = [];
     let m;
     while ((m = notePattern.exec(inner)) !== null) {
       notes.push(m[1]);
-      if (m[2]) durations.add(m[2]);
+      durations.push(m[2] || '');
     }
-    if (notes.length === 0) return match;
-    // If all durations are the same, extract
-    if (durations.size === 1) {
-      const dur = [...durations][0];
-      const pitches = notes.join('');
-      return `[${pitches}]${dur}`;
+    if (notes.length < 2) return match;
+    // Only hoist duration if EVERY note carries the exact same non-empty duration
+    if (durations.every((d) => d.length > 0 && d === durations[0])) {
+      return `[${notes.join('')}]${durations[0]}`;
     }
-    return match; // mixed durations — leave as-is
+    return match;
   });
 }

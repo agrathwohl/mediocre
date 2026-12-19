@@ -177,8 +177,16 @@ You never write the score out. You change it only by calling the tools; the scor
     if (newErrors.length > 0) {
       console.warn(`\n⚠️ abc2midi reports ${newErrors.length} new error(s) after the edits; asking the model to fix them`);
       trace(`\n===== fix round: new abc2midi errors =====\n${newErrors.join('\n')}\n`);
-      const fixMessage = { role: 'user', content: `abc2midi now reports these errors that were not in the original score:\n${newErrors.join('\n')}\nFix them with the tools (remove_directive or replace_decoration), then call validate.` };
-      await runRound([...history, fixMessage], 15);
+      const currentAfterEdits = splitSegments(session.getText());
+      const [fixPrompt] = segmentedPrompt({
+        lead: `Your previous MIDI expression edits introduced abc2midi errors that were not in the original score.\n\nVoices:\n${session.voiceSummary()}\n\nNew abc2midi errors to fix:\n${newErrors.join('\n')}`,
+        scoreTitle: 'Current edited score (ABC, one block per segment):',
+        header: currentAfterEdits.header,
+        segments: currentAfterEdits.segments,
+        cacheThrough: currentAfterEdits.segments.length,
+        tail: 'Fix ALL errors listed above using the edit tools (show_bars, remove_directive, replace_decoration), then call validate to verify zero new errors remain.',
+      });
+      await runRound([fixPrompt], 15);
       newErrors = await newErrorsOf(session.getText());
       if (newErrors.length > 0) throw new Error(`edits still cause abc2midi errors: ${newErrors.join(' | ')}`);
     }

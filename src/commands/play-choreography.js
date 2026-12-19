@@ -521,13 +521,18 @@ export async function playChoreography(options) {
   // Start choreography
   choreographyManager.start();
   const startTime = Date.now();
+  process.stdout.write('\x1B[?25l'); // Hide cursor during animation
 
-  console.log(chalk.green('▶ Playback started'));
-  console.log(chalk.gray('  Press Ctrl+C to stop\n'));
-
-  // Main animation loop
+  // Main animation loop (~60 FPS frame pacing instead of 100%-CPU setImmediate spin)
+  const targetFrameMs = Math.max(8, Math.round(1000 / Math.min(60, choreographyData.metadata?.fps || 60)));
   let lastFrameTime = startTime;
   let currentSampleIndex = 0;
+  let loopTimer = null;
+
+  const cleanupTerminal = () => {
+    if (loopTimer) clearTimeout(loopTimer);
+    process.stdout.write('\x1B[?25h\x1B[0m'); // Restore cursor & reset color
+  };
 
   const animationLoop = () => {
     const now = Date.now();
@@ -537,6 +542,7 @@ export async function playChoreography(options) {
 
     // Check if playback should end
     if (elapsed >= audioAnalysis.duration) {
+      cleanupTerminal();
       ghosttyController?.stop();
       renderManager.clear();
       console.log(chalk.green('\n✓ Playback complete'));
@@ -558,12 +564,14 @@ export async function playChoreography(options) {
     // Render frame
     renderManager.render(state.objects, amplitude, elapsed, osd);
 
-    // Continue loop
-    setImmediate(animationLoop);
+    // Pace next frame
+    const renderMs = Date.now() - now;
+    loopTimer = setTimeout(animationLoop, Math.max(1, targetFrameMs - renderMs));
   };
 
   // Handle interrupt
   process.on('SIGINT', () => {
+    cleanupTerminal();
     console.log(chalk.yellow('\n\n⚠ Playback interrupted'));
     ghosttyController?.stop();
     renderManager.clear();

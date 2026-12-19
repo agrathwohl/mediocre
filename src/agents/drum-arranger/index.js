@@ -1,7 +1,7 @@
 import { generateText, Output } from 'ai';
 import { z } from 'zod';
 import { getPercussionReference, GM_PERCUSSION } from './gm-percussion-reference.js';
-import { getAnthropic, getModel, supportsAnthropicSamplingParams } from '../../utils/llm-client.js';
+import { getAnthropic, getModel } from '../../utils/llm-client.js';
 import { ADVENTUROUSNESS_MANDATE } from '../shared/adventurousness-directive.js';
 
 const drumKitSchema = z.object({
@@ -61,23 +61,12 @@ Be GENEROUS with selections — include 8-20 sounds. The composition agent can c
 ${percussionRef}`;
 
   try {
-    let result;
     const modelId = getModel('claude-opus-5-5');
-    if (supportsAnthropicSamplingParams('claude-opus-5-5')) {
-      const { output } = await generateText({
-        model: anthropic(modelId, { cacheControl: { type: 'ephemeral' } }),
-        output: Output.object({ schema: drumKitSchema }),
-        prompt,
-      });
-      result = output;
-    } else {
-      const { text } = await generateText({
-        model: anthropic(modelId),
-        prompt: prompt + '\n\nRespond with a JSON object matching this schema: { noDrums: boolean, drumKit: [{gm: number, name: string, role: string}], patternGuidance: string, reasoning: string }',
-      });
-      const jsonMatch = text.match(/\{[\s\S]*\}/);
-      result = JSON.parse(jsonMatch[0]);
-    }
+    const { output: result } = await generateText({
+      model: anthropic(modelId, { cacheControl: { type: 'ephemeral' } }),
+      output: Output.object({ schema: drumKitSchema }),
+      prompt,
+    });
 
     // If agent says no drums, respect it
     if (result.noDrums) {

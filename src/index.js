@@ -40,7 +40,7 @@ import { compose } from './commands/compose.js';
 import { resolveMirrorFile } from './utils/abc-mirror.js';
 import { evolve } from './commands/evolve.js';
 import { playbackCommand } from './playback-tui/cli.js';
-import { setAnthropicConfig, setLlamaServer, setClaudeCode, setAbc2midiBinary, getAbc2midiBinary } from './utils/llm-client.js';
+import { setAnthropicConfig, setLlamaServer, setClaudeCode, setAntigravity, setAbc2midiBinary, getAbc2midiBinary } from './utils/llm-client.js';
 
 // ES module path resolution
 const __filename = fileURLToPath(import.meta.url);
@@ -56,19 +56,31 @@ program
   .option('--api-key <key>', 'Custom API key for Anthropic')
   .option('--llama-server <url>', 'Use a local llama-server (OpenAI-compatible API) instead of Anthropic (e.g. http://localhost:8001/v1)')
   .option('--claude-code', 'Send every model call through `claude -p` (Claude Code CLI) instead of an API')
+  .option('--agy', 'Send every model call through `agy` (Antigravity CLI, default: gemini-4-neon) instead of an API')
+  .option('--antigravity', 'Alias for --agy')
   .option('--abc2midi <path>', 'Path to a custom abc2midi binary (e.g. for Pneuma fork)');
 
 program.hook('preAction', (thisCommand) => {
-  const { model, proxyUrl, apiKey, llamaServer, claudeCode, abc2midi } = thisCommand.opts();
+  const { model, proxyUrl, apiKey, llamaServer, claudeCode, agy, antigravity, abc2midi } = thisCommand.opts();
+  const useAgy = Boolean(agy || antigravity);
   if (abc2midi) {
     setAbc2midiBinary(abc2midi);
   }
   if (claudeCode) {
-    if (llamaServer || proxyUrl || apiKey) {
-      console.error('Error: --claude-code cannot be combined with --llama-server, --proxy-url or --api-key.');
+    if (useAgy || llamaServer || proxyUrl || apiKey) {
+      console.error('Error: --claude-code cannot be combined with --agy, --antigravity, --llama-server, --proxy-url or --api-key.');
       process.exit(1);
     }
     setClaudeCode();
+    if (model) setAnthropicConfig({ model });
+    return;
+  }
+  if (useAgy) {
+    if (llamaServer || proxyUrl || apiKey) {
+      console.error('Error: --agy/--antigravity cannot be combined with --llama-server, --proxy-url or --api-key.');
+      process.exit(1);
+    }
+    setAntigravity();
     if (model) setAnthropicConfig({ model });
     return;
   }
@@ -133,6 +145,7 @@ program
   .option('--interactive', 'Enable human-in-the-loop interactive mode for sequential enhancement')
   .option('--instructions <text>', 'Hard compositional requirements applied throughout the entire generation pipeline (e.g. "use only grand piano and drums")')
   .option('--movements <n>', 'Compose a long-form work as N separate movement files, focusing the agentic loop on one movement at a time (requires agents enabled; incompatible with --soundfonts)')
+  .option('--resume <processJson>', 'Continue a --movements run from its _process.json: finished movements load from their files, the unfinished one continues from its _partial.abc')
   .option('--refresh-research', 'Force-regenerate and overwrite cached genre research for this run instead of using the cache')
   .option('--temperature <n>', 'Sampling temperature (default: 0.9)', parseFloat)
   .option('--midi', 'Run abc2midi on generated ABC files (enabled by default)', true)
@@ -216,6 +229,7 @@ program
           interactive: options.interactive || false,
           instructions: options.instructions || '',
           movements: parseInt(options.movements || '1', 10),
+          resume: options.resume,
           refreshResearch: options.refreshResearch || false,
           temperature: options.temperature,
           skipDescription: options.description === false,
@@ -646,7 +660,7 @@ program
         throw new Error('Instructions are required. Use --instructions or --instructions-file.');
       }
 
-      const modifiedFile = await modifyComposition({
+      let finalModifiedFile = await modifyComposition({
         ...options,
         abcFile,
         instructions,
@@ -654,17 +668,17 @@ program
       });
 
       // If sequential mode is enabled, validate with abc2midi and auto-fix
-      if (options.sequential && modifiedFile) {
-        await runModifyValidationLoop(modifiedFile, options);
+      if (options.sequential && finalModifiedFile) {
+        finalModifiedFile = (await runModifyValidationLoop(finalModifiedFile, options)) || finalModifiedFile;
       }
 
-      if (options.midi && modifiedFile) {
-        const midiFile = modifiedFile.replace(/\.abc$/, '.mid');
+      if (options.midi && finalModifiedFile) {
+        const midiFile = finalModifiedFile.replace(/\.abc$/, '.mid');
         try {
-          await execa(getAbc2midiBinary(), [modifiedFile, '-o', midiFile]);
+          await execa(getAbc2midiBinary(), [finalModifiedFile, '-o', midiFile]);
           console.log(`🎵 MIDI generated: ${midiFile}`);
           if (options.stems) {
-            const stemResult = await extractMidiStems(modifiedFile);
+            const stemResult = await extractMidiStems(finalModifiedFile);
             if (!stemResult.success) {
               console.warn(`  ⚠️ Stem extraction failed: ${stemResult.error}`);
             }
@@ -1201,8 +1215,15 @@ if (process.argv.length === 2) {
   For more information, run: mediocre <command> --help
   `);
 } else if (process.argv[2] && process.argv[2].startsWith('-')) {
-  // Starts with options but no command - default to generate
-  process.argv.splice(2, 0, 'generate');
+  // Only default to `generate` if no known subcommand (and no top-level help/version flag) is present.
+  // Otherwise global flags like `mediocre --claude-code enhance foo.abc` or `mediocre --agy enhance foo.abc` would wrongly inject `generate`.
+  const knownCommands = new Set(program.commands.flatMap(c => [c.name(), ...c.aliases()]));
+  const args = process.argv.slice(2);
+  const isTopLevelMeta = args.length === 1 && ['-h', '--help', '-V', '--version'].includes(args[0]);
+  const hasSubcommand = args.some(arg => !arg.startsWith('-') && knownCommands.has(arg));
+  if (!isTopLevelMeta && !hasSubcommand) {
+    process.argv.splice(2, 0, 'generate');
+  }
   program.parse();
 } else {
   // Normal parsing with explicit command

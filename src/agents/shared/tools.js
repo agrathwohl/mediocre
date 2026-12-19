@@ -7,6 +7,7 @@ import { readFile } from 'fs/promises';
 import { tool } from 'ai';
 import { z } from 'zod';
 import { validateAbcNotation } from '../../utils/claude.js';
+import { analyzeAbcMidi } from '../../utils/midi-verifier.js';
 import { loadSoundFontIndex } from '../../utils/soundfont-tools.js';
 
 /**
@@ -124,6 +125,47 @@ const GM_PROGRAM_NAMES = {
   124: 'Telephone Ring', 125: 'Helicopter', 126: 'Applause', 127: 'Gunshot',
 };
 
+const MAX_VALIDATION_ISSUES = 30;
+const MAX_VALIDATION_WARNINGS = 25;
+const TIMING_WARN_RE = /bar|measure|beat|duration|time|length|mismatch|short|long|sync|voice/i;
+
+/**
+ * Compact and bound abc2midi validation warnings/issues so huge scores with
+ * thousands of ignored-decoration warnings cannot blow out LLM context windows.
+ */
+export function summarizeValidationMessages(warnings = [], maxItems = MAX_VALIDATION_WARNINGS) {
+  const list = Array.isArray(warnings) ? warnings : [];
+  if (list.length === 0) {
+    return { items: [], total: 0, truncated: 0, summary: '' };
+  }
+  const counts = new Map();
+  for (const w of list) {
+    const key = String(w).replace(/line-char\s+\d+-\d+/g, 'line-char *').replace(/line\s+\d+/gi, 'line *').trim();
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const summary = Array.from(counts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([msg, n]) => (n > 1 ? `${msg} (${n}x)` : msg))
+    .join('; ');
+
+  // Prioritize real timing/structural warnings before repetitive ignored-decoration warnings
+  const timing = [];
+  const other = [];
+  for (const w of list) {
+    if (TIMING_WARN_RE.test(w)) timing.push(w);
+    else other.push(w);
+  }
+  const prioritized = [...timing, ...other];
+  const items = prioritized.slice(0, maxItems);
+  return {
+    items,
+    total: list.length,
+    truncated: Math.max(0, list.length - items.length),
+    summary,
+  };
+}
+
 /**
  * Validate ABC notation syntax and structure
  * Used by: Composition Agent, QA Agent, Ornamentation Agent, MIDI Extensions Agent
@@ -143,21 +185,34 @@ export const validateAbcTool = tool({
       return { isValid: false, issues: ['No notation provided — pass abcNotation or filePath'], issueCount: 1, warnings: [], warningCount: 0, recommendations: 'Provide abcNotation or filePath' };
     }
 
-    const validation = await validateAbcNotation(notation);
-    const hasWarnings = validation.warnings?.length > 0;
-    const hasIssues = validation.issues.length > 0;
+    const [validation, midiMetrics] = await Promise.all([
+      validateAbcNotation(notation),
+      analyzeAbcMidi(notation),
+    ]);
+    const rawIssues = validation.issues || [];
+    const rawWarnings = validation.warnings || [];
+    const cappedIssues = rawIssues.slice(0, MAX_VALIDATION_ISSUES);
+    const warnPack = summarizeValidationMessages(rawWarnings, MAX_VALIDATION_WARNINGS);
+    const hasWarnings = rawWarnings.length > 0;
+    const hasIssues = rawIssues.length > 0;
 
     return {
       isValid: validation.isValid,
-      issues: validation.issues,
-      issueCount: validation.issues.length,
-      warnings: validation.warnings || [],
-      warningCount: validation.warnings?.length || 0,
+      issues: cappedIssues,
+      issueCount: rawIssues.length,
+      ...(rawIssues.length > cappedIssues.length && { issuesTruncated: rawIssues.length - cappedIssues.length }),
+      warnings: warnPack.items,
+      warningCount: warnPack.total,
+      ...(warnPack.truncated > 0 && { warningsTruncated: warnPack.truncated }),
+      ...(warnPack.summary && { warningSummary: warnPack.summary }),
+      midiMetrics,
       recommendations: hasIssues
-        ? `Fix ${validation.issues.length} error(s): ${validation.issues.join('; ')}`
-        : hasWarnings
-          ? `No errors, but ${validation.warnings.length} timing warning(s) — fix bar note lengths so each bar sums to the correct duration. Sample: ${validation.warnings.slice(0, 5).join('; ')}`
-          : 'Notation is valid and ready',
+        ? `Fix ${rawIssues.length} error(s): ${cappedIssues.slice(0, 10).join('; ')}`
+        : midiMetrics?.anomalies?.length > 0
+          ? `ABC parsed, but MIDI telemetry flagged anomalies: ${midiMetrics.anomalies.join('; ')}`
+          : hasWarnings
+            ? `No errors, but ${rawWarnings.length} warning(s) (${warnPack.summary}). Sample: ${warnPack.items.slice(0, 5).join('; ')}`
+            : 'Notation is valid and compiled cleanly to MIDI',
     };
   },
 });

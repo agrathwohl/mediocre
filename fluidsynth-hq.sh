@@ -7,7 +7,7 @@
 #   ./fluidsynth-hq.sh file.mid           # play MIDI file
 #   ./fluidsynth-hq.sh file.mid out.wav   # render to WAV (offline, no audio device)
 
-SF=/home/gwohl/code/mediocre/soundfonts/500-soundfonts-full-gm-sets
+SF="${MEDIOCRE_SOUNDFONT_DIR:-/home/gwohl/code/mediocre/soundfonts/500-soundfonts-full-gm-sets}"
 
 MIDI_FILE="${1:-}"
 WAV_OUT="${2:-}"
@@ -123,12 +123,12 @@ find_companion_cfg() {
 
 if [[ -n "$MIDI_FILE" ]]; then
     companion="$(find_companion_cfg "$MIDI_FILE")"
-    #if [[ -n "$companion" ]]; then
-    #    echo "Using per-file soundfont config: $companion" >&2
-    #    mapfile -t SOUNDFONTS < <(parse_timidity_cfg "$companion")
-    #else
+    if [[ -n "$companion" ]]; then
+        echo "Using per-file soundfont config: $companion" >&2
+        mapfile -t SOUNDFONTS < <(parse_timidity_cfg "$companion")
+    else
         SOUNDFONTS=("${DEFAULT_SOUNDFONTS[@]}")
-    #fi
+    fi
 else
     SOUNDFONTS=("${DEFAULT_SOUNDFONTS[@]}")
 fi

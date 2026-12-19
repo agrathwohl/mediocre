@@ -180,23 +180,82 @@ export function countVoices(abcText) {
 }
 
 /**
- * Count measures (barlines) in the longest voice
+ * Count measures in the longest voice across all voice sections/segments.
+ * Properly handles [V:id name="..." clef=...], multi-segment scores where the
+ * same voice re-appears across segments, double barlines (||, |]), and
+ * multi-bar rests (Z8).
  * @param {string} abcText
  * @returns {number}
  */
 export function countMeasures(abcText) {
-  // Split into voice sections
-  const voiceSections = abcText.split(/\[V:\s*\S+\]/);
+  if (!abcText || typeof abcText !== 'string') return 0;
 
-  let maxBars = 0;
-  for (const section of voiceSections) {
-    // Count barlines (| but not || or |: or :|)
-    // Simple approach: count all | characters that aren't part of special barlines
-    const bars = (section.match(/\|/g) || []).length;
-    if (bars > maxBars) maxBars = bars;
+  const lines = abcText.split('\n');
+  const voiceBars = new Map();
+  let currentVoice = '__default__';
+  let seenVoice = false;
+
+  const countBarsInMusicLine = (line) => {
+    // Remove inline fields, quoted annotations, decorations, and trailing comments
+    const stripped = line
+      .replace(/%.*$/, '')
+      .replace(/"[^"]*"/g, '')
+      .replace(/![^!]*!/g, '')
+      .replace(/\[[A-Za-z]:[^\]]*\]/g, '')
+      .trim();
+    if (!stripped) return 0;
+
+    // Split on compound barline tokens (|], ||, :|, |:, ::, [|, |1, |2, |)
+    const tokens = stripped.split(/(?:\|\]|\|\||:\||::|\|:|\[\||\|[0-9]*)/).map(t => t.trim()).filter(Boolean);
+    if (tokens.length === 0) return 0;
+
+    let bars = 0;
+    for (const tok of tokens) {
+      if (!/[A-Ga-gzZx]/.test(tok)) continue;
+      const multiRest = tok.match(/^Z(\d*)$/);
+      bars += multiRest ? Number(multiRest[1] || 1) : 1;
+    }
+    return bars;
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('%')) continue;
+
+    // Bare voice header: V:id ...
+    const bareV = trimmed.match(/^V:\s*([^\s%]+)/);
+    if (bareV) {
+      currentVoice = bareV[1];
+      seenVoice = true;
+      continue;
+    }
+
+    // Inline voice header: [V:id ...] optionally followed by music on the same line
+    const inlineV = trimmed.match(/^\[V:\s*([^\s\]]+)[^\]]*\](.*)$/);
+    if (inlineV) {
+      currentVoice = inlineV[1];
+      seenVoice = true;
+      const remainder = inlineV[2].trim();
+      if (remainder) {
+        const n = countBarsInMusicLine(remainder);
+        voiceBars.set(currentVoice, (voiceBars.get(currentVoice) || 0) + n);
+      }
+      continue;
+    }
+
+    // Skip other header/lyric fields
+    if (/^[A-Za-z]:/.test(trimmed)) continue;
+
+    const n = countBarsInMusicLine(trimmed);
+    if (n > 0) {
+      voiceBars.set(currentVoice, (voiceBars.get(currentVoice) || 0) + n);
+    }
   }
 
-  return maxBars;
+  if (voiceBars.size === 0) return 0;
+  // If explicit voices were declared, ignore any stray pre-voice content when voices have bars
+  if (seenVoice && voiceBars.size > 1) voiceBars.delete('__default__');
+  return Math.max(0, ...voiceBars.values());
 }
 
 /**

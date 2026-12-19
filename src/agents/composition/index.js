@@ -57,6 +57,29 @@ function computeRestBar(meter, defaultNoteLength) {
   }
 }
 
+/**
+ * Format a voice's notes into ABC lines with proper measure barlines.
+ * When the model supplies an array of measure strings (object mode), each
+ * music bar that does not already end with a barline token gets a trailing `|`.
+ * Directives (`%%...`), comments (`%...`), and standalone header/field lines
+ * are preserved as-is.
+ *
+ * @param {string|string[]} notes
+ * @returns {string}
+ */
+export function formatVoiceNotes(notes) {
+  if (!Array.isArray(notes)) return String(notes ?? '');
+  const barEndRe = /(?:\|\]|\|\||:\||::|\|:|\[\||\|[0-9]*)$/;
+  return notes
+    .map((entry) => String(entry ?? '').trim())
+    .filter((line) => line.length > 0)
+    .map((line) => {
+      if (line.startsWith('%') || /^[A-Za-z]:/.test(line)) return line;
+      return barEndRe.test(line) ? line : `${line} |`;
+    })
+    .join('\n');
+}
+
 const EXPRESSIVE_ABC_GUIDE = `EXPRESSIVE ABC YOU MAY WRITE INLINE IN notes:
 - Dynamics: !pp! !p! !mp! !mf! !f! !ff! before a note; crescendo/decrescendo with !<(! ... !<)! and !>(! ... !>)!
 - Articulation: !staccato! (or a leading dot, .A), !accent! (or !>!), !tenuto!, !marcato!, !fermata!
@@ -126,13 +149,13 @@ export function assembleAbcNotation(structured, options = {}) {
 
   // Voices
   for (const voice of structured.voices) {
-    const voiceHeader = `[V:${voice.id}${voice.name ? ` ${voice.name}` : ''}${voice.clef ? ` clef=${voice.clef}` : ''}]`;
+    const safeName = voice.name ? ` name="${String(voice.name).replace(/"/g, "'")}"` : '';
+    const voiceHeader = `[V:${voice.id}${safeName}${voice.clef ? ` clef=${voice.clef}` : ''}]`;
     lines.push(voiceHeader);
     // Percussion voices MUST be on MIDI channel 10 or they play as melodic instruments
     if (voice.clef === 'perc') {
       lines.push('%%MIDI channel 10');
-    }
-    if (voice.midiProgram !== undefined) {
+    } else if (voice.midiProgram !== undefined) {
       lines.push(`%%MIDI program ${voice.midiProgram}`);
     }
     if (voice.forkDirectives) {
@@ -146,13 +169,13 @@ export function assembleAbcNotation(structured, options = {}) {
     if (voice.clef === 'perc' && !hasDrumMap) {
       const restBar = computeRestBar(structured.meter, structured.defaultNoteLength);
       if (Array.isArray(voice.notes)) {
-        lines.push(voice.notes.map(() => restBar).join(' | '));
+        lines.push(voice.notes.map(() => `${restBar} |`).join('\n'));
       } else {
         const barCount = Math.max(1, (voice.notes.match(/\|/g) || []).length + 1);
-        lines.push(Array(barCount).fill(restBar).join(' | '));
+        lines.push(Array(barCount).fill(`${restBar} |`).join('\n'));
       }
     } else {
-      lines.push(Array.isArray(voice.notes) ? voice.notes.join('\n') : voice.notes);
+      lines.push(formatVoiceNotes(voice.notes));
     }
     if (voice.lyrics) {
       for (const w of voice.lyrics) lines.push(`w:${w}`);
@@ -578,7 +601,7 @@ ${plan.segments.map((s, i) => `  ${i + 1}. ${s.name} — ${s.bars} bars, starts 
 }
 
 // Object mode: one structured segment as ABC. Segment 1 carries the headers, global directives and voice declarations.
-function assembleSegment(output, { segNum, segName, withHeader, allowedDrumNumbers }) {
+export function assembleSegment(output, { segNum, segName, withHeader, allowedDrumNumbers, hasHeaderDrumMap = false }) {
   const marker = `% SEGMENT ${segNum}: ${segName}`;
   if (segNum === 1) {
     const abc = assembleAbcNotation(output, { allowedDrumNumbers });
@@ -586,22 +609,39 @@ function assembleSegment(output, { segNum, segName, withHeader, allowedDrumNumbe
     const marked = at === -1 ? `${abc}\n${marker}` : `${abc.slice(0, at)}${marker}\n${abc.slice(at)}`;
     return withHeader ? marked : marked.slice(marked.indexOf(marker));
   }
+  const hasDrumMap = hasHeaderDrumMap || (output.midiExtensions?.some(ext => ext.type === 'drummap') ?? false);
   const lines = [marker];
   for (const voice of output.voices) {
     lines.push(`[V:${voice.id}]`);
-    if (voice.midiProgram !== undefined) lines.push(`%%MIDI program ${voice.midiProgram}`);
+    if (voice.clef !== 'perc' && voice.midiProgram !== undefined) {
+      lines.push(`%%MIDI program ${voice.midiProgram}`);
+    }
     for (const dir of voice.forkDirectives || []) lines.push(`%%${dir}`);
-    lines.push(Array.isArray(voice.notes) ? voice.notes.join('\n') : voice.notes);
+    if (voice.clef === 'perc' && !hasDrumMap) {
+      const restBar = computeRestBar(output.meter || '4/4', output.defaultNoteLength || '1/8');
+      if (Array.isArray(voice.notes)) {
+        lines.push(voice.notes.map(() => `${restBar} |`).join('\n'));
+      } else {
+        const barCount = Math.max(1, (String(voice.notes || '').match(/\|/g) || []).length + 1);
+        lines.push(Array(barCount).fill(`${restBar} |`).join('\n'));
+      }
+    } else {
+      lines.push(formatVoiceNotes(voice.notes));
+    }
     for (const w of voice.lyrics || []) lines.push(`w:${w}`);
   }
   return lines.join('\n');
 }
 
-async function callSegmentModel({ label, system, messages, objectMode, drumMapTable, allowedDrumNumbers, segNum, segName, withHeader }) {
+async function callSegmentModel({ label, system, messages, objectMode, drumMapTable, allowedDrumNumbers, segNum, segName, withHeader, header = '' }) {
   if (objectMode) {
     const agent = createCompositionAgent({ drumMapTable });
-    const objectStream = await agent.stream({ messages, onStepFinish: createStepLogger(`${label}[object]`) });
-    return assembleSegment(await objectStream.output, { segNum, segName, withHeader, allowedDrumNumbers });
+    let streamError = null; // the SDK hides the model's error behind "No output generated"
+    const objectStream = await agent.stream({ messages, onStepFinish: createStepLogger(`${label}[object]`), onError: ({ error }) => { streamError = error; } });
+    let output;
+    try { output = await objectStream.output; } catch (err) { throw streamError || err; }
+    const hasHeaderDrumMap = (drumMapTable?.length > 0) || /%%MIDI\s+drummap\b/.test(header || '');
+    return assembleSegment(output, { segNum, segName, withHeader, allowedDrumNumbers, hasHeaderDrumMap });
   }
   const anthropic = getAnthropic();
   const startedAt = Date.now();
@@ -734,6 +774,7 @@ export async function generateMusicWithAgent(options) {
     drumPrescription = null,
     userInstructions = '',
     segmentPlan = null,
+    resumeAbc = null,
   } = options;
   if (!segmentPlan) throw new Error('generateMusicWithAgent needs options.segmentPlan from planSegments()');
 
@@ -790,11 +831,17 @@ ${formatSegmentPlan(segmentPlan)}`;
   const total = segmentPlan.segments.length;
   let header = '';
   const segments = [];
+  if (resumeAbc) {
+    const split = splitSegments(resumeAbc);
+    header = split.header;
+    segments.push(...split.segments);
+    console.log(`⏩ Resuming after segment ${segments.length}/${total}`);
+  }
   try {
-    for (let k = 1; k <= total; k++) {
+    for (let k = segments.length + 1; k <= total; k++) {
       const seg = segmentPlan.segments[k - 1];
       console.log(`\n✍️ Composing segment ${k}/${total}: ${seg.name} (${seg.bars} bars)`);
-      const result = await writeSegment({
+      const compose = () => writeSegment({
         label: `CompositionAgent[segment ${k}/${total}]`,
         system,
         messages: segmentedPrompt({
@@ -815,6 +862,14 @@ ${formatSegmentPlan(segmentPlan)}`;
         withHeader: k === 1,
         expectBars: seg.bars,
       });
+      let result;
+      for (let attempt = 0; ; attempt++) {
+        try { result = await compose(); break; } catch (err) {
+          // the output filter blocks one sample, not the task: a fresh sample usually passes
+          if (attempt === 2 || !/content filtering/i.test(err.message)) throw err;
+          console.warn(`⚠️ Segment ${k} blocked by the output filter — composing it again (retry ${attempt + 1}/2)`);
+        }
+      }
       header = result.header;
       segments.push({ name: seg.name, text: result.text });
     }

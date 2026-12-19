@@ -83,12 +83,11 @@ export function extractInstruments(abcNotation) {
     instruments.push('Percussion');
   }
   
-  // Extract MIDI program numbers
+  // Extract MIDI program numbers (abc2midi uses 0-based GM programs 0-127)
   while ((match = programRegex.exec(abcNotation)) !== null) {
     const programNumber = parseInt(match[1], 10);
-    if (programNumber >= 1 && programNumber <= 128) {
-      // MIDI program numbers are 1-based, but our array is 0-based
-      const instrumentName = gmInstruments[programNumber - 1];
+    if (programNumber >= 0 && programNumber < 128) {
+      const instrumentName = gmInstruments[programNumber];
       instruments.push(instrumentName);
     }
   }
@@ -170,6 +169,9 @@ export async function generateAbc(options) {
   const skipDescription = options.skipDescription || false;
   const movementCount = parseInt(options.movements || '1', 10);
   const refreshResearch = options.refreshResearch || false;
+  // --resume <_process.json>: finished movements load from their files, the unfinished one continues from its _partial.abc
+  const resume = options.resume ? JSON.parse(await fs.promises.readFile(options.resume, 'utf8')) : null;
+  const savedStep = (step, movement) => resume?.steps.find((s) => s.step === step && (movement === undefined || s.movement === movement));
 
   if (movementCount > 1) {
     if (useCustomSoundfonts) {
@@ -195,7 +197,7 @@ export async function generateAbc(options) {
   
   for (let i = 0; i < count; i++) {
     // Generate a timestamp
-    const timestamp = Date.now();
+    const timestamp = resume ? Number(resume.filename.split('-').pop()) : Date.now();
 
     // Hoist process log state so catch block can always finalize it
     let processLog = null;
@@ -232,7 +234,7 @@ export async function generateAbc(options) {
 
       // Initialize process log — written immediately so there's always a record even on crash
       const processLogPath = path.join(outputDir, `${filename}_process.json`);
-      processLog = {
+      processLog = resume ? { ...resume, status: 'in_progress' } : {
         filename,
         genre: displayGenre,
         classicalGenre: genreComponents.classical,
@@ -265,13 +267,13 @@ export async function generateAbc(options) {
           genreComponents.modern,
           { solo: includeSolo, recordLabel, producer, instruments: requestedInstruments, style, userInstructions, refreshResearch }
         );
-        const sharedDrums = await selectDrumKit({
+        const sharedDrums = savedStep('movement_plan')?.drums ?? await selectDrumKit({
           classicalGenre: genreComponents.classical,
           modernGenre: genreComponents.modern,
           genreResearch: sharedResearch,
           userInstructions,
         });
-        const plan = await planMovements({
+        const plan = savedStep('movement_plan')?.plan ?? await planMovements({
           classicalGenre: genreComponents.classical,
           modernGenre: genreComponents.modern,
           style,
@@ -279,7 +281,7 @@ export async function generateAbc(options) {
           userInstructions,
           genreResearch: sharedResearch,
         });
-        await logStep('movement_plan', { count: plan.movements.length, arc: plan.overallArc });
+        if (!savedStep('movement_plan')?.plan) await logStep('movement_plan', { count: plan.movements.length, arc: plan.overallArc, plan, drums: sharedDrums });
 
         const planOverview = plan.movements.map(mv =>
           `  ${mv.number}. ${mv.character} — key ${mv.key}, ${mv.tempo}, form ${mv.form}, target ${mv.durationTarget}`
@@ -293,7 +295,7 @@ export async function generateAbc(options) {
             ? `\nALREADY-COMPOSED MOVEMENTS — their actual realized notation follows. Quote, develop, and transform the shared themes from these so the work coheres as one piece rather than unrelated movements:\n\n`
               + priorMovements.map(pm => `--- Movement ${pm.number} (${pm.character}) ---\n${pm.abc}`).join('\n\n') + '\n'
             : '';
-          const movementContext = `## MULTI-MOVEMENT WORK CONTEXT
+          const movementContextBase = `## MULTI-MOVEMENT WORK CONTEXT
 This is movement ${m.number} of ${movementCount} of a single unified long-form work.
 OVERALL ARC: ${plan.overallArc}
 SHARED THEMES (carry these across movements): ${plan.sharedThemes}
@@ -301,12 +303,24 @@ SHARED THEMES (carry these across movements): ${plan.sharedThemes}
 FULL MOVEMENT PLAN (every movement of the work, so you know where this one sits):
 ${planOverview}
 
-THIS MOVEMENT — character: ${m.character}; key: ${m.key}; tempo: ${m.tempo}; form: ${m.form}; target length: ${m.durationTarget}.
+THIS MOVEMENT — character: ${m.character}; key: ${m.key}; tempo: ${m.tempo}; form: ${m.form}; target length: ${m.durationTarget}.`;
+          const movementContext = `${movementContextBase}
 ${priorBlock}HYBRID BALANCE: the classical and modern influences are balanced across the TOTAL WORK as a whole. Compose this movement to fully inhabit its own character, leaning into whichever tradition that character calls for.
 Compose ONLY this movement as a complete standalone ABC piece; it is rendered as its own file.
 
 `;
           const mvtUserInstructions = movementContext + userInstructions;
+          // Post-processing / QA receives the movement plan & shared themes without embedding
+          // hundreds of KB of prior movements' raw ABC notation into every QA & orchestrator turn.
+          const mvtPostProcessInstructions = `${movementContextBase}
+HYBRID BALANCE: the classical and modern influences are balanced across the TOTAL WORK as a whole. Evaluate and refine ONLY this movement on its own musical merits within the multi-movement arc.
+
+` + userInstructions;
+          if (savedStep('movement_written', m.number)) {
+            console.log(`\n⏩ Movement ${m.number}/${movementCount} already written — loading ${path.basename(mvtAbcFilePath)}`);
+            priorMovements.push({ number: m.number, character: m.character, abc: await fs.promises.readFile(mvtAbcFilePath, 'utf8') });
+            continue;
+          }
           console.log(`\n🎼 Movement ${m.number}/${movementCount}: ${m.character}`);
 
           const agentArgs = {
@@ -323,19 +337,23 @@ Compose ONLY this movement as a complete standalone ABC piece; it is rendered as
             drumPrescription: sharedDrums,
             userInstructions: mvtUserInstructions,
           };
-          agentArgs.segmentPlan = await planSegments(agentArgs);
-          await logStep('segment_plan', { movement: m.number, voices: agentArgs.segmentPlan.voices.length, segments: agentArgs.segmentPlan.segments.length });
+          agentArgs.segmentPlan = savedStep('segment_plan', m.number)?.plan ?? await planSegments(agentArgs);
+          if (!savedStep('segment_plan', m.number)?.plan) await logStep('segment_plan', { movement: m.number, voices: agentArgs.segmentPlan.voices.length, segments: agentArgs.segmentPlan.segments.length, plan: agentArgs.segmentPlan });
+          const partialPath = mvtAbcFilePath.replace(/\.abc$/, '_partial.abc');
+          if (resume && fs.existsSync(partialPath)) agentArgs.resumeAbc = await fs.promises.readFile(partialPath, 'utf8');
 
           let mvtAbc;
           try {
             mvtAbc = await generateMusicWithAgent(agentArgs);
           } catch (firstErr) {
+            if (firstErr.abcNotation) await fs.promises.writeFile(partialPath, firstErr.abcNotation); // for --resume
             const crashed = firstErr.message.includes('SIGSEGV') || firstErr.message.includes('SIGABRT') || firstErr.message.includes('crashed');
-            if (!crashed) throw firstErr;
-            console.warn(`⚠️ Movement ${m.number} crashed — retrying once...`);
+            if (!crashed && !/content filtering/i.test(firstErr.message)) throw firstErr;
+            console.warn(`⚠️ Movement ${m.number} ${crashed ? 'crashed' : 'blocked by the output filter'} — retrying once...`);
             try {
               mvtAbc = await generateMusicWithAgent(agentArgs);
             } catch (retryErr) {
+              if (retryErr.abcNotation) await fs.promises.writeFile(partialPath, retryErr.abcNotation);
               mvtAbc = retryErr.abcNotation || firstErr.abcNotation || null;
               if (!mvtAbc) {
                 console.error(`❌ Movement ${m.number} failed twice — skipping`);
@@ -436,7 +454,7 @@ ${mvtDescription.analysis}`;
                 customSystemPrompt,
                 gateController: mvtGate,
                 objectMode: options.objectMode !== false,
-                userInstructions: mvtUserInstructions,
+                userInstructions: mvtPostProcessInstructions,
               });
               if (mvtGate) mvtGate.close();
 
@@ -554,13 +572,13 @@ ${mvtDescription.analysis}`;
             userInstructions,
           };
           agentArgs.segmentPlan = await planSegments(agentArgs);
-          await logStep('segment_plan', { voices: agentArgs.segmentPlan.voices.length, segments: agentArgs.segmentPlan.segments.length });
+          await logStep('segment_plan', { voices: agentArgs.segmentPlan.voices.length, segments: agentArgs.segmentPlan.segments.length, plan: agentArgs.segmentPlan });
           // Retry once on SIGSEGV — a fresh generation often avoids whatever caused the crash
           try {
             abcNotation = await generateMusicWithAgent(agentArgs);
             await logStep('generation_complete', { mode: 'agent' });
           } catch (firstErr) {
-            if (firstErr.message.includes('SIGSEGV') || firstErr.message.includes('SIGABRT') || firstErr.message.includes('crashed')) {
+            if (firstErr.message.includes('SIGSEGV') || firstErr.message.includes('SIGABRT') || firstErr.message.includes('crashed') || /content filtering/i.test(firstErr.message)) {
               const partialAbc = firstErr.abcNotation || null;
               await logStep('generation_crash_retry', { attempt: 1, error: firstErr.message });
               console.warn('⚠️ SIGSEGV on first attempt — retrying generation from scratch...');
@@ -656,11 +674,11 @@ ${mvtDescription.analysis}`;
       // Only skip if abc2midi crashed (segfault/fatal) — non-fatal errors still produce usable MIDI
       const abcCrashed = (validation.issues || []).some(i => i.includes('crashed'));
       if (!abcCrashed) {
-        if (!skipDescription) {
-          // Generate and save the description
+        if (!skipDescription || sequentialMode) {
+          // Generate and save the description (required by loadCompositionContext in sequential mode)
           console.log('Generating description document...');
           const description = await generateDescription({
-            abcNotation,
+            abcNotation: cleanedAbcNotation,
             genre: creativeGenreName || genre, // Use creative name if available
             classicalGenre: genreComponents.classical,
             modernGenre: genreComponents.modern,
@@ -734,7 +752,7 @@ ${soundfontSection}
 ## ABC Notation
 
 \`\`\`
-${abcNotation}
+${cleanedAbcNotation}
 \`\`\`
 
 ## Analysis

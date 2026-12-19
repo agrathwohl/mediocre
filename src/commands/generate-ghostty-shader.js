@@ -47,7 +47,7 @@ PIECE
 Title: ${metadata.title}
 Duration: ${metadata.duration} seconds
 Tempo: ${metadata.tempo} BPM, key ${metadata.key}
-Description: ${String(description).slice(0, 3000)}
+Description: ${description}
 
 SECTIONS AND TEMPO CHANGES FROM THE SCORE (in order):
 ${sections || '(not available)'}

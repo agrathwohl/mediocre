@@ -203,31 +203,40 @@ export function electricArt(art) {
 }
 
 /**
- * Fractal effect - Recursive self-similar patterns
+ * Fractal effect - Recursive 2x2 self-similar quadrant tiling
  * @param {Object} art - Art object
  * @returns {Object} Fractal art object
  */
 export function fractalArt(art) {
-  const lines = art.art.split("\n");
-  const height = lines.length;
-  const width = Math.max(...lines.map((l) => l.length));
+  const srcGrid = art.art.split("\n").map((l) => Array.from(l));
+  const height = srcGrid.length;
+  const width = srcGrid.reduce((m, r) => Math.max(m, r.length), 0);
+  if (height === 0 || width === 0) return { ...art };
 
-  const fractal = [...lines];
-  const miniHeight = Math.floor(height / 3);
-  const miniWidth = Math.floor(width / 3);
+  const miniH = Math.max(2, Math.ceil(height / 2));
+  const miniW = Math.max(3, Math.ceil(width / 2));
 
-  for (let y = 0; y < miniHeight && y < lines.length; y++) {
-    for (let x = 0; x < miniWidth && x < lines[y].length; x++) {
-      if (lines[y * 3] && lines[y * 3][x * 3] && lines[y * 3][x * 3] !== " ") {
-        if (fractal[y]) {
-          const char = lines[y * 3][x * 3];
-          if (x < fractal[y].length) {
-            fractal[y] =
-              fractal[y].substring(0, x) + char + fractal[y].substring(x + 1);
-          }
-        }
-      }
+  // Build self-similar 1/2-scale miniature
+  const mini = [];
+  for (let y = 0; y < miniH; y++) {
+    const sy = Math.min(height - 1, Math.floor((y / miniH) * height));
+    const row = [];
+    for (let x = 0; x < miniW; x++) {
+      const sx = Math.min(width - 1, Math.floor((x / miniW) * width));
+      row.push(srcGrid[sy]?.[sx] ?? " ");
     }
+    mini.push(row);
+  }
+
+  // Tile into 2x2 self-similar fractal quadrants
+  const outH = miniH * 2;
+  const outW = miniW * 2;
+  const fractal = [];
+  for (let y = 0; y < outH; y++) {
+    const my = y % miniH;
+    const left = mini[my].join("");
+    const right = mini[my].join("");
+    fractal.push((left + right).slice(0, outW));
   }
 
   return { ...art, art: fractal.join("\n") };

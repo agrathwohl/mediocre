@@ -62,9 +62,52 @@ export class TemplateResolver {
     this.templates = templates || {};
     this.metadata = metadata;
     this.timeline = timeline;
-    
-    // Calculate centroid for centering choreography
+
+    // Detect coordinate space (1280x720 from multi-agent prompts vs 1920x1080 legacy)
+    this.referenceResolution = this.detectReferenceResolution();
+
+    // Calculate centroid for backward-compatible callers
     this.centroid = this.calculateCentroid();
+  }
+
+  /**
+   * Detects the reference canvas resolution used by timeline spawn/move coordinates.
+   * Multi-agent choreographies author coordinates in 1280x720; legacy ones use 1920x1080.
+   * @returns {{ width: number, height: number }}
+   */
+  detectReferenceResolution() {
+    let maxX = 0;
+    let maxY = 0;
+    let count = 0;
+
+    if (this.timeline && Array.isArray(this.timeline)) {
+      for (const event of this.timeline) {
+        if (!event.actions) continue;
+        for (const action of event.actions) {
+          const pt = action.position || action.to || action.center;
+          if (!pt) continue;
+          if (typeof pt.x === 'number' && Number.isFinite(pt.x)) {
+            if (pt.x > maxX) maxX = pt.x;
+            count++;
+          }
+          if (typeof pt.y === 'number' && Number.isFinite(pt.y)) {
+            if (pt.y > maxY) maxY = pt.y;
+            count++;
+          }
+        }
+      }
+    }
+
+    if (count > 0 && maxX <= 1280 && maxY <= 720) {
+      return { width: 1280, height: 720 };
+    }
+    if (count > 0 && (maxX > SCREEN_RESOLUTION.width || maxY > SCREEN_RESOLUTION.height)) {
+      return {
+        width: Math.max(SCREEN_RESOLUTION.width, Math.ceil(maxX)),
+        height: Math.max(SCREEN_RESOLUTION.height, Math.ceil(maxY)),
+      };
+    }
+    return { width: SCREEN_RESOLUTION.width, height: SCREEN_RESOLUTION.height };
   }
 
   /**
@@ -162,35 +205,26 @@ export class TemplateResolver {
    */
   resolvePosition(positionSpec, termWidth, termHeight) {
     const result = { x: 0, y: 0 };
+    const ref = this.referenceResolution || SCREEN_RESOLUTION;
 
-    // Handle X coordinate
+    // Handle X coordinate (unified proportional mapping for both spawn and move)
     if (positionSpec.x === "random") {
-      result.x = Math.random() * (termWidth - 10);
+      result.x = Math.random() * Math.max(1, termWidth - 10);
     } else if (positionSpec.x === "center") {
       result.x = termWidth / 2;
     } else if (typeof positionSpec.x === "number") {
-      // Scale from screen resolution to terminal
-      const scaledX = (positionSpec.x / SCREEN_RESOLUTION.width) * termWidth;
-      const centroidScaledX =
-        (this.centroid.x / SCREEN_RESOLUTION.width) * termWidth;
-      const offsetX = termWidth / 2 - centroidScaledX;
-      result.x = scaledX + offsetX;
+      result.x = (positionSpec.x / ref.width) * termWidth;
     } else {
       result.x = positionSpec.x || 0;
     }
 
     // Handle Y coordinate
     if (positionSpec.y === "random") {
-      result.y = Math.random() * (termHeight - 10);
+      result.y = Math.random() * Math.max(1, termHeight - 10);
     } else if (positionSpec.y === "center") {
       result.y = termHeight / 2;
     } else if (typeof positionSpec.y === "number") {
-      // Scale from screen resolution to terminal
-      const scaledY = (positionSpec.y / SCREEN_RESOLUTION.height) * termHeight;
-      const centroidScaledY =
-        (this.centroid.y / SCREEN_RESOLUTION.height) * termHeight;
-      const offsetY = termHeight / 2 - centroidScaledY;
-      result.y = scaledY + offsetY;
+      result.y = (positionSpec.y / ref.height) * termHeight;
     } else {
       result.y = positionSpec.y || 0;
     }

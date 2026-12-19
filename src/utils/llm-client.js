@@ -13,10 +13,12 @@ import fs from "fs";
 import path from "path";
 import { writeFailure, trace } from "../agents/shared/utils.js";
 import { createClaudeCodeModel } from "./claude-code-provider.js";
+import { createAntigravityModel, DEFAULT_ANTIGRAVITY_MODEL } from "./antigravity-provider.js";
 
 let _customConfig = null;
 let _llamaServerURL = null;
 let _claudeCode = false;
+let _antigravity = false;
 let _abc2midiBinary = null;
 
 /**
@@ -54,8 +56,13 @@ export function setLlamaServer(url) {
 }
 
 /** Route every model call through `claude -p` (Claude Code CLI) instead of an API. */
-export function setClaudeCode() {
-  _claudeCode = true;
+export function setClaudeCode(enabled = true) {
+  _claudeCode = Boolean(enabled);
+}
+
+/** Route every model call through `agy` (Antigravity CLI) instead of an API, defaulting to Gemini 4 Neon. */
+export function setAntigravity(enabled = true) {
+  _antigravity = Boolean(enabled);
 }
 
 /** Returns true if --llama-server is active */
@@ -174,6 +181,12 @@ export function getAnthropic() {
       return wrapLanguageModel({ model: createClaudeCodeModel(id), middleware: recordingMiddleware(id) });
     };
   }
+  if (_antigravity) {
+    return (modelId) => {
+      const id = getModel(modelId);
+      return wrapLanguageModel({ model: createAntigravityModel(id), middleware: recordingMiddleware(id) });
+    };
+  }
   // If llama-server is configured, use Chat Completions API directly.
   // AI SDK v6 defaults to /v1/responses (Responses API), but llama-server only
   // implements /v1/chat/completions. Returning openaiProvider.chat() forces the
@@ -249,7 +262,7 @@ export function getAnthropic() {
         } catch (_) { /* not JSON */ }
       }
 
-      const response = await fetch(url, init);
+      const response = await undiciFetch(url, { ...init, dispatcher: noTimeoutAgent });
 
       // Pass through error responses and already-streaming SDK requests unchanged.
       if (!wasNonStreaming || !response.ok) return response;
@@ -371,6 +384,7 @@ async function _parseOpenAISSE(response) {
   let content = '';
   let promptTokens = 0, completionTokens = 0;
   let finishReason = null, model = '';
+  const toolCallsMap = new Map(); // index -> { id, type, function: { name, arguments } }
 
   while (true) {
     const { done, value } = await reader.read();
@@ -387,8 +401,25 @@ async function _parseOpenAISSE(response) {
       try { chunk = JSON.parse(raw); } catch (_) { continue; }
 
       if (chunk.model) model = chunk.model;
-      const delta = chunk.choices?.[0]?.delta?.content;
-      if (delta) content += delta;
+      const deltaObj = chunk.choices?.[0]?.delta;
+      if (deltaObj?.content) content += deltaObj.content;
+      if (Array.isArray(deltaObj?.tool_calls)) {
+        for (const tc of deltaObj.tool_calls) {
+          const idx = tc.index ?? 0;
+          if (!toolCallsMap.has(idx)) {
+            toolCallsMap.set(idx, {
+              id: tc.id || `call_${idx}`,
+              type: tc.type || 'function',
+              function: { name: '', arguments: '' },
+            });
+          }
+          const entry = toolCallsMap.get(idx);
+          if (tc.id) entry.id = tc.id;
+          if (tc.type) entry.type = tc.type;
+          if (tc.function?.name) entry.function.name += tc.function.name;
+          if (tc.function?.arguments) entry.function.arguments += tc.function.arguments;
+        }
+      }
       if (chunk.choices?.[0]?.finish_reason) finishReason = chunk.choices[0].finish_reason;
       if (chunk.usage) {
         promptTokens = chunk.usage.prompt_tokens ?? promptTokens;
@@ -397,11 +428,20 @@ async function _parseOpenAISSE(response) {
     }
   }
 
+  const toolCalls = [...toolCallsMap.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([, v]) => v);
+  const message = {
+    role: 'assistant',
+    content: content || (toolCalls.length > 0 ? null : ''),
+    ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+  };
+
   return {
     id: `chatcmpl-local`,
     object: 'chat.completion',
     model,
-    choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: finishReason }],
+    choices: [{ index: 0, message, finish_reason: finishReason }],
     usage: { prompt_tokens: promptTokens, completion_tokens: completionTokens, total_tokens: promptTokens + completionTokens },
   };
 }
@@ -410,6 +450,8 @@ async function _parseOpenAISSE(response) {
 export function getModel(defaultModel) {
   // llama-server serves a single model; use a generic identifier
   if (_llamaServerURL) return _customConfig?.model || 'local-model';
+  // Antigravity CLI defaults to Gemini 4 Neon unless overridden with --model
+  if (_antigravity) return _customConfig?.model || DEFAULT_ANTIGRAVITY_MODEL;
   return _customConfig?.model || defaultModel;
 }
 
@@ -417,12 +459,13 @@ const KNOWN_ANTHROPIC_MODELS = ['claude-opus-4-8', 'claude-opus-4-7', 'claude-op
 
 export function supportsAnthropicSamplingParams(defaultModel = 'claude-opus-5-5') {
   if (_llamaServerURL) return true;
+  if (_antigravity) return false;
   return KNOWN_ANTHROPIC_MODELS.some(m => getModel(defaultModel).includes(m));
 }
 
 /** Returns true only for models that support Anthropic context management features. */
 export function supportsContextManagement() {
-  if (_llamaServerURL || _claudeCode) return false;  // neither supports API cache control
+  if (_llamaServerURL || _claudeCode || _antigravity) return false;  // none supports API cache control
   return !getModel('claude-opus-5-5').includes('haiku');
 }
 

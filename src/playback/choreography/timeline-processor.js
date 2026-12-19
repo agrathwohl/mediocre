@@ -49,6 +49,45 @@ export class TimelineProcessor {
     // Indices for efficient event processing
     this.timelineIndex = 0;
     this.backgroundIndex = 0;
+
+    // Queue of delayed actions waiting for currentTime >= executeAt
+    this.pendingActions = [];
+    this._pendingSeq = 0;
+  }
+
+  /**
+   * Executes any scheduled delayed actions whose executeAt <= currentTime
+   * @private
+   */
+  _flushPendingActions(currentTime, actionExecutor, objectPool, audioData) {
+    if (this.pendingActions.length === 0) return 0;
+
+    // Extract due actions while preserving chronological (executeAt, order) sequence
+    const due = [];
+    const remaining = [];
+    for (const item of this.pendingActions) {
+      if (currentTime >= item.executeAt) {
+        due.push(item);
+      } else {
+        remaining.push(item);
+      }
+    }
+
+    if (due.length === 0) return 0;
+
+    due.sort((a, b) => (a.executeAt - b.executeAt) || (a.order - b.order));
+    this.pendingActions = remaining;
+
+    for (const item of due) {
+      actionExecutor.executeAction(
+        item.action,
+        objectPool,
+        this.activeObjects,
+        audioData,
+        currentTime
+      );
+    }
+    return due.length;
   }
 
   /**
@@ -66,6 +105,17 @@ export class TimelineProcessor {
     const { amplitude = 0, velocity = 0 } = audioData;
     let executedCount = 0;
     const executedEvents = [];
+
+    // First flush any previously scheduled delayed actions that are now due
+    this._flushPendingActions(currentTime, actionExecutor, objectPool, audioData);
+
+    // Advance timelineIndex past any contiguous already-executed prefix
+    while (
+      this.timelineIndex < this.timeline.length &&
+      this.executedEvents.has(`event_${this.timelineIndex}`)
+    ) {
+      this.timelineIndex++;
+    }
 
     // Process all events that should trigger by current time
     for (let i = this.timelineIndex; i < this.timeline.length; i++) {
@@ -86,15 +136,30 @@ export class TimelineProcessor {
       );
 
       if (shouldTrigger) {
-        // Execute all actions for this event
+        const triggerTime = (
+          (event.trigger?.type === 'time' || event.trigger?.type === 'onset') &&
+          typeof event.trigger.at === 'number'
+        ) ? event.trigger.at : currentTime;
+
+        // Execute immediate actions and enqueue delayed actions
         if (event.actions) {
           for (const action of event.actions) {
-            actionExecutor.executeAction(
-              action,
-              objectPool,
-              this.activeObjects,
-              audioData
-            );
+            const delay = typeof action?.delay === 'number' && action.delay > 0 ? action.delay : 0;
+            if (delay > 0) {
+              this.pendingActions.push({
+                executeAt: triggerTime + delay,
+                order: this._pendingSeq++,
+                action
+              });
+            } else {
+              actionExecutor.executeAction(
+                action,
+                objectPool,
+                this.activeObjects,
+                audioData,
+                currentTime
+              );
+            }
           }
         }
 
@@ -109,19 +174,19 @@ export class TimelineProcessor {
           type: event.trigger?.type,
           label: event.label
         });
-
-        // Update timeline index for time-based events (optimization)
-        if (event.trigger?.type === 'time') {
-          this.timelineIndex = i + 1;
-        }
-      } else if (
-        event.trigger?.type === 'time' &&
-        event.trigger?.at > currentTime
-      ) {
-        // Stop checking future time-based events (optimization)
-        break;
       }
     }
+
+    // Advance contiguous executed prefix again
+    while (
+      this.timelineIndex < this.timeline.length &&
+      this.executedEvents.has(`event_${this.timelineIndex}`)
+    ) {
+      this.timelineIndex++;
+    }
+
+    // Flush again in case a triggerTime + small delay is already <= currentTime
+    this._flushPendingActions(currentTime, actionExecutor, objectPool, audioData);
 
     return { executedCount, events: executedEvents };
   }
@@ -183,6 +248,8 @@ export class TimelineProcessor {
     this.executedEvents.clear();
     this.executedBackgroundEvents.clear();
     this.activeObjects.clear();
+    this.pendingActions = [];
+    this._pendingSeq = 0;
     this.timelineIndex = 0;
     this.backgroundIndex = 0;
   }
@@ -253,9 +320,10 @@ export class TimelineProcessor {
    * @returns {Object|null} Next event or null if none
    */
   getNextEvent(currentTime) {
-    for (const event of this.timeline) {
-      if (event.trigger?.type === 'time' && event.trigger?.at > currentTime) {
-        if (!this.executedEvents.has(`event_${this.timeline.indexOf(event)}`)) {
+    for (let i = 0; i < this.timeline.length; i++) {
+      const event = this.timeline[i];
+      if ((event.trigger?.type === 'time' || event.trigger?.type === 'onset') && event.trigger?.at > currentTime) {
+        if (!this.executedEvents.has(`event_${i}`)) {
           return event;
         }
       }
@@ -271,7 +339,7 @@ export class TimelineProcessor {
    */
   getTimeUntilNextEvent(currentTime) {
     const nextEvent = this.getNextEvent(currentTime);
-    if (nextEvent?.trigger?.type === 'time') {
+    if (nextEvent?.trigger?.type === 'time' || nextEvent?.trigger?.type === 'onset') {
       return nextEvent.trigger.at - currentTime;
     }
     return null;
@@ -308,10 +376,11 @@ export class TimelineProcessor {
    * @param {number} targetTime - Time to skip to
    */
   skipToTime(targetTime) {
+    this.pendingActions = [];
     // Mark all timeline events before targetTime as executed
     for (let i = 0; i < this.timeline.length; i++) {
       const event = this.timeline[i];
-      if (event.trigger?.type === 'time' && event.trigger?.at <= targetTime) {
+      if ((event.trigger?.type === 'time' || event.trigger?.type === 'onset') && event.trigger?.at <= targetTime) {
         this.executedEvents.add(`event_${i}`);
         this.timelineIndex = i + 1;
       }

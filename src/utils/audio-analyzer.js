@@ -1,12 +1,9 @@
 #!/usr/bin/env node
 
-import { exec } from 'child_process';
-import { promisify } from 'util';
+import { execa } from 'execa';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-
-const execAsync = promisify(exec);
 
 /**
  * Shared audio analysis module for ASCII animations
@@ -79,10 +76,10 @@ export class AudioAnalyzer {
   async _getAudioDuration() {
     const soxBin = process.env.SOX_BIN || 'sox';
     try {
-      const { stdout } = await execAsync(
-        `${soxBin} "${this.audioFile}" -n stat 2>&1 | grep "Length" | awk '{print $3}'`
-      );
-      const duration = parseFloat(stdout.trim());
+      const { stdout, stderr } = await execa(soxBin, [this.audioFile, '-n', 'stat'], { reject: false });
+      const combined = `${stdout || ''}\n${stderr || ''}`;
+      const m = combined.match(/Length\s*\(seconds\):\s*([\d.]+)/i);
+      const duration = m ? parseFloat(m[1]) : NaN;
       return isNaN(duration) ? 30 : duration;
     } catch (error) {
       console.log(`Could not get audio duration: ${error.message}`);
@@ -145,9 +142,12 @@ export class AudioAnalyzer {
     try {
       // audiowaveform outputs JSON with peak data
       // --pixels-per-second controls resolution (samples per second)
-      await execAsync(
-        `${audiowaveformBin} -i "${this.audioFile}" -o "${tempJsonPath}" --pixels-per-second ${this.sampleRate} --bits 8`
-      );
+      await execa(audiowaveformBin, [
+        '-i', this.audioFile,
+        '-o', tempJsonPath,
+        '--pixels-per-second', String(this.sampleRate),
+        '--bits', '8',
+      ]);
 
       const waveformData = JSON.parse(await fs.promises.readFile(tempJsonPath, 'utf8'));
 
@@ -182,17 +182,18 @@ export class AudioAnalyzer {
   async _extractWithFFmpeg() {
     const ffmpegBin = process.env.FFMPEG_BIN || 'ffmpeg';
     // CRITICAL: FFmpeg outputs filter metadata to stderr, not stdout!
-    // We must use 2>&1 to redirect stderr to stdout so we can capture it
-    const { stdout } = await execAsync(
-      `${ffmpegBin} -i "${this.audioFile}" -af "astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.Peak_level:file=-" -f null - 2>&1 | grep "Peak_level" | cut -d'=' -f2`
-    );
+    const { stdout, stderr } = await execa(ffmpegBin, [
+      '-i', this.audioFile,
+      '-af', 'astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.Peak_level:file=-',
+      '-f', 'null', '-',
+    ], { reject: false });
+    const combined = `${stdout || ''}\n${stderr || ''}`;
 
-    return stdout.split('\n')
-      .filter(line => line.trim())
-      .map(val => {
+    return combined.split('\n')
+      .filter(line => line.includes('Peak_level'))
+      .map(line => {
+        const val = line.split('=')[1];
         const num = parseFloat(val);
-        // Convert from dB to linear (0-1 range)
-        // FFmpeg gives negative dB values, 0 dB = max
         if (isNaN(num)) return 0;
         const linear = Math.pow(10, num / 20);
         return Math.min(1, Math.max(0, linear));
@@ -200,47 +201,26 @@ export class AudioAnalyzer {
   }
 
   /**
-   * Extract amplitudes using Sox (one command for entire file)
+   * Extract amplitudes using Sox
    * @private
    */
   async _extractWithSox() {
     const soxBin = process.env.SOX_BIN || 'sox';
-    // Get audio duration first
-    const { stdout: durationOutput } = await execAsync(
-      `${soxBin} "${this.audioFile}" -n stat 2>&1 | grep "Length" | awk '{print $3}'`
-    );
-    const duration = parseFloat(durationOutput.trim()) || 30;
-
-    // Calculate sample points
-    const totalSamples = Math.floor(duration * this.sampleRate);
+    const duration = await this._getAudioDuration();
+    const totalSamples = Math.max(1, Math.floor(duration * this.sampleRate));
     const sampleInterval = duration / totalSamples;
-
-    // Extract all samples in one command using Sox segments
     const amplitudes = [];
-    const batchSize = 100; // Process 100 samples at a time
 
-    for (let batch = 0; batch < Math.ceil(totalSamples / batchSize); batch++) {
-      const startIdx = batch * batchSize;
-      const endIdx = Math.min(startIdx + batchSize, totalSamples);
-
-      // Build sox command for this batch
-      let soxCommand = '';
-      for (let i = startIdx; i < endIdx; i++) {
-        const startTime = i * sampleInterval;
-        const endTime = startTime + sampleInterval;
-        soxCommand += `${soxBin} "${this.audioFile}" -n trim ${startTime} =${endTime} stat 2>&1 | grep "Maximum amplitude" | awk '{print $3}' && `;
-      }
-      soxCommand = soxCommand.slice(0, -4); // Remove last " && "
-
-      const { stdout } = await execAsync(soxCommand);
-      const batchAmplitudes = stdout.split('\n')
-        .filter(line => line.trim())
-        .map(val => {
-          const num = parseFloat(val);
-          return isNaN(num) ? 0 : Math.abs(num);
-        });
-
-      amplitudes.push(...batchAmplitudes);
+    for (let i = 0; i < totalSamples; i++) {
+      const startTime = i * sampleInterval;
+      const endTime = startTime + sampleInterval;
+      const { stdout, stderr } = await execa(soxBin, [
+        this.audioFile, '-n', 'trim', String(startTime), `=${endTime}`, 'stat',
+      ], { reject: false });
+      const combined = `${stdout || ''}\n${stderr || ''}`;
+      const m = combined.match(/Maximum amplitude:\s*([-\d.]+)/i);
+      const num = m ? parseFloat(m[1]) : 0;
+      amplitudes.push(isNaN(num) ? 0 : Math.abs(num));
     }
 
     return amplitudes;

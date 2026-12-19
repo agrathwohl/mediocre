@@ -16,12 +16,16 @@ export function repairJSONEscapes(jsonText) {
   // Three or more consecutive quotes is always invalid JSON
   jsonText = jsonText.replace(/"""+/g, () => '\\"');
 
-  // Third pass: Escape invalid backslashes instead of removing them
-  // Convert \<char> to \\<char> if it's not a valid JSON escape
-  // Valid JSON escapes: \" \\ \/ \b \f \n \r \t \uXXXX
-  // The negative lookbehind (?<!\\) ensures we don't double-escape already-valid sequences
-  // This preserves backslashes in ASCII art by properly escaping them
-  jsonText = jsonText.replace(/(?<!\\)\\(?!["\\/bfnrtu]|u[0-9a-fA-F]{4})/g, '\\\\');
+  // Third pass: Escape invalid backslashes instead of removing them.
+  // Match full runs of backslashes + the following character so even/odd backslash runs
+  // and invalid \u (not followed by 4 hex digits) are handled accurately.
+  jsonText = jsonText.replace(/(\\+)(u[0-9a-fA-F]{4}|["\\/bfnrt]|[\s\S]?)/g, (match, slashes, next) => {
+    if (slashes.length % 2 === 0) return match; // all backslashes already paired
+    if (next && (/^["\\/bfnrt]$/.test(next) || /^u[0-9a-fA-F]{4}$/.test(next))) {
+      return match; // valid JSON escape
+    }
+    return `${slashes}\\${next}`; // escape the trailing lone backslash
+  });
 
   // Fourth pass: Fix invalid enum values
   // Transition type fixes - valid values: "cut" | "crossfade" | "dissolve"

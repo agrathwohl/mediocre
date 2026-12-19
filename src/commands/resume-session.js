@@ -66,6 +66,20 @@ export async function resumeSession({ sessionFile, maxIterations = 5, interactiv
     gateController,
   });
 
+  if (result?.enhancedAbc) {
+    const baseNoExt = options.abcFilePath.replace(/\.abc$/i, '');
+    let version = 1;
+    let finalPath = `${baseNoExt}_${version}.abc`;
+    while (true) {
+      try { await fs.access(finalPath); } catch { break; }
+      version++;
+      finalPath = `${baseNoExt}_${version}.abc`;
+    }
+    await fs.writeFile(finalPath, result.enhancedAbc);
+    result.finalPath = finalPath;
+    console.log(chalk.green(`💾 Final resumed output written: ${path.basename(finalPath)}`));
+  }
+
   console.log(chalk.green('\n✅ Session resumed and completed'));
   return result;
 }

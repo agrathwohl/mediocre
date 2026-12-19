@@ -5,9 +5,9 @@ node_modules/
 .env
 
 # Output directories
-output/
-temp/
-dataset/
+/output/
+/temp/
+/dataset/
 
 # Build directory
 dist/

@@ -45,10 +45,15 @@ export async function validateAbcCommand(options) {
         console.log(`Applying automatic fixes to ${path.basename(abcFile)}...`);
         const fixedContent = validation.fixedNotation;
         
-        // Save the fixed content back to the original file
+        // Save the fixed content back to the original file and re-validate
         await fs.promises.writeFile(abcFile, fixedContent);
-        console.log(`\u2705 Fixed ABC notation saved to: ${abcFile}`);
-        fixedCount++;
+        const recheck = await validateAbcNotation(fixedContent);
+        if (recheck.isValid) {
+          console.log(`\u2705 Fixed ABC notation saved and verified: ${abcFile}`);
+          fixedCount++;
+        } else {
+          console.warn(`\u26a0\ufe0f Saved ${abcFile}, but ${recheck.issues.length} issue(s) remain after auto-fix.`);
+        }
       }
       
       console.log(`Processed ${abcFiles.length} files: ${validCount} already valid, ${fixedCount} fixed.`);
@@ -78,9 +83,15 @@ export async function validateAbcCommand(options) {
     // Determine the output path
     const outputPath = options.output || options.input;
     
-    // Save the fixed content
+    // Save the fixed content and re-validate
     await fs.promises.writeFile(outputPath, fixedContent);
-    console.log(`Fixed ABC notation saved to: ${outputPath}`);
+    const recheck = await validateAbcNotation(fixedContent);
+    if (recheck.isValid) {
+      console.log(`✅ Fixed ABC notation saved and verified: ${outputPath}`);
+    } else {
+      console.warn(`⚠️ Saved ${outputPath}, but ${recheck.issues.length} issue(s) remain after auto-fix:`);
+      recheck.issues.forEach(issue => console.warn(`  - ${issue}`));
+    }
   } catch (error) {
     console.error('Error validating ABC file:', error);
   }

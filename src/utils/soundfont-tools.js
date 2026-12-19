@@ -9,8 +9,8 @@ const __dirname = path.dirname(__filename);
 // Cache the soundfont index to avoid repeated file reads
 let cachedIndex = null;
 
-const SOUNDFONT_INDEX_PATH = '/home/gwohl/code/mediocre/soundfonts/soundfont_index.json';
-const SOUNDFONT_DIR = '/home/gwohl/code/mediocre/soundfonts/500-soundfonts-full-gm-sets';
+const SOUNDFONT_INDEX_PATH = process.env.MEDIOCRE_SOUNDFONT_INDEX || '/home/gwohl/code/mediocre/soundfonts/soundfont_index.json';
+const SOUNDFONT_DIR = process.env.MEDIOCRE_SOUNDFONT_DIR || '/home/gwohl/code/mediocre/soundfonts/500-soundfonts-full-gm-sets';
 
 /**
  * BLACKLISTED SOUNDFONTS - These crash TiMidity with segfaults

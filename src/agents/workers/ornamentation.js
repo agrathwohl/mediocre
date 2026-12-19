@@ -93,12 +93,29 @@ ${ABC2MIDI_REFERENCE}${customSystemPrompt ? '\n\n## EXTENDED DIRECTIVE SET\n' + 
         .trim();
       const at = cleaned.search(/^% SEGMENT \d+:/m);
       if (at > 0) cleaned = cleaned.slice(at);
+      else if (at === -1 && /^% SEGMENT \d+:/m.test(seg.text)) {
+        const expectedMarker = seg.text.match(/^% SEGMENT \d+:.*$/m)[0];
+        cleaned = `${expectedMarker}\n${cleaned}`;
+      }
 
       const barsBefore = JSON.stringify([...barCounts(header, seg.text)]);
       const barsAfter = JSON.stringify([...barCounts(header, cleaned)]);
       if (barsAfter !== barsBefore) {
         throw new Error(`Ornamentation changed the bar counts of segment ${k} (before ${barsBefore}, after ${barsAfter})`);
       }
+
+      // Verify ornamentation did not introduce new abc2midi syntax errors
+      const beforeAbc = joinSegments(header, segments);
+      const candidateSegments = segments.map((s, idx) => (idx === k - 1 ? { name: seg.name, text: cleaned } : s));
+      const afterAbc = joinSegments(header, candidateSegments);
+      const [beforeVal, afterVal] = await Promise.all([
+        validateAbcNotation(beforeAbc),
+        validateAbcNotation(afterAbc),
+      ]);
+      if (afterVal.issues.length > beforeVal.issues.length) {
+        throw new Error(`Ornamentation introduced new abc2midi error(s) in segment ${k}: ${afterVal.issues.slice(0, 5).join(' | ')}`);
+      }
+
       segments[k - 1] = { name: seg.name, text: cleaned };
     }
 

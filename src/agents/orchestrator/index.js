@@ -20,6 +20,7 @@ import { addMidiExpression } from '../workers/midi-expression.js';
 import { writeFailure } from '../shared/utils.js';
 import { enhanceDrums } from '../workers/drum-specialist.js';
 import { validateAbcNotation } from '../../utils/claude.js';
+import { analyzeAbcMidi, formatMidiReport } from '../../utils/midi-verifier.js';
 import fs from 'fs/promises';
 import path from 'path';
 import { buildSessionData } from '../../control/session-persistence.js';
@@ -135,6 +136,8 @@ export async function orchestratorAgent(options) {
     genres,
     workHistory = [],
     qaFeedback = null,
+    qaResult = null,
+    midiMetrics = null,
     iteration = 0,
     maxIterations = 10,
     selectedSoundfonts = null,
@@ -157,7 +160,9 @@ export async function orchestratorAgent(options) {
   const context = buildOrchestratorContext({
     musicalContext,
     workHistory,
-    qaFeedback,
+    qaFeedback: qaFeedback ?? qaResult?.recommendations ?? null,
+    qaResult,
+    midiMetrics,
     iteration,
   });
 
@@ -220,6 +225,9 @@ ${abc2midiWarnings.length > 20 ? `HIGH PRIORITY: ${abc2midiWarnings.length} warn
 Sample warnings:
 ${abc2midiWarnings.slice(0, 15).join('\n')}`
   : '✅ No abc2midi warnings'}
+
+## COMPILED MIDI TELEMETRY
+${context.midiMetricsSummary}
 
 ## LATEST QA FEEDBACK
 ${context.qaFeedbackSummary}
@@ -342,40 +350,54 @@ ${iteration >= maxIterations - 1 ? `
       throw new Error('Orchestrator returned "invoke" without agent or directive');
     }
 
-    // Programmatic error gate — if abc2midi hard errors persist, force composition agent.
-    // The composition agent already tried self-correction; orchestrator must try again.
-    if (abc2midiErrors.length > 0 && decision.agent !== 'composition') {
-      console.log(`🚨 abc2midi error gate override: forcing composition agent (was: ${decision.agent || 'done'})`);
-      decision.action = 'invoke';
-      decision.agent = 'composition';
-      decision.directive = `Fix ${abc2midiErrors.length} abc2midi hard error(s) that are causing corrupted/truncated MIDI output. Errors: ${abc2midiErrors.slice(0, 10).join('; ')}`;
-      decision.segments = segmentsForErrors(currentAbc, abc2midiErrors);
-      decision.expectedImprovement = 'Eliminate abc2midi errors so MIDI output is valid and complete';
-    }
-
-    // Programmatic composition completeness gate — belt and suspenders enforcement.
-    // If QA has outstanding high-priority duration issues, force composition agent
-    // regardless of what the LLM decided.
-    const highPriorityDurationIssues = (Array.isArray(qaFeedback) ? qaFeedback : []).filter(
-      r => r.priority === 'high' && r.category === 'duration'
-    );
-    if (highPriorityDurationIssues.length > 0 &&
-        decision.action === 'invoke' &&
-        decision.agent !== 'composition') {
-      const expansionDirective = highPriorityDurationIssues.map(r => r.action).join('. ');
-      console.log(`⚠️  Duration gate override: forcing composition agent (was: ${decision.agent})`);
-      decision.agent = 'composition';
-      decision.directive = expansionDirective;
-      decision.segments = [];
-      decision.expectedImprovement = 'Expand composition to meet duration requirements before post-processing';
-    }
-
-    return decision;
+    return applyOrchestratorGates(decision, {
+      currentAbc,
+      abc2midiErrors,
+      qaFeedback: qaFeedback ?? qaResult?.recommendations ?? null,
+    });
 
   } catch (error) {
     console.error('Orchestrator agent error:', error.message);
     throw error;
   }
+}
+
+/**
+ * Programmatic safety gates applied to orchestrator decisions so neither
+ * hard abc2midi errors nor high-priority duration issues can be bypassed
+ * (including when the LLM attempts to declare action: "done").
+ */
+export function applyOrchestratorGates(decision, { currentAbc, abc2midiErrors = [], qaFeedback = null }) {
+  const result = { ...decision };
+
+  // Programmatic error gate — if abc2midi hard errors persist, force composition agent
+  // even if the LLM tried to declare action: "done" or invoke another worker.
+  if (abc2midiErrors.length > 0 && (result.action !== 'invoke' || result.agent !== 'composition')) {
+    console.log(`🚨 abc2midi error gate override: forcing composition agent (was: ${result.action}/${result.agent || 'none'})`);
+    result.action = 'invoke';
+    result.agent = 'composition';
+    result.directive = `Fix ${abc2midiErrors.length} abc2midi hard error(s) that are causing corrupted/truncated MIDI output. Errors: ${abc2midiErrors.slice(0, 10).join('; ')}`;
+    result.segments = segmentsForErrors(currentAbc, abc2midiErrors);
+    result.expectedImprovement = 'Eliminate abc2midi errors so MIDI output is valid and complete';
+  }
+
+  // Programmatic composition completeness gate — if QA has outstanding high-priority
+  // duration issues, force composition agent even if the LLM tried to declare "done".
+  const highPriorityDurationIssues = (Array.isArray(qaFeedback) ? qaFeedback : []).filter(
+    r => r.priority === 'high' && r.category === 'duration'
+  );
+  if (highPriorityDurationIssues.length > 0 &&
+      (result.action !== 'invoke' || result.agent !== 'composition')) {
+    const expansionDirective = highPriorityDurationIssues.map(r => r.action).join('. ');
+    console.log(`⚠️  Duration gate override: forcing composition agent (was: ${result.action}/${result.agent || 'none'})`);
+    result.action = 'invoke';
+    result.agent = 'composition';
+    result.directive = expansionDirective;
+    result.segments = [];
+    result.expectedImprovement = 'Expand composition to meet duration requirements before post-processing';
+  }
+
+  return result;
 }
 
 /**
@@ -392,6 +414,8 @@ export async function orchestratorAgentEnhance(options) {
     genres,
     workHistory = [],
     qaFeedback = null,
+    qaResult = null,
+    midiMetrics = null,
     iteration = 0,
     maxIterations = 10,
     selectedSoundfonts = null,
@@ -413,7 +437,14 @@ export async function orchestratorAgentEnhance(options) {
   }
 
   const anthropic = getAnthropic();
-  const context = buildOrchestratorContext({ musicalContext, workHistory, qaFeedback, iteration });
+  const context = buildOrchestratorContext({
+    musicalContext,
+    workHistory,
+    qaFeedback: qaFeedback ?? qaResult?.recommendations ?? null,
+    qaResult,
+    midiMetrics,
+    iteration,
+  });
 
   const complaintBlock = userComplaint ? `
 ## ⚠️ USER COMPLAINT — ABSOLUTE TOP PRIORITY
@@ -470,6 +501,9 @@ ${abc2midiWarnings.length > 0
 Sample warnings:
 ${abc2midiWarnings.slice(0, 15).join('\n')}`
   : '✅ No abc2midi warnings'}
+
+## COMPILED MIDI TELEMETRY
+${context.midiMetricsSummary}
 
 ## LATEST QA FEEDBACK
 ${context.qaFeedbackSummary}
@@ -532,32 +566,11 @@ This is the first iteration. Read the composition with read_abc_file first, then
       throw new Error('Orchestrator returned "invoke" without agent or directive');
     }
 
-    // Programmatic error gate
-    if (abc2midiErrors.length > 0 && decision.agent !== 'composition') {
-      console.log(`🚨 abc2midi error gate override: forcing composition agent (was: ${decision.agent || 'done'})`);
-      decision.action = 'invoke';
-      decision.agent = 'composition';
-      decision.directive = `Fix ${abc2midiErrors.length} abc2midi hard error(s). Errors: ${abc2midiErrors.slice(0, 10).join('; ')}`;
-      decision.segments = segmentsForErrors(currentAbc, abc2midiErrors);
-      decision.expectedImprovement = 'Eliminate abc2midi errors so MIDI output is valid and complete';
-    }
-
-    // Duration gate
-    const highPriorityDurationIssues = (Array.isArray(qaFeedback) ? qaFeedback : []).filter(
-      r => r.priority === 'high' && r.category === 'duration'
-    );
-    if (highPriorityDurationIssues.length > 0 &&
-        decision.action === 'invoke' &&
-        decision.agent !== 'composition') {
-      const expansionDirective = highPriorityDurationIssues.map(r => r.action).join('. ');
-      console.log(`⚠️  Duration gate override: forcing composition agent (was: ${decision.agent})`);
-      decision.agent = 'composition';
-      decision.directive = expansionDirective;
-      decision.segments = [];
-      decision.expectedImprovement = 'Expand composition to meet duration requirements before post-processing';
-    }
-
-    return decision;
+    return applyOrchestratorGates(decision, {
+      currentAbc,
+      abc2midiErrors,
+      qaFeedback: qaFeedback ?? qaResult?.recommendations ?? null,
+    });
 
   } catch (error) {
     console.error('Orchestrator agent error (enhance):', error.message);
@@ -601,13 +614,15 @@ function segmentsForErrors(abc, errors) {
 }
 
 /**
- * Build context summary for orchestrator prompt
+ * Build context summary for orchestrator prompt.
+ * Includes full QA sub-scores, verdict, issues, recommendations, and compiled MIDI telemetry
+ * so orchestrator gates (e.g. techniqueFidelity / fusionStrategy) have real data.
  */
-function buildOrchestratorContext(options) {
-  const { musicalContext, workHistory, qaFeedback, iteration } = options;
+export function buildOrchestratorContext(options) {
+  const { musicalContext, workHistory, qaFeedback, qaResult = null, midiMetrics = null } = options;
 
   // Musical context summary
-  const musicalContextSummary = musicalContext.analysis
+  const musicalContextSummary = musicalContext?.analysis
     ? `Style: ${musicalContext.metadata?.style || 'unspecified'}\n` + musicalContext.analysis.substring(0, 1500) + '...'
     : 'No musical context available';
 
@@ -615,29 +630,49 @@ function buildOrchestratorContext(options) {
   let workHistorySummary = 'No previous work';
   if (workHistory.length > 0) {
     workHistorySummary = workHistory.map((work, i) =>
-      `${i + 1}. ${work.agent} (score: ${work.qaScore.toFixed(1)}/10): ${work.directive}`
+      `${i + 1}. ${work.agent} (score: ${work.qaScore.toFixed(1)}/10, verdict: ${work.qaVerdict || '?'}): ${work.directive}`
     ).join('\n');
   }
 
-  // QA feedback summary
+  // QA feedback summary (scores + verdict + issues + recommendations)
+  const recs = Array.isArray(qaFeedback) ? qaFeedback : (qaResult?.recommendations || null);
   let qaFeedbackSummary = 'No QA feedback yet (first iteration)';
-  if (qaFeedback) {
-    const highPriority = qaFeedback.filter(r => r.priority === 'high');
-    const mediumPriority = qaFeedback.filter(r => r.priority === 'medium');
-
-    qaFeedbackSummary = `
-HIGH PRIORITY (${highPriority.length}):
-${highPriority.map(r => `- [${r.category}] ${r.action}`).join('\n') || 'None'}
-
-MEDIUM PRIORITY (${mediumPriority.length}):
-${mediumPriority.map(r => `- [${r.category}] ${r.action}`).join('\n') || 'None'}
-    `.trim();
+  if (qaResult || recs) {
+    const parts = [];
+    if (qaResult) {
+      const scores = qaResult.scores || {};
+      const scorePairs = Object.entries(scores).map(([k, v]) => `${k}: ${v}/10`);
+      parts.push(`VERDICT: ${String(qaResult.verdict || 'unknown').toUpperCase()}`);
+      if (scorePairs.length > 0) parts.push(`SCORES: ${scorePairs.join(' | ')}`);
+      if (qaResult.summary) parts.push(`SUMMARY: ${qaResult.summary}`);
+      const issues = qaResult.issues || {};
+      const criticalOrMajor = [
+        ...(issues.technical || []).map(i => `[technical/${i.severity}] ${i.description}`),
+        ...(issues.musical || []).map(i => `[musical/${i.severity}] ${i.description}`),
+        ...(issues.fusion || []).map(i => `[fusion/${i.severity}] ${i.description}`),
+      ].filter(s => s.includes('/critical]') || s.includes('/major]'));
+      if (criticalOrMajor.length > 0) {
+        parts.push(`CRITICAL/MAJOR ISSUES:\n${criticalOrMajor.slice(0, 10).map(s => `- ${s}`).join('\n')}`);
+      }
+    }
+    if (recs) {
+      const highPriority = recs.filter(r => r.priority === 'high');
+      const mediumPriority = recs.filter(r => r.priority === 'medium');
+      parts.push(
+        `HIGH PRIORITY (${highPriority.length}):\n${highPriority.map(r => `- [${r.category}] ${r.action}`).join('\n') || 'None'}`,
+        `MEDIUM PRIORITY (${mediumPriority.length}):\n${mediumPriority.map(r => `- [${r.category}] ${r.action}`).join('\n') || 'None'}`
+      );
+    }
+    qaFeedbackSummary = parts.join('\n\n');
   }
+
+  const midiMetricsSummary = formatMidiReport(midiMetrics);
 
   return {
     musicalContextSummary,
     workHistorySummary,
     qaFeedbackSummary,
+    midiMetricsSummary,
   };
 }
 
@@ -675,12 +710,27 @@ export async function orchestratePostProcessing(options) {
   let lastQaResult = resumeState?.lastQaResult ?? null;
   let lastAbc2midiWarnings = resumeState?.lastAbc2midiWarnings ?? [];
   let lastAbc2midiErrors = resumeState?.lastAbc2midiErrors ?? [];
-  let iteration = resumeState?.currentIteration ?? 0;
+  let lastMidiMetrics = null;
+  let iteration = resumeState?.currentIteration ?? resumeState?.iteration ?? 0;
   const writtenPaths = resumeState?.writtenPaths ? [...resumeState.writtenPaths] : [];
   let stopped = false;
   // When resuming, maxIterations is ADDITIVE from current iteration
   if (resumeState) {
     maxIterations = iteration + configMaxIterations;
+  }
+
+  // Seed iteration 0 with foundation validation & MIDI telemetry so the orchestrator
+  // never runs blind on a foundation that already has abc2midi errors or desync.
+  if (!resumeState) {
+    const [initVal, initMidi] = await Promise.all([
+      validateAbcNotation(currentAbc),
+      analyzeAbcMidi(currentAbc),
+    ]);
+    lastAbc2midiWarnings = initVal.warnings || [];
+    lastAbc2midiErrors = initVal.issues || [];
+    lastMidiMetrics = initMidi;
+  } else {
+    lastMidiMetrics = await analyzeAbcMidi(currentAbc);
   }
 
   console.log('\n🎼 Starting Orchestrated Post-Processing');
@@ -713,6 +763,8 @@ export async function orchestratePostProcessing(options) {
         genres,
         workHistory,
         qaFeedback: lastQaResult?.recommendations || null,
+        qaResult: lastQaResult,
+        midiMetrics: lastMidiMetrics,
         iteration,
         maxIterations,
         selectedSoundfonts,
@@ -823,10 +875,14 @@ export async function orchestratePostProcessing(options) {
       writtenPaths.push(iterPath);
       console.log(`💾 Iteration written: ${path.basename(iterPath)}`);
 
-      // Run abc2midi validation to capture errors and warnings for next orchestrator decision
-      const iterValidation = await validateAbcNotation(newAbc);
+      // Run abc2midi validation & MIDI telemetry to capture ground truth for next orchestrator decision
+      const [iterValidation, iterMidiMetrics] = await Promise.all([
+        validateAbcNotation(newAbc),
+        analyzeAbcMidi(newAbc),
+      ]);
       lastAbc2midiWarnings = iterValidation.warnings || [];
       lastAbc2midiErrors = iterValidation.issues || [];
+      lastMidiMetrics = iterMidiMetrics;
       if (lastAbc2midiErrors.length > 0) {
         console.warn(`   🚨 ${lastAbc2midiErrors.length} abc2midi error(s) persist — feeding to orchestrator`);
       }
@@ -926,7 +982,7 @@ export async function orchestratePostProcessing(options) {
   // ── Interrupted: save best-so-far to interrupts dir ──
   if (exitReason === 'interrupted') {
     try {
-      const interruptsDir = path.resolve(path.dirname(abcFilePath), '..', 'mediocre', 'output', 'interrupts');
+      const interruptsDir = path.join(path.dirname(abcFilePath), 'interrupts');
       await fs.mkdir(interruptsDir, { recursive: true });
       const baseName = path.basename(abcFilePath, '.abc');
       const interruptPath = path.join(interruptsDir, `___${baseName}.abc`);
@@ -949,8 +1005,9 @@ export async function orchestratePostProcessing(options) {
       let baselineQaResult = lastQaResult;
       if (!baselineQaResult) {
         console.log('   Running baseline QA for comparison...');
+        const baselinePath = iteration > 0 ? `${baseNoExt}_iter${iteration}.abc` : abcFilePath;
         baselineQaResult = await reviewCompositionWithAgent({
-          abcFilePath: `${baseNoExt}_iter${iteration}.abc`,
+          abcFilePath: baselinePath,
           genre: genres.hybrid,
           classicalGenre: genres.classical,
           modernGenre: genres.modern,

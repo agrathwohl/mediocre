@@ -115,56 +115,92 @@ export function corruptArt(art, lineCorruption = 0.3, charCorruption = 0.1) {
 }
 
 /**
- * Dissolve effect - Gradual fade-out based on position
+ * Deterministic spatial hash in [0, 1) for monotonic flicker-free transitions.
+ * @param {number} x
+ * @param {number} y
+ * @returns {number}
+ */
+function cellHash(x, y) {
+  let n = ((x * 374761393) ^ (y * 668265263)) >>> 0;
+  n = Math.imul(n ^ (n >>> 13), 1274126177) >>> 0;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+/**
+ * Dissolve effect - Monotonic spatial fade-out based on progress (0-1)
  * @param {Object} art - Art object
  * @param {number} [progress=0.5] - Dissolve progress (0-1)
  * @returns {Object} Dissolved art object
  */
 export function dissolveArt(art, progress = 0.5) {
+  const p = Math.max(0, Math.min(1, progress));
+  if (p <= 0) return { ...art };
   const lines = art.art.split("\n");
-  const dissolved = lines.map((line, i) =>
-    line
-      .split("")
-      .map((char, j) => {
-        const dissolveChance = (i + j) / (lines.length + line.length);
-        return Math.random() < dissolveChance * progress ? " " : char;
+  const maxY = Math.max(1, lines.length);
+  const dissolved = lines.map((line, y) => {
+    const chars = Array.from(line);
+    const maxX = Math.max(1, chars.length);
+    return chars
+      .map((char, x) => {
+        if (char === " ") return " ";
+        if (p >= 1) return " ";
+        // Combine diagonal sweep with deterministic per-cell noise
+        const sweep = ((y / maxY) * 0.45 + (x / maxX) * 0.25 + cellHash(x, y) * 0.30);
+        if (sweep < p) return " ";
+        if (sweep < p + 0.08) return "░";
+        return char;
       })
-      .join(""),
-  );
+      .join("");
+  });
   return { ...art, art: dissolved.join("\n") };
 }
 
 /**
- * Explode effect - Scatters characters outward
+ * Explode effect - Scatters characters radially outward from center
  * @param {Object} art - Art object
  * @param {number} [progress=0.5] - Explosion progress (0-1)
  * @returns {Object} Exploded art object
  */
 export function explodeArt(art, progress = 0.5) {
-  const lines = art.art.split("\n");
-  const height = lines.length;
-  const width = Math.max(...lines.map((l) => l.length));
-  const centerX = Math.floor(width / 2);
-  const centerY = Math.floor(height / 2);
+  const p = Math.max(0, Math.min(1, progress));
+  const lines = art.art.split("\n").map((l) => Array.from(l));
+  const srcH = lines.length;
+  const srcW = lines.reduce((m, r) => Math.max(m, r.length), 0);
+  if (srcH === 0 || srcW === 0) return { ...art };
 
-  const exploded = Array(height)
+  const padX = Math.min(24, Math.round(p * 12));
+  const padY = Math.min(12, Math.round(p * 6));
+  const outH = Math.min(60, srcH + padY * 2);
+  const outW = Math.min(120, srcW + padX * 2);
+  const srcCx = (srcW - 1) / 2;
+  const srcCy = (srcH - 1) / 2;
+  const outCx = (outW - 1) / 2;
+  const outCy = (outH - 1) / 2;
+
+  const exploded = Array(outH)
     .fill(null)
-    .map(() => Array(width).fill(" "));
+    .map(() => Array(outW).fill(" "));
+  const debris = ["✦", "✧", "·", "*", "░", "▒", "▪"];
 
-  for (let y = 0; y < lines.length; y++) {
+  for (let y = 0; y < srcH; y++) {
     for (let x = 0; x < lines[y].length; x++) {
-      if (lines[y][x] && lines[y][x] !== " ") {
-        const dx = x - centerX;
-        const dy = y - centerY;
-        const dist = Math.sqrt(dx * dx + dy * dy);
-        const angle = Math.atan2(dy, dx);
+      const ch = lines[y][x];
+      if (!ch || ch === " ") continue;
+      const dx = x - srcCx;
+      const dy = y - srcCy;
+      const h = cellHash(x, y);
+      const jitterAngle = (h - 0.5) * 0.65 * p;
+      const angle = Math.atan2(dy, dx) + jitterAngle;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      const boost = 1 + p * (1.8 + h * 1.4);
+      const newX = Math.round(outCx + Math.cos(angle) * (dist * boost + p * 2.5));
+      const newY = Math.round(outCy + Math.sin(angle) * (dist * boost + p * 1.2));
 
-        const newDist = dist * (1 + progress * 2);
-        const newX = Math.round(centerX + Math.cos(angle) * newDist);
-        const newY = Math.round(centerY + Math.sin(angle) * newDist);
-
-        if (newY >= 0 && newY < height && newX >= 0 && newX < width) {
-          exploded[newY][newX] = lines[y][x];
+      if (newY >= 0 && newY < outH && newX >= 0 && newX < outW) {
+        if (p > 0.65 && h < (p - 0.5) * 1.6) {
+          exploded[newY][newX] = debris[Math.floor(h * debris.length) % debris.length];
+        } else {
+          exploded[newY][newX] = ch;
         }
       }
     }
@@ -268,33 +304,57 @@ export function noiseArt(art, intensity = 0.1) {
 }
 
 /**
- * Morph effect - Blends between current art and target pattern
+ * Morph effect - Deterministic centered cell-by-cell blend between source and target art
  * @param {Object} art - Current art object
  * @param {Object} targetArt - Target art object
  * @param {number} progress - Morph progress (0-1)
  * @returns {Object} Morphed art object
  */
 export function morphArt(art, targetArt, progress) {
-  const sourceLines = art.art.split("\n");
-  const targetLines = targetArt.art.split("\n");
-  const height = Math.max(sourceLines.length, targetLines.length);
-  const width = Math.max(
-    ...sourceLines.map((l) => l.length),
-    ...targetLines.map((l) => l.length),
-  );
+  const p = Math.max(0, Math.min(1, progress));
+  const sourceLines = art.art.split("\n").map((l) => Array.from(l));
+  const targetLines = targetArt.art.split("\n").map((l) => Array.from(l));
+  const srcH = sourceLines.length;
+  const tgtH = targetLines.length;
+  const srcW = sourceLines.reduce((m, r) => Math.max(m, r.length), 0);
+  const tgtW = targetLines.reduce((m, r) => Math.max(m, r.length), 0);
+
+  const height = Math.max(srcH, tgtH);
+  const width = Math.max(srcW, tgtW);
+  const srcOffY = Math.floor((height - srcH) / 2);
+  const srcOffX = Math.floor((width - srcW) / 2);
+  const tgtOffY = Math.floor((height - tgtH) / 2);
+  const tgtOffX = Math.floor((width - tgtW) / 2);
+  const frontierChars = ["░", "▒", "▓", "◈", "✦"];
 
   const morphed = [];
 
   for (let y = 0; y < height; y++) {
     let line = "";
     for (let x = 0; x < width; x++) {
-      const sourceChar = sourceLines[y]?.[x] || " ";
-      const targetChar = targetLines[y]?.[x] || " ";
+      const sy = y - srcOffY;
+      const sx = x - srcOffX;
+      const ty = y - tgtOffY;
+      const tx = x - tgtOffX;
+      const sourceChar = (sy >= 0 && sy < srcH && sx >= 0 && sx < sourceLines[sy].length)
+        ? sourceLines[sy][sx] : " ";
+      const targetChar = (ty >= 0 && ty < tgtH && tx >= 0 && tx < targetLines[ty].length)
+        ? targetLines[ty][tx] : " ";
 
-      if (Math.random() < progress) {
+      if (p <= 0) {
+        line += sourceChar;
+      } else if (p >= 1) {
         line += targetChar;
       } else {
-        line += sourceChar;
+        const h = cellHash(x, y);
+        const threshold = h * 0.75 + (y / Math.max(1, height)) * 0.25;
+        if (threshold < p - 0.06) {
+          line += targetChar;
+        } else if (threshold < p + 0.06 && (sourceChar !== " " || targetChar !== " ") && sourceChar !== targetChar) {
+          line += frontierChars[Math.floor(h * frontierChars.length) % frontierChars.length];
+        } else {
+          line += sourceChar;
+        }
       }
     }
     morphed.push(line);

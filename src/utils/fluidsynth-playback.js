@@ -16,7 +16,7 @@ import path from 'path';
 import { execa } from 'execa';
 import { getAbc2midiBinary } from './llm-client.js';
 
-const SOUNDFONT_DIR = '/home/gwohl/code/mediocre/soundfonts/500-soundfonts-full-gm-sets';
+const SOUNDFONT_DIR = process.env.MEDIOCRE_SOUNDFONT_DIR || '/home/gwohl/code/mediocre/soundfonts/500-soundfonts-full-gm-sets';
 
 /**
  * FluidSynth playback manager (CLI-based)

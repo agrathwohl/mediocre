@@ -1,6 +1,95 @@
 import { z } from 'zod';
 
 /**
+ * Canonical enums for Choreography Schema v1.1 runtime capabilities.
+ * Shared by buildChoreographySchemaV1_1 and the multi-agent generator so
+ * the LLM schema and playback renderer never drift out of sync.
+ */
+export const ASCII_TRANSFORM_EFFECTS = [
+  'none',
+  'glitch',
+  'shatter',
+  'explode',
+  'melt',
+  'liquify',
+  'dissolve',
+  'pixelate',
+  'corrupt',
+  'vortex',
+  'wormhole',
+  'singularity',
+  'plasma',
+  'quantum',
+  'electric',
+  'crystallize',
+  'fractal',
+  'inversion',
+  'mirror',
+  'flip',
+  'invert',
+  'rainbow',
+  'noise',
+  'pulse',
+  'multiply'
+];
+
+export const SPAWN_ENTRANCE_EFFECTS = [
+  'none',
+  'dissolve',
+  'materialize',
+  'quantum',
+  'glitch',
+  'wormhole',
+  'shatter'
+];
+
+export const DESPAWN_EXIT_EFFECTS = [
+  'none',
+  'fade',
+  'dissolve',
+  'explode',
+  'melt',
+  'liquify',
+  'shatter',
+  'wormhole',
+  'singularity',
+  'vortex',
+  'glitch'
+];
+
+export const MOVE_MODES = [
+  'linear',
+  'arc',
+  'orbit',
+  'wave',
+  'shake',
+  'teleport'
+];
+
+export const FORMATION_PATTERNS = [
+  'circle',
+  'ring',
+  'line',
+  'vertical',
+  'grid',
+  'v',
+  'diagonal',
+  'spiral',
+  'burst',
+  'converge'
+];
+
+export const AUDIO_MAP_PROPERTIES = [
+  'scale',
+  'jitter',
+  'alpha',
+  'glitch',
+  'wave',
+  'hue',
+  'none'
+];
+
+/**
  * Choreography Schema v1.1 (Extended) for AI visualization generation
  * Extracted from generate-choreography-new.js for better maintainability
  *
@@ -131,94 +220,140 @@ export function buildChoreographySchemaV1_1() {
       relative: z.boolean().default(false)
     }),
     track: z.string().optional(),
+    effect: z.enum(SPAWN_ENTRANCE_EFFECTS).optional(),
+    duration: z.number().optional(),
     delay: z.number().optional()
   });
 
-  const MoveAction = z.object({
-    type: z.literal("move"),
-    target: z.string().describe("Object ID or 'all' or track ID"),
-    movement: z.union([
-      z.object({
-        preset: z.string(),
-        duration: dynamicNumber,
-        easing: z.string().optional()
-      }),
-      z.object({
-        path: z.array(z.object({
-          x: dynamicNumber,
-          y: dynamicNumber,
-          time: dynamicNumber
-        }))
-      }),
-      z.object({
-        velocity: z.object({ x: dynamicNumber, y: dynamicNumber }),
-        acceleration: z.object({ x: dynamicNumber, y: dynamicNumber }).optional()
-      })
-    ]),
-    delay: z.number().optional()
-  });
+  const MoveAction = z.union([
+    z.object({
+      type: z.literal("move"),
+      objectId: z.string(),
+      to: z.object({ x: dynamicNumber, y: dynamicNumber }).optional(),
+      mode: z.enum(MOVE_MODES).optional(),
+      radius: z.number().optional(),
+      speed: z.number().optional(),
+      duration: dynamicNumber,
+      delay: z.number().optional()
+    }),
+    z.object({
+      type: z.literal("move"),
+      target: z.string().describe("Object ID or 'all' or track ID"),
+      movement: z.union([
+        z.object({
+          preset: z.string(),
+          duration: dynamicNumber,
+          easing: z.string().optional()
+        }),
+        z.object({
+          path: z.array(z.object({
+            x: dynamicNumber,
+            y: dynamicNumber,
+            time: dynamicNumber
+          }))
+        }),
+        z.object({
+          velocity: z.object({ x: dynamicNumber, y: dynamicNumber }),
+          acceleration: z.object({ x: dynamicNumber, y: dynamicNumber }).optional()
+        })
+      ]),
+      delay: z.number().optional()
+    })
+  ]);
 
   const TransformAction = z.object({
     type: z.literal("transform"),
-    target: z.string(),
-    effect: z.string().describe("Transformation effect name"),
+    target: z.string().optional(),
+    objectId: z.string().optional(),
+    scale: z.number().optional(),
+    rotation: z.number().optional(),
+    alpha: z.number().optional(),
+    effect: z.enum(ASCII_TRANSFORM_EFFECTS).optional().describe("ASCII distortion / visual transformation effect"),
+    intensity: z.number().optional(),
+    morphTo: z.string().optional().describe("Target template name to morph ASCII art into"),
     duration: dynamicNumber,
     delay: z.number().optional()
   });
 
   const FormationAction = z.object({
     type: z.literal("formation"),
-    objects: z.array(z.string()),
-    pattern: z.string(),
+    objects: z.array(z.string()).optional(),
+    objectIds: z.array(z.string()).optional(),
+    pattern: z.enum(FORMATION_PATTERNS),
     center: z.object({ x: dynamicNumber, y: dynamicNumber }),
+    radius: z.number().optional(),
     duration: dynamicNumber,
     stagger: z.number().optional(),
     delay: z.number().optional()
   });
 
-  const VisualAction = z.object({
-    type: z.literal("visual"),
-    target: z.string(),
-    changes: z.object({
+  const VisualAction = z.union([
+    z.object({
+      type: z.literal("visual"),
+      objectId: z.string(),
       color: z.string().optional(),
-      scale: dynamicNumber.optional(),
-      rotation: dynamicNumber.optional(),
-      opacity: dynamicNumber.optional(),
-      blur: dynamicNumber.optional(),
-      glow: z.object({
-        color: z.string(),
-        radius: dynamicNumber
-      }).optional()
+      borderColor: z.string().optional(),
+      alpha: z.number().optional(),
+      duration: dynamicNumber,
+      delay: z.number().optional()
     }),
-    duration: dynamicNumber,
-    easing: z.string().optional(),
-    delay: z.number().optional()
-  });
+    z.object({
+      type: z.literal("visual"),
+      target: z.string(),
+      changes: z.object({
+        color: z.string().optional(),
+        borderColor: z.string().optional(),
+        scale: dynamicNumber.optional(),
+        rotation: dynamicNumber.optional(),
+        opacity: dynamicNumber.optional(),
+        blur: dynamicNumber.optional(),
+        glow: z.object({
+          color: z.string(),
+          radius: dynamicNumber
+        }).optional()
+      }),
+      duration: dynamicNumber,
+      easing: z.string().optional(),
+      delay: z.number().optional()
+    })
+  ]);
 
   const DestroyAction = z.object({
-    type: z.literal("destroy"),
-    target: z.string(),
-    effect: z.string().optional(),
+    type: z.enum(["destroy", "despawn"]),
+    target: z.string().optional(),
+    objectId: z.string().optional(),
+    objectIds: z.array(z.string()).optional(),
+    effect: z.enum(DESPAWN_EXIT_EFFECTS).optional(),
+    duration: z.number().optional(),
     delay: z.number().optional()
   });
 
-  const AudioMapAction = z.object({
-    type: z.literal("audio-map"),
-    target: z.string(),
-    mapping: z.object({
-      amplitude: z.object({
-        property: z.string(),
-        range: z.array(dynamicNumber),
-        smoothing: z.number().optional()
-      }).optional(),
-      frequency: z.object({
-        band: z.string(),
-        property: z.string(),
-        range: z.array(dynamicNumber)
-      }).optional()
+  const AudioMapAction = z.union([
+    z.object({
+      type: z.literal("audio-map"),
+      objectId: z.string(),
+      property: z.enum(AUDIO_MAP_PROPERTIES),
+      intensity: z.number(),
+      delay: z.number().optional()
     }),
-    delay: z.number().optional()
-  });
+    z.object({
+      type: z.literal("audio-map"),
+      target: z.string(),
+      mapping: z.object({
+        amplitude: z.object({
+          property: z.string(),
+          range: z.array(dynamicNumber),
+          smoothing: z.number().optional()
+        }).optional(),
+        frequency: z.object({
+          band: z.string(),
+          property: z.string(),
+          range: z.array(dynamicNumber)
+        }).optional()
+      }),
+      delay: z.number().optional()
+    })
+  ]);
 
   const BackgroundAction = z.object({
     type: z.literal("background"),

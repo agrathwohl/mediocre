@@ -62,6 +62,8 @@ export async function enhanceComposition(options) {
         hybrid: context.metadata.genre || '',
       },
       maxIterations,
+      selectedSoundfonts: context.metadata.soundfonts || null,
+      drumPrescription: context.metadata.drumPrescription || null,
       gateController,
       enhance: true,
     });
@@ -79,12 +81,8 @@ export async function enhanceComposition(options) {
   console.log(`   Iterations: ${result.iterations}`);
   console.log(`   Workers Used: ${[...new Set(result.workHistory.map(w => w.agent))].join(', ')}`);
   if (result.finalQaResult) {
-    const avgScore = (
-      result.finalQaResult.scores.technical +
-      result.finalQaResult.scores.musical +
-      result.finalQaResult.scores.fusion +
-      result.finalQaResult.scores.completeness
-    ) / 4;
+    const scoreVals = Object.values(result.finalQaResult.scores || {});
+    const avgScore = scoreVals.length ? scoreVals.reduce((s, v) => s + v, 0) / scoreVals.length : 0;
     console.log(`   Final QA Score: ${avgScore.toFixed(1)}/10`);
     console.log(`   Verdict: ${result.finalQaResult.verdict}`);
   }

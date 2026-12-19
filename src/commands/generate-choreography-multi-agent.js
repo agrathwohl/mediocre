@@ -4,6 +4,14 @@ import chalk from 'chalk';
 import fs from 'fs/promises';
 import { getAnthropic } from '../utils/claude.js';
 import { repairJSONEscapes, parseTemplatesField } from '../utils/json-repair.js';
+import {
+  ASCII_TRANSFORM_EFFECTS,
+  SPAWN_ENTRANCE_EFFECTS,
+  DESPAWN_EXIT_EFFECTS,
+  MOVE_MODES,
+  FORMATION_PATTERNS,
+  AUDIO_MAP_PROPERTIES
+} from '../utils/choreography-schema.js';
 
 /**
  * Multi-Agent Choreography Generation
@@ -53,18 +61,17 @@ function buildTemplatesSchema() {
   });
 }
 
-// Agent 4a - Lifecycle events (spawn/despawn)
-function buildLifecycleEventSchema() {
+// Agent 4a - Lifecycle events (spawn/despawn with entrance & exit effects; 9 optional params < 24)
+export function buildLifecycleEventSchema() {
   return z.object({
     label: z.string(),
     trigger: z.object({
       type: z.enum(["time", "beat", "onset"]),
       at: z.number().optional(),
-      beat: z.number().optional(),
-      offset: z.number().optional()
+      beat: z.number().optional()
     }),
     actions: z.array(z.union([
-      // Spawn action (8 params)
+      // Spawn action (4 optional params)
       z.object({
         type: z.literal("spawn"),
         objectId: z.string(),
@@ -74,57 +81,89 @@ function buildLifecycleEventSchema() {
           y: z.number()
         }),
         track: z.string().optional(),
+        effect: z.enum(SPAWN_ENTRANCE_EFFECTS).optional(),
+        duration: z.number().optional(),
         delay: z.number().optional()
       }),
-      // Despawn action (3 params)
+      // Despawn action (3 optional params)
       z.object({
         type: z.literal("despawn"),
         objectId: z.string(),
+        effect: z.enum(DESPAWN_EXIT_EFFECTS).optional(),
+        duration: z.number().optional(),
         delay: z.number().optional()
       })
     ]))
   });
 }
 
-// Agent 4b - Operation events (move/transform/visual)
-function buildOperationsEventSchema() {
+// Agent 4b - Operation events (move/transform/visual/formation/audio-map; 21 optional params < 24)
+export function buildOperationsEventSchema() {
   return z.object({
     label: z.string(),
     trigger: z.object({
       type: z.enum(["time", "beat", "onset"]),
       at: z.number().optional(),
-      beat: z.number().optional(),
-      offset: z.number().optional()
+      beat: z.number().optional()
     }),
     actions: z.array(z.union([
-      // Move action (7 params)
+      // Move action: linear, arc, orbit, wave, shake, teleport (5 optional params)
       z.object({
         type: z.literal("move"),
         objectId: z.string(),
         to: z.object({
           x: z.number(),
           y: z.number()
-        }),
+        }).optional(),
+        mode: z.enum(MOVE_MODES).optional(),
+        radius: z.number().optional(),
+        speed: z.number().optional(),
         duration: z.number(),
         delay: z.number().optional()
       }),
-      // Transform action (7 params)
+      // Transform action: ASCII effects, morphTo, scale, rotation, alpha (7 optional params)
       z.object({
         type: z.literal("transform"),
         objectId: z.string(),
         scale: z.number().optional(),
         rotation: z.number().optional(),
         alpha: z.number().optional(),
+        effect: z.enum(ASCII_TRANSFORM_EFFECTS).optional(),
+        intensity: z.number().optional(),
+        morphTo: z.string().optional(),
         duration: z.number(),
         delay: z.number().optional()
       }),
-      // Visual action (6 params)
+      // Visual action: color, glowing borderColor, alpha (4 optional params)
       z.object({
         type: z.literal("visual"),
         objectId: z.string(),
         color: z.string().optional(),
+        borderColor: z.string().optional(),
         alpha: z.number().optional(),
         duration: z.number(),
+        delay: z.number().optional()
+      }),
+      // Formation action: arrange a group of objects geometrically (2 optional params)
+      z.object({
+        type: z.literal("formation"),
+        objectIds: z.array(z.string()),
+        pattern: z.enum(FORMATION_PATTERNS),
+        center: z.object({
+          x: z.number(),
+          y: z.number()
+        }),
+        radius: z.number(),
+        duration: z.number(),
+        stagger: z.number().optional(),
+        delay: z.number().optional()
+      }),
+      // Audio-map action: bind live audio amplitude/velocity to object behavior (1 optional param)
+      z.object({
+        type: z.literal("audio-map"),
+        objectId: z.string(),
+        property: z.enum(AUDIO_MAP_PROPERTIES),
+        intensity: z.number(),
         delay: z.number().optional()
       })
     ]))
@@ -277,21 +316,25 @@ DESCRIPTION: ${description}${formatLibrettoContext(libretto)}${onsetInfo}${backg
 
 Generate 20-50 lifecycle events with TWO ACTION TYPES:
 
-SPAWN (create object):
+SPAWN (create object — optionally with an entrance materialization effect):
 {
   "type": "spawn",
-  "objectId": "unique_id",     // REQUIRED: unique identifier
-  "template": "template_name", // REQUIRED: from AVAILABLE TEMPLATES
+  "objectId": "unique_id",          // REQUIRED: unique identifier
+  "template": "template_name",      // REQUIRED: from AVAILABLE TEMPLATES
   "position": {"x": 640, "y": 360}, // REQUIRED: screen coords (0-1280, 0-720)
-  "track": "foreground",       // Optional: foreground/background/ambient
-  "delay": 0                   // Optional: delay in seconds
+  "track": "foreground",            // Optional: foreground/background/ambient
+  "effect": "dissolve",             // Optional entrance reveal: none|dissolve|materialize|quantum|glitch|wormhole|shatter
+  "duration": 0.9,                  // Optional entrance reveal duration in seconds
+  "delay": 0                        // Optional: delay in seconds
 }
 
-DESPAWN (remove object):
+DESPAWN (remove object — use exit effects instead of lifeless instant pops whenever dramatic):
 {
   "type": "despawn",
-  "objectId": "existing_id",   // REQUIRED: reference spawned object
-  "delay": 0                   // Optional: delay in seconds
+  "objectId": "existing_id",        // REQUIRED: reference spawned object
+  "effect": "explode",              // Optional exit effect: none|fade|dissolve|explode|melt|liquify|shatter|wormhole|singularity|vortex|glitch
+  "duration": 1.2,                  // Optional exit animation duration in seconds (omit or 0 for hard instant cut)
+  "delay": 0                        // Optional: delay in seconds
 }
 
 CRITICAL RULES:
@@ -300,7 +343,6 @@ CRITICAL RULES:
 - template MUST be from AVAILABLE TEMPLATES
 - Space events throughout ${metadata.duration}s duration
 - Align to onset times when appropriate
-- KEEP EVERY OBJECT MOVING: give each spawned object a chain of MOVE actions that covers its whole lifetime, with a new destination every 2-4 seconds. Put each MOVE in its own event whose trigger "at" is the time the previous move ends. Do not chain moves with delay. No object may sit still. Vary the paths: arcs, loops, zigzags, bounces, floating up and down.
 
 OBJECT LIFETIME COORDINATION:
 Your lifecycle decisions directly impact Agent 4b (operations agent) downstream:
@@ -319,11 +361,10 @@ Create KALEIDOSCOPIC and GEOMETRICAL visual narratives through strategic spawnin
    - Example: spawn 5-8 objects in a circle formation around center (640, 360)
    - Example: spawn objects in diagonal lines, triangular clusters, or symmetrical arrangements
 
-2. NARRATIVE THROUGH APPEARANCE/DISAPPEARANCE:
-   - Use spawn timing to create visual buildup (gradual accumulation of elements)
-   - Despawn strategically to create dramatic clearing or dissolution
-   - Group spawns/despawns to tell a story (emergence → climax → fade)
-   - Example: spawn ambient objects gradually, then spawn action objects suddenly
+2. NARRATIVE THROUGH MATERIALIZATION & DISSOLUTION:
+   - Use entrance "effect" + "duration" on spawns (dissolve, materialize, quantum, glitch, wormhole, shatter) when objects emerge organically, or omit for crisp percussive cuts
+   - Use dramatic exit "effect" + "duration" on despawns (dissolve, explode, melt, liquify, shatter, wormhole, singularity, vortex, fade) instead of popping objects out of existence — keep instant cut (no effect) strictly for hard musical breaks/cuts
+   - Group spawns/despawns to tell a story (emergence → transformation → climax → dissolution)
 
 3. SPATIAL CHOREOGRAPHY:
    - Distribute spawns across all screen regions (corners, edges, center, quadrants)
@@ -341,8 +382,24 @@ Think of the screen as a CANVAS where object placement creates larger GEOMETRICA
 Return 20-50 lifecycle events.`;
 }
 
-function buildOperationsPrompt(metadata, spawnedObjects, description, onsetData, backgroundResult, libretto = null) {
-  const objectIds = spawnedObjects.join(', ');
+function buildOperationsPrompt(metadata, spawnedObjects, description, onsetData, backgroundResult, libretto = null, templates = null) {
+  // Support either rich lifecycle entries { objectId, spawnAt, despawnAt, position } or plain ID strings
+  const objectListText = spawnedObjects.map((entry) => {
+    if (typeof entry === 'string') return `- ${entry}`;
+    const start = entry.spawnAt !== undefined ? `${entry.spawnAt}s` : '0s';
+    const end = entry.despawnAt !== undefined ? `${entry.despawnAt}s` : `${metadata.duration}s (end)`;
+    const pos = entry.position ? ` at (${entry.position.x}, ${entry.position.y})` : '';
+    const tpl = entry.template ? ` [${entry.template}]` : '';
+    return `- ${entry.objectId}${tpl}: active ${start} → ${end}${pos}`;
+  }).join('\n');
+
+  let templateCatalog = '';
+  if (templates && templates.objects && Object.keys(templates.objects).length > 0) {
+    const entries = Object.entries(templates.objects)
+      .map(([name, t]) => `- ${name}: ${t.description || 'ASCII shape'}`)
+      .join('\n');
+    templateCatalog = `\n\nAVAILABLE TEMPLATES FOR morphTo (use exact template IDs to morph one ASCII shape into another):\n${entries}`;
+  }
 
   let onsetInfo = '';
   if (onsetData) {
@@ -360,99 +417,94 @@ function buildOperationsPrompt(metadata, spawnedObjects, description, onsetData,
     backgroundInfo = `\n\nBACKGROUND SCENE CHANGES:\nThe stage atmosphere changes at these times - coordinate your operations with these mood shifts:\n${bgSummary}`;
   }
 
-  return `Generate operation events (MOVE/TRANSFORM/VISUAL) for spawned objects with KALEIDOSCOPIC and GEOMETRICAL choreography.
+  return `Generate rich, varied operation events (MOVE, TRANSFORM/EFFECT/MORPH, VISUAL, FORMATION, AUDIO-MAP) for spawned ASCII objects.
 
 METADATA:
 - Duration: ${metadata.duration}s
 - BPM: ${metadata.bpm}
 
-SPAWNED OBJECT IDs: ${objectIds}
+SPAWNED OBJECTS AND THEIR EXACT ACTIVE WINDOWS (every action on an object MUST trigger inside its active window [spawnAt, despawnAt]):
+${objectListText}${templateCatalog}
 
 DESCRIPTION: ${description}${formatLibrettoContext(libretto)}${onsetInfo}${backgroundInfo}
 
-Generate 50-80 operation events with THREE ACTION TYPES:
+Generate 60-90 operation events using ALL FIVE ACTION TYPES:
 
-MOVE (change position):
+1. MOVE (rich trajectories — NOT just straight lines):
 {
   "type": "move",
-  "objectId": "obj_id",        // REQUIRED: from SPAWNED OBJECT IDs
-  "to": {"x": 800, "y": 400},  // REQUIRED: destination coords
-  "duration": 2,               // REQUIRED: animation duration
-  "delay": 0                   // Optional
+  "objectId": "obj_id",            // REQUIRED
+  "to": {"x": 800, "y": 400},      // Optional for orbit/wave/shake (destination or orbit center)
+  "mode": "arc",                   // Optional: linear|arc|orbit|wave|shake|teleport (default: linear)
+  "radius": 180,                   // Optional: orbit radius, arc lift height, wave amplitude, or shake magnitude (in 1280x720 px)
+  "speed": 2.5,                    // Optional: orbit rad/s, wave Hz, or shake speed
+  "duration": 3,                   // REQUIRED: seconds (for orbit, 0 = orbit continuously)
+  "delay": 0                       // Optional
 }
 
-TRANSFORM (scale/rotate):
+2. TRANSFORM (ASCII material distortions, shape-to-shape morphing, flips, echoes, scale/rotation/alpha):
 {
   "type": "transform",
-  "objectId": "obj_id",        // REQUIRED: from SPAWNED OBJECT IDs
-  "scale": 1.5,                // Optional: scale multiplier
-  "rotation": 45,              // Optional: degrees
-  "alpha": 0.8,                // Optional: 0.0-1.0
-  "duration": 1,               // REQUIRED
-  "delay": 0                   // Optional
+  "objectId": "obj_id",            // REQUIRED
+  "effect": "plasma",              // Optional ASCII effect:
+                                   //   Material/wave: plasma, quantum, electric, crystallize, noise, rainbow, invert
+                                   //   Disruption: glitch, shatter, pixelate, corrupt, melt, liquify, dissolve, explode
+                                   //   Spatial warp: vortex, wormhole, singularity, fractal, inversion
+                                   //   Geometric/burst: mirror, flip, pulse, multiply (spawns fading echo copies)
+                                   //   Reset: none (restores clean original ASCII art)
+  "intensity": 1.0,                // Optional: 0.2-2.0 strength (default 1.0)
+  "morphTo": "other_template_id",  // Optional: smoothly morphs this object's ASCII art cell-by-cell into another template!
+  "scale": 1.3,                    // Optional: scale multiplier
+  "rotation": 45,                  // Optional: degrees
+  "alpha": 0.9,                    // Optional: 0.0-1.0
+  "duration": 4,                   // REQUIRED: seconds (for timed effects, reverts cleanly after duration; 0 = persistent until effect:"none")
+  "delay": 0                       // Optional
 }
 
-VISUAL (color changes):
+3. VISUAL (fill color, contrasting glowing borderColor outline, alpha):
 {
   "type": "visual",
-  "objectId": "obj_id",        // REQUIRED: from SPAWNED OBJECT IDs
-  "color": "#ff0000",          // Optional: hex color
-  "alpha": 1.0,                // Optional: 0.0-1.0
-  "duration": 1,               // REQUIRED
-  "delay": 0                   // Optional
+  "objectId": "obj_id",            // REQUIRED
+  "color": "#ff006e",              // Optional: interior hex color
+  "borderColor": "#fff3b0",        // Optional: distinct glowing outline/border hex color!
+  "alpha": 1.0,                    // Optional: 0.0-1.0
+  "duration": 1.5,                 // REQUIRED
+  "delay": 0                       // Optional
 }
 
-CRITICAL RULES:
-- objectId MUST reference spawned objects (from list above)
-- Don't reference despawned objects
-- Space events throughout ${metadata.duration}s duration
-- Align to onset times when appropriate
+4. FORMATION (choreograph 2+ active objects together into a geometric arrangement):
+{
+  "type": "formation",
+  "objectIds": ["obj1", "obj2", "obj3", "obj4"], // REQUIRED: active object IDs
+  "pattern": "circle",             // REQUIRED: circle|ring|line|vertical|grid|v|diagonal|spiral|burst|converge
+  "center": {"x": 640, "y": 360},  // REQUIRED: center in 1280x720 coords
+  "radius": 240,                   // REQUIRED: spread/radius in 1280x720 px
+  "duration": 2.5,                 // REQUIRED: glide duration in seconds
+  "stagger": 0.15,                 // Optional: stagger delay between each object in seconds
+  "delay": 0                       // Optional
+}
 
-VISUAL STORYTELLING & CHOREOGRAPHY AESTHETICS:
-Create KALEIDOSCOPIC and GEOMETRICAL visual narratives through dynamic operations:
+5. AUDIO-MAP (bind real-time audio amplitude/velocity directly to an object):
+{
+  "type": "audio-map",
+  "objectId": "obj_id",            // REQUIRED
+  "property": "jitter",            // REQUIRED: scale|jitter|alpha|glitch|wave|hue|none
+  "intensity": 0.9,                // REQUIRED: 0.1-2.0 (use 0 with "none" to stop)
+  "delay": 0                       // Optional
+}
 
-1. KALEIDOSCOPIC PATTERNS & SYMMETRY:
-   - Choreograph symmetrical movements (mirrored, radial, spiral patterns)
-   - Rotate objects in coordinated patterns (all rotate together, counter-rotate, cascading rotations)
-   - Create visual mandalas through synchronized transforms
-   - Example: rotate 4 objects by 90° simultaneously for symmetrical effect
-   - Example: move objects in circular paths around screen center
+CREATIVE GUIDANCE & RULES:
+- Draw freely from the entire toolkit so the visuals genuinely evolve across sections:
+  * ASCII "effect" transforms (plasma/quantum/electric/crystallize for texture, glitch/shatter/corrupt/pixelate for percussion/cuts, vortex/wormhole/singularity/melt/inversion/fractal for climaxes, mirror/flip/invert/pulse/multiply for accents)
+  * "morphTo" shape-to-shape morphs using exact IDs from AVAILABLE TEMPLATES at musical transformations
+  * "audio-map" bindings so objects react directly to live audio amplitude and velocity (scale, jitter, glitch, wave, alpha, hue)
+  * "formation" events arranging groups into circles, rings, grids, lines, verticals, Vs, diagonals, spirals, bursts, or convergences
+  * Varied "move" modes (linear, arc, orbit, wave, shake, teleport) and two-tone "visual" lighting ("color" + "borderColor")
+  * Scale, rotation, and alpha tweens wherever they serve the music
+- Every objectId MUST reference an active spawned object strictly inside its [spawnAt, despawnAt] window.
+- Space events throughout the entire ${metadata.duration}s duration and align dramatic hits to musical landmarks and onset times.
 
-2. GEOMETRICAL MOTION CHOREOGRAPHY:
-   - Move objects in geometric paths (circles, spirals, zigzags, straight lines)
-   - Create converging/diverging patterns (objects move toward/away from a point)
-   - Choreograph group formations (objects maintain relative positions while moving)
-   - Example: move 5 objects from corners toward center, then spiral outward
-   - Example: create diagonal sweeps across screen with staggered delays
-
-3. TRANSFORMATION STORYTELLING:
-   - Use scale to create depth illusion (growing = approaching, shrinking = receding)
-   - Coordinate transforms to tell narrative (buildup → climax → resolution)
-   - Create visual rhythm through repeated transform patterns
-   - Example: pulse-scale multiple objects in sync with music (scale 0.8 → 1.2 → 0.8)
-   - Example: fade objects in/out with alpha for ghostly appearance/disappearance
-
-4. COLOR & VISUAL DYNAMICS:
-   - Shift colors to create mood transitions (warm → cool, bright → dark)
-   - Coordinate color changes across multiple objects for unified palette shifts
-   - Use alpha fades for dramatic reveals or subtle background shifts
-   - Example: shift all objects to blue tones during ambient section
-   - Example: pulse alpha 0.3 → 1.0 → 0.3 for breathing effect
-
-5. SPATIAL CHOREOGRAPHY:
-   - Move objects to create macro shapes in motion (swarm behavior, flock patterns)
-   - Use screen space strategically: corners for isolation, center for focal points
-   - Create depth layers: background objects (top, smaller, slower), foreground (bottom, larger, faster)
-   - Screen bounds: x: 0-1280, y: 0-720 (center: 640, 360)
-
-6. MUSICAL & RHYTHMIC SYNCHRONIZATION:
-   - Time movements to musical onset times for impact
-   - Create visual acceleration/deceleration matching musical dynamics
-   - Coordinate transforms with beat patterns (every 4 beats, every measure)
-
-Think of operations as ANIMATING THE ARCHITECTURE created by Agent 4a. Your movements, transforms, and visuals bring the geometrical composition to LIFE.
-
-Return 15-40 operation events.`;
+Return 60-90 operation events.`;
 }
 
 function buildBackgroundPrompt(metadata, libretto = null, imageList = []) {
@@ -976,13 +1028,16 @@ export async function generateChoreographyMultiAgent(prompt, metadata, descripti
           // Show spawn details
           const spawns = event.actions.filter(a => a.type === 'spawn');
           spawns.forEach(spawn => {
-            console.log(chalk.gray(`    → Spawn: id=${spawn.objectId}, template=${spawn.template}, pos=${JSON.stringify(spawn.position)}`));
+            const eff = spawn.effect ? `, effect=${spawn.effect}` : '';
+            console.log(chalk.gray(`    → Spawn: id=${spawn.objectId}, template=${spawn.template}, pos=${JSON.stringify(spawn.position)}${eff}`));
           });
 
           // Show despawn details
           const despawns = event.actions.filter(a => a.type === 'despawn');
           despawns.forEach(despawn => {
-            console.log(chalk.gray(`    → Despawn: id=${despawn.objectId}`));
+            const eff = despawn.effect ? `, effect=${despawn.effect}` : '';
+            const dur = despawn.duration !== undefined ? `, duration=${despawn.duration}s` : '';
+            console.log(chalk.gray(`    → Despawn: id=${despawn.objectId}${eff}${dur}`));
           });
         }
         process.stdout.write(`\r  ${lifecycleEvents.length} lifecycle events...`);
@@ -1007,10 +1062,32 @@ export async function generateChoreographyMultiAgent(prompt, metadata, descripti
     // ========================================================================
     console.log(chalk.yellow('🎬 Agent 4b: Generating operations events (move/transform/visual)...'));
 
+    // Build exact per-object lifecycle table (spawnAt, despawnAt, spawn position) for Agent 4b
+    const objectLifecycles = new Map();
+    for (const evt of lifecycleEvents) {
+      const evtTime = typeof evt.trigger?.at === 'number' ? evt.trigger.at : undefined;
+      for (const act of (evt.actions || [])) {
+        if (act.type === 'spawn' && act.objectId) {
+          objectLifecycles.set(act.objectId, {
+            objectId: act.objectId,
+            template: act.template,
+            spawnAt: evtTime !== undefined ? Number((evtTime + (act.delay || 0)).toFixed(2)) : 0,
+            despawnAt: undefined,
+            position: act.position || null,
+          });
+        } else if ((act.type === 'despawn' || act.type === 'destroy') && act.objectId && objectLifecycles.has(act.objectId)) {
+          objectLifecycles.get(act.objectId).despawnAt = evtTime !== undefined
+            ? Number((evtTime + (act.delay || 0)).toFixed(2))
+            : undefined;
+        }
+      }
+    }
+    const spawnedObjectsList = Array.from(objectLifecycles.values());
+
     const { elementStream: operationsStream } = streamText({
       model,
       output: Output.array({ element: buildOperationsEventSchema() }),
-      prompt: buildOperationsPrompt(metadataResult.metadata, Array.from(spawnedObjectIds), description, onsetData, backgroundResult, librettoText),
+      prompt: buildOperationsPrompt(metadataResult.metadata, spawnedObjectsList, description, onsetData, backgroundResult, librettoText, templates),
       temperature: 0.7,
       maxTokens: 16000
     });
@@ -1029,9 +1106,13 @@ export async function generateChoreographyMultiAgent(prompt, metadata, descripti
           // Show operation details
           event.actions.forEach(action => {
             if (action.type === 'move') {
-              console.log(chalk.gray(`    → Move: id=${action.objectId}, to=${JSON.stringify(action.to)}, duration=${action.duration}s`));
+              const modeStr = action.mode ? ` mode=${action.mode}` : '';
+              const toStr = action.to ? ` to=${JSON.stringify(action.to)}` : '';
+              console.log(chalk.gray(`    → Move: id=${action.objectId}${modeStr}${toStr}, duration=${action.duration}s`));
             } else if (action.type === 'transform') {
               const props = [];
+              if (action.effect) props.push(`effect=${action.effect}`);
+              if (action.morphTo) props.push(`morphTo=${action.morphTo}`);
               if (action.scale !== undefined) props.push(`scale=${action.scale}`);
               if (action.rotation !== undefined) props.push(`rotation=${action.rotation}°`);
               if (action.alpha !== undefined) props.push(`alpha=${action.alpha}`);
@@ -1039,8 +1120,13 @@ export async function generateChoreographyMultiAgent(prompt, metadata, descripti
             } else if (action.type === 'visual') {
               const props = [];
               if (action.color) props.push(`color=${action.color}`);
+              if (action.borderColor) props.push(`border=${action.borderColor}`);
               if (action.alpha !== undefined) props.push(`alpha=${action.alpha}`);
               console.log(chalk.gray(`    → Visual: id=${action.objectId}, ${props.join(', ')}, duration=${action.duration}s`));
+            } else if (action.type === 'formation') {
+              console.log(chalk.gray(`    → Formation: pattern=${action.pattern}, objs=[${(action.objectIds || []).join(',')}], r=${action.radius}, duration=${action.duration}s`));
+            } else if (action.type === 'audio-map') {
+              console.log(chalk.gray(`    → AudioMap: id=${action.objectId}, property=${action.property}, intensity=${action.intensity}`));
             }
           });
         }
@@ -1078,12 +1164,21 @@ export async function generateChoreographyMultiAgent(prompt, metadata, descripti
     // ========================================================================
     console.log(chalk.cyan('\n🔧 Assembling choreography...'));
 
-    // Merge background events into timeline
+    // Merge background events into timeline; at identical timestamps run spawns first and despawns last
+    const eventPhaseOrder = (evt) => {
+      const types = (evt.actions || []).map(a => a.type);
+      if (types.includes('spawn')) return 0;
+      if (types.includes('background')) return 1;
+      if (types.some(t => t === 'move' || t === 'transform' || t === 'visual' || t === 'formation' || t === 'audio-map')) return 2;
+      if (types.includes('despawn') || types.includes('destroy')) return 3;
+      return 2;
+    };
     const completeTimeline = [...timelineResult.timeline, ...backgroundResult.backgroundEvents]
       .sort((a, b) => {
-        const timeA = a.trigger?.at || a.trigger?.beat || 0;
-        const timeB = b.trigger?.at || b.trigger?.beat || 0;
-        return timeA - timeB;
+        const timeA = a.trigger?.at ?? a.trigger?.beat ?? 0;
+        const timeB = b.trigger?.at ?? b.trigger?.beat ?? 0;
+        if (timeA !== timeB) return timeA - timeB;
+        return eventPhaseOrder(a) - eventPhaseOrder(b);
       });
 
     // Construct validated choreography

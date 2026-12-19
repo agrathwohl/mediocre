@@ -1,6 +1,6 @@
 import { generateText, Output } from 'ai';
 import { z } from 'zod';
-import { getAnthropic, getModel, supportsAnthropicSamplingParams } from '../../utils/llm-client.js';
+import { getAnthropic, getModel } from '../../utils/llm-client.js';
 import { ADVENTUROUSNESS_MANDATE } from '../shared/adventurousness-directive.js';
 
 const movementPlanSchema = z.object({
@@ -61,24 +61,12 @@ Design a ${movementCount}-movement plan in the style "${style}".
 
 Every structural and dramatic decision is yours to make. Let the fusion of ${classicalGenre} and ${modernGenre} drive them.`;
 
-  let result;
   const modelId = getModel('claude-opus-5-5');
-  if (supportsAnthropicSamplingParams('claude-opus-5-5')) {
-    const { output } = await generateText({
-      model: anthropic(modelId, { cacheControl: { type: 'ephemeral' } }),
-      output: Output.object({ schema: movementPlanSchema }),
-      prompt,
-    });
-    result = output;
-  } else {
-    const { text } = await generateText({
-      model: anthropic(modelId),
-      prompt: prompt + '\n\nRespond with a JSON object matching this schema: { overallArc: string, sharedThemes: string, movements: [{ number: number, character: string, key: string, tempo: string, form: string, durationTarget: string }] }',
-    });
-    const jsonMatch = text.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) throw new Error('Movement planner returned no parseable JSON object');
-    result = JSON.parse(jsonMatch[0]);
-  }
+  const { output: result } = await generateText({
+    model: anthropic(modelId, { cacheControl: { type: 'ephemeral' } }),
+    output: Output.object({ schema: movementPlanSchema }),
+    prompt,
+  });
 
   // Loud failure rather than padding/truncating — the caller depends on exact count
   if (!result.movements || result.movements.length !== movementCount) {

@@ -4,7 +4,7 @@
  * Also provides creative genre name generation using Claude AI
  */
 
-import { getAnthropic } from './claude.js';
+import { getAnthropic, getModel } from './claude.js';
 import { generateText } from 'ai';
 
 /**
@@ -113,7 +113,7 @@ export function parseGenreList(genreString) {
  */
 export async function generateCreativeGenreName(options) {
   const myAnthropic = getAnthropic();
-  const model = myAnthropic('claude-3-7-sonnet-20250219');
+  const model = myAnthropic(getModel('claude-sonnet-4-6'));
   
   const classicalGenre = options.classicalGenre;
   const modernGenre = options.modernGenre;

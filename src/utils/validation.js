@@ -1,8 +1,13 @@
 import fs from "fs";
+import os from "os";
 import path from "path";
+import crypto from "crypto";
 import { execa } from "execa";
 import { parse as parseMusicXml } from "musicxml-io";
 import { getAbc2midiBinary } from "./llm-client.js";
+
+const ABC2MIDI_ERROR_RE = /^\s*Error\b|\bError\s+in\s+line/i;
+const ABC2MIDI_WARNING_RE = /^\s*Warning\b|\bWarning\s+in\s+line/i;
 
 export async function validateAbcNotation(abcNotation) {
   const result = {
@@ -13,36 +18,58 @@ export async function validateAbcNotation(abcNotation) {
     fixedNotation: null,
   };
 
-  const tempFile = path.join('/tmp', `validate-${Date.now()}.abc`);
+  // Structural pre-checks that abc2midi -c silently swallows (e.g. abc2midi stops parsing
+  // at an internal blank line and exits 0 without emitting an Error, silently truncating the tune).
+  const structuralIssues = [];
+  if (/```/.test(abcNotation)) {
+    structuralIssues.push('Markdown code fence (```) found in ABC notation');
+  }
+  const xStart = abcNotation.search(/^X:\s*\d/m);
+  if (xStart >= 0) {
+    const afterX = abcNotation.slice(xStart).trimEnd();
+    if (/\r?\n[ \t]*\r?\n/.test(afterX)) {
+      structuralIssues.push('Blank line inside ABC tune body (silently truncates tune in abc2midi)');
+    }
+  }
+
+  const token = `${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+  const tempFile = path.join(os.tmpdir(), `mediocre-validate-${token}.abc`);
   await fs.promises.writeFile(tempFile, abcNotation);
 
   try {
-    const { stdout, stderr, signal, exitCode } = await execa(getAbc2midiBinary(), [tempFile, '-c'], { reject: false });
+    const { stdout, stderr, signal, exitCode, timedOut } = await execa(getAbc2midiBinary(), [tempFile, '-c'], {
+      timeout: 30000,
+      reject: false,
+    });
 
     const crashed = signal === 'SIGSEGV' || signal === 'SIGABRT' || (exitCode !== null && exitCode > 128);
     if (crashed) {
       result.isValid = false;
-      result.issues = [`abc2midi crashed (${signal || 'exit ' + exitCode}) - ABC notation caused a fatal error`];
+      result.issues = [...structuralIssues, `abc2midi crashed (${signal || 'exit ' + exitCode}) - ABC notation caused a fatal error`];
+    } else if (timedOut) {
+      result.isValid = false;
+      result.issues = [...structuralIssues, 'abc2midi timed out after 30s - ABC notation may be malformed'];
     } else {
       const combined = `${stdout || ''}\n${stderr || ''}`;
       const lines = combined.split('\n');
-      const errorLines = lines.filter(line => line.includes('Error'));
-      const warningLines = lines.filter(line => line.includes('Warning'));
+      const errorLines = lines.filter(line => ABC2MIDI_ERROR_RE.test(line));
+      const warningLines = lines.filter(line => ABC2MIDI_WARNING_RE.test(line));
 
       result.warnings = warningLines;
-      if (errorLines.length > 0) {
+      const allIssues = [...structuralIssues, ...errorLines];
+      if (allIssues.length > 0) {
         result.isValid = false;
-        result.issues = errorLines;
+        result.issues = allIssues;
       }
     }
   } catch (error) {
     result.isValid = false;
     const combined = `${error.stdout || ''}\n${error.stderr || ''}`;
     const lines = combined.split('\n');
-    const errorLines = lines.filter(line => line.includes('Error'));
-    const warningLines = lines.filter(line => line.includes('Warning'));
+    const errorLines = lines.filter(line => ABC2MIDI_ERROR_RE.test(line));
+    const warningLines = lines.filter(line => ABC2MIDI_WARNING_RE.test(line));
     result.warnings = warningLines;
-    result.issues = errorLines.length > 0 ? errorLines : [error.message];
+    result.issues = [...structuralIssues, ...(errorLines.length > 0 ? errorLines : [error.message])];
   } finally {
     try {
       await fs.promises.unlink(tempFile);
@@ -107,28 +134,32 @@ export function cleanAbcNotation(abcNotation) {
     .replace(/\n\s*(V:)/g, "\nV:")
     .replace(/\n\s*(%\s*Section)/g, "\n$1")
     .replace(/\n\s*(w:)/g, "\nw:")
-    .replace(/\|\s+\|/g, "||")
-    .replace(/:\s*\|/g, ":|")
-    .replace(/\|\s*:/g, "|:")
+    .replace(/\|[ \t]+\|/g, "||")
+    .replace(/:[ \t]*\|/g, ":|")
+    .replace(/\|[ \t]*:/g, "|:")
     .replace(/\|\][ \t]+/g, "|]")
-    .replace(/\s+\[\|/g, "[|")
-    .replace(/::\s*/g, "::")
-    .replace(/\|1\s+/g, "|1")
-    .replace(/\|2\s+/g, "|2")
-    .replace(/\[\s*1/g, "[1")
-    .replace(/\[\s*2/g, "[2")
+    .replace(/[ \t]+\[\|/g, "[|")
+    .replace(/::[ \t]*/g, "::")
+    .replace(/\|1[ \t]+/g, "|1")
+    .replace(/\|2[ \t]+/g, "|2")
+    .replace(/\[[ \t]*1/g, "[1")
+    .replace(/\[[ \t]*2/g, "[2")
     .replace(/\]\s*\n\s*\[/g, "]\n[")
-    .replace(/\n\s+/g, "\n")
-    .replace(/^\[Q:([^\]]+)\]/gm, "Q:$1\n")
+    .replace(/\n[ \t]+/g, "\n")
+    // Convert standalone [Q:...] at line start to Q:... WITHOUT appending an extra newline
+    // (an extra newline would create a blank line that terminates the ABC tune in abc2midi)
+    .replace(/^\[Q:([^\]]+)\][ \t]*$/gm, "Q:$1")
+    .replace(/\n[ \t]*\n+/g, "\n")
     .replace(/%%MIDI\s+program\s+(\d+)\s+(\d+)/g, "%%MIDI program $1 $2")
-    .replace(/%%MIDI\s+program\s*\n/g, "")
-    .replace(/%%MIDI\s+channel\s*\n/g, "")
-    .replace(/%%MIDI\s+transpose\s*\n/g, "")
-    .replace(/%%MIDI\s+gchord\s*\n/g, "")
+    .replace(/%%MIDI\s+program[ \t]*\n/g, "")
+    .replace(/%%MIDI\s+channel[ \t]*\n/g, "")
+    .replace(/%%MIDI\s+transpose[ \t]*\n/g, "")
+    .replace(/%%MIDI\s+gchord[ \t]*\n/g, "")
     .replace(/%%MIDI\s+program\s+(\d+)\s+(\d+)/g, (match, channel, program) => {
       const prog = parseInt(program, 10);
-      if (prog < 1 || prog > 128) {
-        return `%%MIDI program ${channel} 1`;
+      // GM programs in abc2midi are 0-127 (0 = Acoustic Grand Piano)
+      if (prog < 0 || prog > 127) {
+        return `%%MIDI program ${channel} 0`;
       }
       return match;
     })
@@ -156,60 +187,70 @@ export function cleanAbcNotation(abcNotation) {
 }
 
 export async function validateWithAbc2Midi(abcFilePath) {
-  const tempMidiPath = abcFilePath.replace(".abc", "_validation_temp.mid");
+  const token = `${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+  const tempMidiPath = path.join(os.tmpdir(), `mediocre-validate-${token}.mid`);
   try {
     const result = await execa(getAbc2midiBinary(), [abcFilePath, '-o', tempMidiPath], {
       timeout: 30000,
       reject: false,
     });
-    try {
-      await fs.promises.access(tempMidiPath);
-      await fs.promises.unlink(tempMidiPath);
-      return { valid: true, error: null };
-    } catch (e) {
-      return { valid: false, error: "abc2midi did not produce output file" };
-    }
-  } catch (error) {
-    if (
-      error.code === "ENOENT" ||
-      (error.message && error.message.includes("command not found"))
-    ) {
+
+    const combined = `${result.stdout || ''}\n${result.stderr || ''}`;
+    if (result.code === 'ENOENT' || /command not found/i.test(result.message || '')) {
       return {
         valid: true,
         error: null,
-        warning:
-          "abc2midi not installed - skipping validation (install abcmidi package for validation)",
+        warning: 'abc2midi not installed - skipping validation (install abcmidi package for validation)',
       };
     }
+
     const isSegfault =
-      error.signal === "SIGSEGV" ||
-      error.signal === "SIGABRT" ||
-      (error.status && error.status > 128) ||
-      (error.message && error.message.includes("segmentation fault")) ||
-      (error.stderr && error.stderr.includes("segmentation fault"));
+      result.signal === 'SIGSEGV' ||
+      result.signal === 'SIGABRT' ||
+      (result.exitCode !== null && result.exitCode > 128) ||
+      /segmentation fault/i.test(combined);
     if (isSegfault) {
-      try { await fs.promises.unlink(tempMidiPath); } catch (e) { /* doesn't exist */ }
       return {
         valid: false,
-        error: "abc2midi SEGFAULTED - ABC notation is invalid",
+        error: 'abc2midi SEGFAULTED - ABC notation is invalid',
       };
     }
-    if (error.killed) {
-      try { await fs.promises.unlink(tempMidiPath); } catch (e) { /* doesn't exist */ }
+
+    if (result.timedOut) {
       return {
         valid: false,
-        error: "abc2midi timed out - ABC notation may be malformed",
+        error: 'abc2midi timed out - ABC notation may be malformed',
       };
     }
+
+    const errorLines = combined.split('\n').filter(line => ABC2MIDI_ERROR_RE.test(line));
+    if (errorLines.length > 0) {
+      return {
+        valid: false,
+        error: `abc2midi errors:\n${errorLines.join('\n')}`,
+      };
+    }
+
     try {
-      await fs.promises.access(tempMidiPath);
-      await fs.promises.unlink(tempMidiPath);
+      const stat = await fs.promises.stat(tempMidiPath);
+      if (stat.size === 0) {
+        return { valid: false, error: 'abc2midi produced an empty MIDI file' };
+      }
       return { valid: true, error: null };
-    } catch (e) {
-      // File doesn't exist - real error
+    } catch {
+      return { valid: false, error: result.exitCode !== 0 ? `abc2midi failed (exit ${result.exitCode}): ${combined.trim()}` : 'abc2midi did not produce output file' };
     }
-    const actualError = error.stdout || error.stderr || error.message;
-    return { valid: false, error: `abc2midi errors:\n${actualError}` };
+  } catch (error) {
+    if (error.code === 'ENOENT' || (error.message && error.message.includes('command not found'))) {
+      return {
+        valid: true,
+        error: null,
+        warning: 'abc2midi not installed - skipping validation (install abcmidi package for validation)',
+      };
+    }
+    return { valid: false, error: `abc2midi error: ${error.message}` };
+  } finally {
+    await fs.promises.unlink(tempMidiPath).catch(() => {});
   }
 }
 

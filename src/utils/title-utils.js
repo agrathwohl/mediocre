@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { generateText } from "ai";
-import { getAnthropic } from "./llm-client.js";
+import { getAnthropic, getModel } from "./llm-client.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -55,7 +55,7 @@ export async function ensureUniqueTitle(abcNotation, genre) {
     );
 
     const myAnthropic = getAnthropic();
-    const model = myAnthropic("claude-3-5-haiku-20241022");
+    const model = myAnthropic(getModel("claude-haiku-4-5"));
 
     const { text } = await generateText({
       model,

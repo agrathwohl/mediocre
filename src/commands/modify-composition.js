@@ -125,6 +125,7 @@ export async function modifyComposition(options) {
   const modifiedFilename = `${genre}-modified-${timestamp}`;
   
   // Save the modified ABC notation to a file
+  await fs.promises.mkdir(outputDir, { recursive: true });
   const abcFilePath = path.join(outputDir, `${modifiedFilename}.abc`);
   await fs.promises.writeFile(abcFilePath, modifiedAbc);
   
@@ -224,12 +225,13 @@ export async function runModifyValidationLoop(modifiedFile, options) {
     console.error(`\n❌ Could not fix ABC notation after ${MAX_FIX_ATTEMPTS} attempts.`);
     console.error(`   Last error: ${validation.error}`);
   }
+  return currentFile;
 }
 // If called directly from the command line
 if (import.meta.url === `file://${process.argv[1]}`) {
   const args = process.argv.slice(2);
   const options = {
-    filename: args[0],
+    abcFile: args[0],
     instructions: args[1],
     directory: args[2] || config.get('outputDir'),
     output: args[3] || config.get('outputDir')

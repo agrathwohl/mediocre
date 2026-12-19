@@ -13,7 +13,7 @@
  */
 
 
-export { getAnthropic, stripMarkdownCodeFences } from './llm-client.js';
+export { getAnthropic, getModel, stripMarkdownCodeFences } from './llm-client.js';
 
 
 export {

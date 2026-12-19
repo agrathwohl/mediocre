@@ -1,53 +1,162 @@
 /**
  * ABC edit tools: the model edits a score by voice and bar number instead of re-writing it.
- * abcjs parses the text to find every bar line; edits only insert %% lines or change
- * decorations (!...!), so notes and rhythms cannot change. finish() checks that.
+ * A deterministic ABC bar scanner locates every bar boundary (no external abcjs dependency,
+ * which crashed on multi-voice %%MIDI insertions); edits only insert %% lines or change
+ * decorations (!...!), so notes and rhythms cannot change. finish() verifies that invariant.
  */
 
-import abcjsImport from 'abcjs';
 import { tool } from 'ai';
 import { z } from 'zod';
 import { validateAbcNotation } from '../../utils/validation.js';
 import { trace } from '../shared/utils.js';
 
-const abcjs = abcjsImport.default || abcjsImport;
-
-const DYNAMICS = ['pppp', 'ppp', 'pp', 'p', 'mp', 'mf', 'f', 'ff', 'fff', 'ffff'];
+// Only dynamics recognized by abc2midi (pppp and ffff trigger ignored-instruction warnings).
+const DYNAMICS = ['ppp', 'pp', 'p', 'mp', 'mf', 'f', 'ff', 'fff'];
 
 // Voice sections in text order. A voice can have many sections ([V:1] ... [V:2] ... [V:1] ...).
+// Ignores % comment lines so commented examples never register as voices.
 function voiceSections(text) {
-  const re = /\[V:\s*([^\s\]]+)[^\]]*\]|^V:\s*(\S+).*$/gm;
   const sections = [];
-  let m;
-  while ((m = re.exec(text))) {
-    sections.push({ id: m[1] || m[2], header: m[0], start: m.index, contentStart: m.index + m[0].length });
+  let pos = 0;
+  while (pos <= text.length) {
+    const nl = text.indexOf('\n', pos);
+    const lineEnd = nl === -1 ? text.length : nl;
+    const line = text.slice(pos, lineEnd);
+    const trimmed = line.trimStart();
+
+    if (!trimmed.startsWith('%')) {
+      const bareVoice = line.match(/^[ \t]*V:\s*([^\s%]+).*$/);
+      if (bareVoice) {
+        sections.push({
+          id: bareVoice[1],
+          header: line,
+          start: pos,
+          contentStart: lineEnd,
+        });
+      } else {
+        // Inline [V:id ...] markers (may appear at line start or mid-line, ignore inside quotes/comments)
+        let inQuotes = false;
+        for (let i = 0; i < line.length; i++) {
+          const ch = line[i];
+          if (ch === '"' && line[i - 1] !== '\\') {
+            inQuotes = !inQuotes;
+            continue;
+          }
+          if (inQuotes) continue;
+          if (ch === '%') break;
+          if (ch === '[' && line[i + 1] === 'V' && line[i + 2] === ':') {
+            const close = line.indexOf(']', i + 3);
+            if (close !== -1) {
+              const header = line.slice(i, close + 1);
+              const idMatch = header.match(/^\[V:\s*([^\s\]]+)/);
+              if (idMatch) {
+                sections.push({
+                  id: idMatch[1],
+                  header,
+                  start: pos + i,
+                  contentStart: pos + close + 1,
+                });
+              }
+              i = close;
+            }
+          }
+        }
+      }
+    }
+
+    if (nl === -1) break;
+    pos = nl + 1;
   }
   sections.forEach((s, i) => { s.end = i + 1 < sections.length ? sections[i + 1].start : text.length; });
   return sections;
 }
 
-// True when a stretch of ABC contains a note or rest (ignores %-lines, inline fields, decorations, strings).
+// True when a stretch of ABC contains a note or rest (ignores %-lines, standalone field lines,
+// inline fields, decorations, and quoted annotations).
 function hasMusic(segment) {
   const stripped = segment
-    .split('\n').filter((l) => !l.trimStart().startsWith('%')).join('\n')
+    .split('\n')
+    .filter((l) => {
+      const t = l.trimStart();
+      return !t.startsWith('%') && !/^[A-Za-z]:/.test(t);
+    })
+    .join('\n')
     .replace(/\[[A-Za-z]:[^\]]*\]/g, '')
     .replace(/![^!\n]*!/g, '')
     .replace(/"[^"\n]*"/g, '');
   return /[A-Ga-gzZx]/.test(stripped);
 }
 
-// Map of voice id -> list of bars {start, end} (character positions in text). Bars are numbered from 1.
-export function indexBars(text) {
-  const [tune] = abcjs.parseOnly(text);
-  const barEnds = new Set();
-  for (const line of tune?.lines || []) {
-    for (const staff of line.staff || []) {
-      for (const voice of staff.voices || []) {
-        for (const el of voice) if (el.el_type === 'bar') barEnds.add(el.endChar);
+// Scan a voice section deterministically for ABC barline end offsets (in text coordinates).
+function findBarEndsInSection(text, contentStart, sectionEnd) {
+  const barEnds = [];
+  let pos = contentStart;
+
+  while (pos < sectionEnd) {
+    const nl = text.indexOf('\n', pos);
+    const lineEnd = nl === -1 || nl > sectionEnd ? sectionEnd : nl;
+    const line = text.slice(pos, lineEnd);
+    const trimmed = line.trimStart();
+
+    if (trimmed.length > 0 && !trimmed.startsWith('%') && !/^[A-Za-z]:/.test(trimmed)) {
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"' && line[i - 1] !== '\\') {
+          inQuotes = !inQuotes;
+          continue;
+        }
+        if (inQuotes) continue;
+        if (ch === '%') break; // inline comment to end of line
+        if (ch === '!') {
+          const close = line.indexOf('!', i + 1);
+          if (close !== -1) { i = close; continue; }
+        }
+        if (ch === '[') {
+          // Inline field like [M:7/4], [Q:1/4=120], [K:Dm], [L:1/16]
+          if (i + 2 < line.length && /[A-Za-z]/.test(line[i + 1]) && line[i + 2] === ':') {
+            const close = line.indexOf(']', i + 3);
+            if (close !== -1) { i = close; continue; }
+          }
+          // Opening thick-thin barline [| or repeat start [|:
+          if (line[i + 1] === '|') {
+            let j = i + 2;
+            while (j < line.length && (line[j] === '|' || line[j] === ':' || line[j] === ']')) j++;
+            while (j < line.length && /[0-9,\-]/.test(line[j]) && line[j - 1] !== ']') j++;
+            barEnds.push(pos + j);
+            i = j - 1;
+            continue;
+          }
+          continue;
+        }
+        if (ch === ':' && (line[i + 1] === '|' || line[i + 1] === ':')) {
+          let j = i + 2;
+          while (j < line.length && (line[j] === '|' || line[j] === ':' || line[j] === ']')) j++;
+          while (j < line.length && /[0-9]/.test(line[j])) j++;
+          barEnds.push(pos + j);
+          i = j - 1;
+          continue;
+        }
+        if (ch === '|') {
+          let j = i + 1;
+          while (j < line.length && (line[j] === '|' || line[j] === ':' || line[j] === ']')) j++;
+          // Keep immediate volta ending numbers (e.g. |1, |2) attached to the barline token
+          while (j < line.length && /[0-9]/.test(line[j]) && line[j - 1] !== ']') j++;
+          barEnds.push(pos + j);
+          i = j - 1;
+        }
       }
     }
+
+    if (nl === -1 || nl >= sectionEnd) break;
+    pos = nl + 1;
   }
-  const sortedEnds = [...barEnds].sort((a, b) => a - b);
+
+  return barEnds;
+}
+
+// Map of voice id -> list of bars {start, end} (character positions in text). Bars are numbered from 1.
+export function indexBars(text) {
   const voices = new Map();
   for (const section of voiceSections(text)) {
     if (!voices.has(section.id)) {
@@ -56,9 +165,10 @@ export function indexBars(text) {
     }
     const v = voices.get(section.id);
     if (!v.name) v.name = (section.header.match(/name="([^"]+)"/) || [])[1] || '';
-    const ends = sortedEnds.filter((end) => end > section.contentStart && end <= section.end);
+
+    const ends = findBarEndsInSection(text, section.contentStart, section.end);
     if (ends.length === 0) {
-      // no bar lines in this section: each line of music is one bar
+      // Legacy barless fallback: each line containing music is one bar
       let lineStart = section.contentStart;
       for (const line of text.slice(section.contentStart, section.end).split('\n')) {
         const lineEnd = lineStart + line.length;
@@ -81,6 +191,7 @@ export function indexBars(text) {
 export function musicSkeleton(text) {
   return text
     .split('\n').filter((l) => !l.trimStart().startsWith('%')).join('\n')
+    .replace(/"[^"\n]*"/g, '')
     .replace(/![^!\n]*!/g, '')
     .replace(/\s+/g, '');
 }
@@ -90,7 +201,11 @@ export function createAbcEditSession(originalAbc, logLabel = 'abc-edit') {
   let index = indexBars(text);
   const stats = { insertedLines: 0, dynamicsSet: 0, decorationsReplaced: 0, validations: 0 };
 
-  const reindex = () => { index = indexBars(text); };
+  const commitText = (nextText) => {
+    const nextIndex = indexBars(nextText);
+    text = nextText;
+    index = nextIndex;
+  };
   const log = (name, input, output) => {
     trace(`\n--- tool result [${logLabel}] ${name} ${JSON.stringify(input)} ->\n${typeof output === 'string' ? output : JSON.stringify(output, null, 2)}\n`);
     return output;
@@ -105,12 +220,13 @@ export function createAbcEditSession(originalAbc, logLabel = 'abc-edit') {
     return b;
   };
 
-  // Position of the first musical character of a bar (after whitespace and inline fields like [Q:...]).
+  // Position of the first musical character of a bar (after whitespace, %-lines, standalone field lines, and inline fields).
   const barContentStart = (b) => {
     let p = b.start;
     for (;;) {
       while (p < b.end && /\s/.test(text[p])) p++;
-      if ((p === 0 || text[p - 1] === '\n') && text[p] === '%') {
+      const atLineStart = p === 0 || text[p - 1] === '\n';
+      if (atLineStart && (text[p] === '%' || /^[A-Za-z]:/.test(text.slice(p, b.end)))) {
         const nl = text.indexOf('\n', p);
         p = nl === -1 ? b.end : nl + 1;
         continue;
@@ -121,17 +237,21 @@ export function createAbcEditSession(originalAbc, logLabel = 'abc-edit') {
     }
   };
 
+  const spliceLineBefore = (currentText, b, line) => {
+    let p = b.start;
+    while (p < b.end && /\s/.test(currentText[p])) p++;
+    let q = p;
+    while (q > 0 && /[ \t]/.test(currentText[q - 1])) q--;
+    if (q === 0 || currentText[q - 1] === '\n') p = q; // only spaces before the bar on its line: insert at the line start, never leave a whitespace-only line
+    const atLineStart = p === 0 || currentText[p - 1] === '\n';
+    return currentText.slice(0, p) + (atLineStart ? '' : '\n') + line + '\n' + currentText.slice(p);
+  };
+
   const insertLineBefore = (voice, bar, line) => {
     const b = getBar(voice, bar);
-    let p = b.start;
-    while (p < b.end && /\s/.test(text[p])) p++;
-    let q = p;
-    while (q > 0 && /[ \t]/.test(text[q - 1])) q--;
-    if (q === 0 || text[q - 1] === '\n') p = q; // only spaces before the bar on its line: insert at the line start, never leave a whitespace-only line
-    const atLineStart = p === 0 || text[p - 1] === '\n';
-    text = text.slice(0, p) + (atLineStart ? '' : '\n') + line + '\n' + text.slice(p);
+    const nextText = spliceLineBefore(text, b, line);
+    commitText(nextText);
     stats.insertedLines++;
-    reindex();
   };
 
   const safe = (name, fn) => async (input) => {
@@ -188,25 +308,29 @@ export function createAbcEditSession(originalAbc, logLabel = 'abc-edit') {
         getBar(voice, from_bar);
         getBar(voice, to_bar);
         const steps = to_bar - from_bar;
-        // insert from the last bar backwards so earlier bar positions stay valid
+        // Apply all insertions atomically from last bar backwards so offsets stay valid and partial failures cannot occur
+        let draft = text;
         for (let n = to_bar; n >= from_bar; n--) {
+          const b = getBar(voice, n);
           const value = steps === 0 ? start : Math.round(start + ((end - start) * (n - from_bar)) / steps);
-          insertLineBefore(voice, n, `%%MIDI control ${controller} ${value}`);
+          draft = spliceLineBefore(draft, b, `%%MIDI control ${controller} ${value}`);
         }
+        commitText(draft);
+        stats.insertedLines += steps + 1;
         return { ok: true, linesInserted: steps + 1 };
       }),
     }),
     set_dynamic: tool({
       strict: true,
-      description: 'Set the dynamic mark at the start of a bar (replaces an existing leading dynamic or adds one). Marks: pppp ppp pp p mp mf f ff fff ffff.',
+      description: 'Set the dynamic mark at the start of a bar (replaces an existing leading dynamic or adds one). Marks: ppp pp p mp mf f ff fff.',
       inputSchema: z.object({ voice: voiceArg, bar: barArg, mark: z.enum(DYNAMICS) }),
       execute: safe('set_dynamic', async ({ voice, bar, mark }) => {
         const b = getBar(voice, bar);
         const p = barContentStart(b);
         const existing = text.slice(p, b.end).match(/^!(pppp|ppp|pp|p|mp|mf|f|ff|fff|ffff)!/);
-        text = text.slice(0, p) + `!${mark}!` + text.slice(p + (existing ? existing[0].length : 0));
+        const nextText = text.slice(0, p) + `!${mark}!` + text.slice(p + (existing ? existing[0].length : 0));
+        commitText(nextText);
         stats.dynamicsSet++;
-        reindex();
         return { ok: true, replaced: existing ? existing[0] : null };
       }),
     }),
@@ -228,9 +352,9 @@ export function createAbcEditSession(originalAbc, logLabel = 'abc-edit') {
         const count = segment.split(from).length - 1;
         if (count === 0) throw new Error(`"${from}" not found in voice ${voice} bar ${bar}: ${segment.trim()}`);
         const updated = all ? segment.split(from).join(to) : segment.replace(from, to);
-        text = text.slice(0, b.start) + updated + text.slice(b.end);
+        const nextText = text.slice(0, b.start) + updated + text.slice(b.end);
+        commitText(nextText);
         stats.decorationsReplaced += all ? count : 1;
-        reindex();
         return { ok: true, replaced: all ? count : 1 };
       }),
     }),
@@ -246,9 +370,9 @@ export function createAbcEditSession(originalAbc, logLabel = 'abc-edit') {
         const i = lines.findIndex((l) => l.trim() === line.trim());
         if (i === -1) throw new Error(`"${line}" not found in voice ${voice} bar ${bar}`);
         lines.splice(i, 1);
-        text = text.slice(0, b.start) + lines.join('\n') + text.slice(b.end);
+        const nextText = text.slice(0, b.start) + lines.join('\n') + text.slice(b.end);
+        commitText(nextText);
         stats.removedLines = (stats.removedLines || 0) + 1;
-        reindex();
         return { ok: true };
       }),
     }),

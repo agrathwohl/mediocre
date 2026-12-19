@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { glob } from 'glob';
 import { generateText } from 'ai';
-import { getAnthropic, cleanAbcNotation } from '../utils/claude.js';
+import { getAnthropic, getModel, cleanAbcNotation } from '../utils/claude.js';
 
 // Banned drum notes that sound terrible and must be replaced
 const BANNED_DRUM_NOTES = new Set([71, 72, 73, 74, 78, 79]);
@@ -367,7 +367,7 @@ export function quickReplaceBannedNotes(abcContent) {
  */
 async function sanitizeWithLLM(files) {
   const myAnthropic = getAnthropic();
-  const model = myAnthropic('claude-3-7-sonnet-20250219');
+  const model = myAnthropic(getModel('claude-sonnet-4-6'));
 
   // Build the prompt with all files
   const fileContents = files.map((f, idx) => {

@@ -471,7 +471,7 @@ Write musically: varied rhythms, interesting intervals, dynamic shaping, phrase 
       notes = allBars.slice(0, slot.barCount).join(' | ') + ' |';
     }
 
-    const tok = usage?.completionTokens || 0;
+    const tok = usage?.outputTokens ?? usage?.completionTokens ?? 0;
     console.log(`  ✓ Slot ${slot.index} V:${slot.voice}: ${countBars(notes)} bars, ${notes.length}c, ${tok} tok`);
     return notes;
   } catch (err) {

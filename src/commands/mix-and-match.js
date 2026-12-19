@@ -4,7 +4,7 @@ import { fileURLToPath } from 'url';
 import { config } from '../utils/config.js';
 import { getMusicPieceInfo } from '../utils/dataset-utils.js';
 import { generateText } from 'ai';
-import { generateDescription, getAnthropic, validateAbcNotation, cleanAbcNotation } from '../utils/claude.js';
+import { generateDescription, getAnthropic, getModel, validateAbcNotation, cleanAbcNotation } from '../utils/claude.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -213,7 +213,7 @@ function combineGenres(genres) {
  */
 async function createMixedComposition(sourceFiles, includeSolo = false, recordLabel = '', producer = '', instruments = '') {
   const myAnthropic = getAnthropic();
-  const model = myAnthropic('claude-3-7-sonnet-20250219');
+  const model = myAnthropic(getModel('claude-sonnet-4-6'));
 
   const combinedGenre = combineGenres(sourceFiles.map(file => file.genre));
   const genreParts = combinedGenre.split('_x_');

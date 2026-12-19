@@ -123,18 +123,39 @@ function calculateMeasureDuration(bpm, meter) {
  * Measures are separated by | or |]
  */
 function countMeasuresInLine(line) {
-  // Skip header lines, comments, voice declarations, MIDI directives
-  if (/^[A-Z]:|^%%|^V:|^%/.test(line.trim())) {
+  const trimmed = line.trim();
+  // Skip header lines, comments, bare voice declarations, MIDI directives
+  if (!trimmed || /^[A-Za-z]:|^%%|^%/.test(trimmed)) {
     return 0;
   }
 
-  // Count bar lines
-  const bars = (line.match(/\|(?!\|)/g) || []).length;
+  // Strip leading inline [V:...] if present, plus inline fields, quoted strings, decorations, comments
+  const cleaned = trimmed
+    .replace(/^\[V:[^\]]*\]/, '')
+    .replace(/%.*$/, '')
+    .replace(/"[^"]*"/g, '')
+    .replace(/![^!]*!/g, '')
+    .replace(/\[[A-Za-z]:[^\]]*\]/g, '')
+    .trim();
+  if (!cleaned || !/[A-Ga-gzZx]/.test(cleaned)) return 0;
+
+  // Split on compound barlines so || / |] / |: don't double-count; handle Z8 multi-bar rests
+  const hasBar = /\|/.test(cleaned);
+  const segments = hasBar
+    ? cleaned.split(/(?:\|\]|\|\||:\||::|\|:|\[\||\|[0-9]*)/).map(s => s.trim()).filter(Boolean)
+    : [cleaned];
+  let bars = 0;
+  for (const seg of segments) {
+    if (!/[A-Ga-gzZx]/.test(seg)) continue;
+    const multiRest = seg.match(/^Z(\d*)$/);
+    bars += multiRest ? Number(multiRest[1] || 1) : 1;
+  }
   return bars;
 }
 
 /**
- * Extract sections from ABC content
+ * Extract sections from ABC content, tracking per-voice measure progress
+ * and live tempo/meter changes so multi-voice scores are not inflated by N voices.
  * @param {string} abcContent - Full ABC notation content
  * @returns {Array<{ numeral: string, title: string, startTime: number, measureStart: number }>}
  */
@@ -146,64 +167,55 @@ export function extractSections(abcContent) {
   const lines = abcContent.split('\n');
   const sections = [];
 
-  // Parse header values
-  let tempo = 120;
-  let meter = { num: 4, den: 4 };
-  let currentMeasure = 0;
-  let currentTempo = null;
-  let currentMeter = null;
-
-  // Track tempo and meter changes
-  const tempoChanges = [];
-  const meterChanges = [];
-
-  // First pass: extract header and inline tempo/meter changes
+  // Parse initial header tempo & meter
+  let currentTempo = 120;
+  let currentMeter = { num: 4, den: 4 };
+  let headerTempoSet = false;
+  let headerMeterSet = false;
   for (const line of lines) {
     const trimmed = line.trim();
-
-    // Header tempo
-    if (trimmed.startsWith('Q:')) {
-      const tempoVal = parseTempo(trimmed.substring(2).trim());
-      if (currentTempo === null) {
-        tempo = tempoVal;
-        currentTempo = tempoVal;
+    if (trimmed.startsWith('Q:') && !headerTempoSet) {
+      currentTempo = parseTempo(trimmed.substring(2).trim());
+      headerTempoSet = true;
+    }
+    if (trimmed.startsWith('M:') && !headerMeterSet) {
+      const m = parseMeter(trimmed.substring(2).trim());
+      if (m) {
+        currentMeter = m;
+        headerMeterSet = true;
       }
     }
-
-    // Header meter
-    if (trimmed.startsWith('M:')) {
-      const meterVal = parseMeter(trimmed.substring(2).trim());
-      if (currentMeter === null && meterVal) {
-        meter = meterVal;
-        currentMeter = meterVal;
-      }
-    }
+    if (trimmed.startsWith('K:')) break;
   }
 
-  // Second pass: count measures and extract sections
-  currentMeasure = 0;
+  // Track per-voice elapsed measures and time so parallel voices advance together
+  // instead of summing sequentially.
+  let currentVoice = '__default__';
+  const voiceMeasures = new Map();
+  const voiceTime = new Map();
+  const maxVoiceMeasure = () => (voiceMeasures.size ? Math.max(...voiceMeasures.values()) : 0);
+  const maxVoiceTime = () => (voiceTime.size ? Math.max(...voiceTime.values()) : 0);
 
   for (const line of lines) {
     const trimmed = line.trim();
+    if (!trimmed) continue;
 
-    // Section marker format 1: % SECTION [ROMAN]: [Title]
-    const sectionMatch = trimmed.match(/^%\s*SECTION\s+([IVXLCDM]+)\s*:\s*(.+)$/i);
+    // Section marker format 1: % SECTION [ROMAN]: [Title] or % SEGMENT [N]: [Title]
+    const sectionMatch = trimmed.match(/^%\s*(?:SECTION|SEGMENT)\s+([IVXLCDM]+|\d+)\s*:\s*(.+)$/i);
     if (sectionMatch) {
-      const numeral = sectionMatch[1].toUpperCase();
+      const rawId = sectionMatch[1].toUpperCase();
+      const numeral = /^\d+$/.test(rawId) ? intToRoman(parseInt(rawId, 10)) : rawId;
       const title = sectionMatch[2].trim();
-
       sections.push({
         numeral,
         title,
-        measureStart: currentMeasure,
-        startTime: 0 // Will calculate after
+        measureStart: maxVoiceMeasure(),
+        startTime: maxVoiceTime(),
       });
       continue;
     }
 
     // Section marker format 2: % [Section Name] - [Description]
-    // Match lines like "% Introduction - Serial row establishment"
-    // Skip MIDI directives, voice declarations, and other technical comments
     if (trimmed.startsWith('%') && !trimmed.startsWith('%%') &&
         !trimmed.match(/^%\s*MIDI/i) && !trimmed.match(/^%\s*[a-z]+\s*=/i)) {
       const simpleMatch = trimmed.match(/^%\s*([A-Z][A-Za-z0-9\s']+?)(?:\s*[-–—:]\s*(.+))?$/);
@@ -211,40 +223,49 @@ export function extractSections(abcContent) {
         const sectionName = simpleMatch[1].trim();
         const description = simpleMatch[2] ? simpleMatch[2].trim() : '';
         const title = description ? `${sectionName} - ${description}` : sectionName;
-
-        // Generate roman numeral based on section count
-        const numeralIndex = sections.length + 1;
-        const numeral = intToRoman(numeralIndex);
-
+        const numeral = intToRoman(sections.length + 1);
         sections.push({
           numeral,
           title,
-          measureStart: currentMeasure,
-          startTime: 0
+          measureStart: maxVoiceMeasure(),
+          startTime: maxVoiceTime(),
         });
         continue;
       }
     }
 
-    // Inline tempo change
-    const inlineTempoMatch = trimmed.match(/Q:\s*(?:(\d+)\/(\d+)\s*=\s*)?(\d+)/);
-    if (inlineTempoMatch && !trimmed.startsWith('Q:')) {
-      // This is an inline tempo, update for subsequent calculations
-      currentTempo = parseTempo(inlineTempoMatch[0].substring(2));
+    // Voice switches
+    const bareV = trimmed.match(/^V:\s*([^\s%]+)/);
+    if (bareV) {
+      currentVoice = bareV[1];
+      continue;
+    }
+    const inlineV = trimmed.match(/^\[V:\s*([^\s\]]+)[^\]]*\]/);
+    if (inlineV) {
+      currentVoice = inlineV[1];
     }
 
-    // Count measures in music lines
-    currentMeasure += countMeasuresInLine(line);
+    // Tempo updates (both standalone Q: after header and inline [Q:...])
+    const tempoMatch = trimmed.match(/(?:^|\[)Q:\s*([^\]]+)/);
+    if (tempoMatch) {
+      currentTempo = parseTempo(tempoMatch[1].trim());
+    }
+
+    // Meter updates (inline [M:...] or body M:)
+    const meterMatch = trimmed.match(/(?:^|\[)M:\s*([^\]]+)/);
+    if (meterMatch) {
+      const m = parseMeter(meterMatch[1].trim());
+      if (m) currentMeter = m;
+    }
+
+    const bars = countMeasuresInLine(line);
+    if (bars > 0) {
+      const dur = calculateMeasureDuration(currentTempo, currentMeter);
+      voiceMeasures.set(currentVoice, (voiceMeasures.get(currentVoice) || 0) + bars);
+      voiceTime.set(currentVoice, (voiceTime.get(currentVoice) || 0) + bars * dur);
+    }
   }
 
-  // Calculate start times
-  const measureDuration = calculateMeasureDuration(tempo, meter);
-
-  for (const section of sections) {
-    section.startTime = section.measureStart * measureDuration;
-  }
-
-  // Ensure first section starts at 0
   if (sections.length > 0 && sections[0].measureStart === 0) {
     sections[0].startTime = 0;
   }
@@ -260,42 +281,51 @@ export function extractSections(abcContent) {
 export function extractSectionsForJson(abcContent) {
   const sections = extractSections(abcContent);
 
-  // Return simplified format without measureStart
   return sections.map(s => ({
     numeral: s.numeral,
     title: s.title,
-    startTime: Math.round(s.startTime * 100) / 100 // Round to 2 decimals
+    startTime: Math.round(s.startTime * 100) / 100
   }));
 }
 
 /**
- * Get total duration estimate from ABC content
+ * Get total duration estimate from ABC content (longest voice, tracking tempo/meter changes).
  * @param {string} abcContent - ABC notation content
  * @returns {number} Estimated duration in seconds
  */
 export function estimateDuration(abcContent) {
+  if (!abcContent || typeof abcContent !== 'string') return 0;
   const lines = abcContent.split('\n');
-
-  let tempo = 120;
-  let meter = { num: 4, den: 4 };
-  let totalMeasures = 0;
+  let currentTempo = 120;
+  let currentMeter = { num: 4, den: 4 };
+  let currentVoice = '__default__';
+  const voiceTime = new Map();
 
   for (const line of lines) {
     const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('%')) continue;
 
-    if (trimmed.startsWith('Q:')) {
-      tempo = parseTempo(trimmed.substring(2).trim());
-    }
-    if (trimmed.startsWith('M:')) {
-      const m = parseMeter(trimmed.substring(2).trim());
-      if (m) meter = m;
+    const bareV = trimmed.match(/^V:\s*([^\s%]+)/);
+    if (bareV) { currentVoice = bareV[1]; continue; }
+    const inlineV = trimmed.match(/^\[V:\s*([^\s\]]+)[^\]]*\]/);
+    if (inlineV) { currentVoice = inlineV[1]; }
+
+    const tempoMatch = trimmed.match(/(?:^|\[)Q:\s*([^\]]+)/);
+    if (tempoMatch) currentTempo = parseTempo(tempoMatch[1].trim());
+    const meterMatch = trimmed.match(/(?:^|\[)M:\s*([^\]]+)/);
+    if (meterMatch) {
+      const m = parseMeter(meterMatch[1].trim());
+      if (m) currentMeter = m;
     }
 
-    totalMeasures += countMeasuresInLine(line);
+    const bars = countMeasuresInLine(line);
+    if (bars > 0) {
+      const dur = calculateMeasureDuration(currentTempo, currentMeter);
+      voiceTime.set(currentVoice, (voiceTime.get(currentVoice) || 0) + bars * dur);
+    }
   }
 
-  const measureDuration = calculateMeasureDuration(tempo, meter);
-  return totalMeasures * measureDuration;
+  return voiceTime.size ? Math.max(...voiceTime.values()) : 0;
 }
 
 export default {

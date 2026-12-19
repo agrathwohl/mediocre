@@ -139,7 +139,7 @@ async function scoreSegment(segmentAbc, segIndex, seed, segmentBars, prevWinnerA
       model: provider(modelId),
       system: 'You are a music QA expert. Respond with ONLY a JSON object: {"score": 0-100, "reason": "one sentence"}. Score based on: melodic interest, rhythmic variety, harmonic richness, voice independence, and CONTINUITY with the previous segment if provided. Higher = more musically interesting AND coherent with what came before.',
       prompt: `Score this segment (bars ${segIndex * segmentBars + 1}-${(segIndex + 1) * segmentBars}, seed ${seed}):${context}\n${segmentAbc}`,
-      maxTokens: 200,
+      maxOutputTokens: 200,
       temperature: 0.3,
     });
 

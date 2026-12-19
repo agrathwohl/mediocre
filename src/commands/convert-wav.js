@@ -98,17 +98,26 @@ async function convertFileWithTiMidity(inputPath, outputPath) {
     throw new Error(`${timidityBin} not found. Set TIMIDITY_BIN or install timidity.`);
   }
 
-  // Auto-detect custom TiMidity config (written by timidity-config agent)
-  // Config lives next to the MIDI file with same base name
-  const configPath = inputPath.replace(/\.mid$/, '.timidity.cfg');
-  let hasCustomConfig = false;
-  try {
-    await fs.promises.access(configPath);
-    hasCustomConfig = true;
-    console.log(`   Using custom soundfont config: ${path.basename(configPath)}`);
-  } catch {
-    // No custom config found, use defaults
+  // Auto-detect custom TiMidity config (written by timidity-config agent).
+  // Match exact basename as well as sequential _1.mid / abc2midi 1.mid variants (like fluidsynth-hq.sh).
+  const baseNoExt = inputPath.replace(/\.mid$/i, '');
+  const configCandidates = [
+    `${baseNoExt}.timidity.cfg`,
+    `${baseNoExt.replace(/_\d+$/, '')}.timidity.cfg`,
+    `${baseNoExt.replace(/1$/, '')}.timidity.cfg`,
+  ];
+  let configPath = null;
+  for (const candidate of [...new Set(configCandidates)]) {
+    try {
+      await fs.promises.access(candidate);
+      configPath = candidate;
+      console.log(`   Using custom soundfont config: ${path.basename(configPath)}`);
+      break;
+    } catch {
+      // Try next candidate
+    }
   }
+  const hasCustomConfig = Boolean(configPath);
 
   // Convert MIDI to WAV using timidity
   await execa(timidityBin, [

@@ -14,8 +14,19 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-// Empty cwd so no project CLAUDE.md or .claude/ is discovered.
-const ISOLATED_CWD = fs.mkdtempSync(path.join(os.tmpdir(), 'mediocre-claude-code-'));
+// Lazy isolated cwd so importing this module does not leak /tmp dirs when --claude-code is unused.
+let _isolatedCwd = null;
+function getIsolatedCwd() {
+  if (!_isolatedCwd) {
+    _isolatedCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'mediocre-claude-code-'));
+    process.once('exit', () => {
+      try { fs.rmSync(_isolatedCwd, { recursive: true, force: true }); } catch { /* ignore */ }
+    });
+  }
+  return _isolatedCwd;
+}
+
+const DEFAULT_TIMEOUT_MS = Number(process.env.MEDIOCRE_CLAUDE_TIMEOUT_MS) || 20 * 60 * 1000;
 
 const stripSchemaKey = ({ $schema, ...rest }) => rest;
 
@@ -41,25 +52,41 @@ function flattenPrompt(prompt) {
   return { system, user: blocks.join('\n\n') };
 }
 
-function runClaude({ modelId, system, user, schema, maxOutputTokens, abortSignal }) {
+function runClaude({ modelId, system, user, schema, maxOutputTokens, effort, abortSignal }) {
   const args = [
     '-p', '--model', modelId, '--output-format', 'json',
     '--setting-sources', '', '--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence',
     '--system-prompt', system || 'You are a helpful assistant.',
   ];
-  if (modelId.includes('claude-opus-5-5')) args.push('--effort', 'medium'); // same default as the API provider
+  const resolvedEffort = effort || (modelId.includes('claude-opus-5-5') ? 'medium' : null);
+  if (resolvedEffort) args.push('--effort', resolvedEffort);
   if (schema) args.push('--json-schema', JSON.stringify(schema));
   const env = { ...process.env, CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' };
   delete env.ANTHROPIC_API_KEY; // an API key would bill the API instead of the plan
   if (maxOutputTokens) env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(maxOutputTokens);
 
   return new Promise((resolve, reject) => {
-    const child = spawn('claude', args, { cwd: ISOLATED_CWD, env, stdio: ['pipe', 'pipe', 'pipe'], signal: abortSignal });
-    let out = '', err = '';
+    const child = spawn('claude', args, { cwd: getIsolatedCwd(), env, stdio: ['pipe', 'pipe', 'pipe'], signal: abortSignal });
+    let out = '', err = '', settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        child.kill('SIGTERM');
+        reject(new Error(`claude -p timed out after ${Math.round(DEFAULT_TIMEOUT_MS / 1000)}s`));
+      }
+    }, DEFAULT_TIMEOUT_MS);
     child.stdout.on('data', d => { out += d; });
     child.stderr.on('data', d => { err += d; });
-    child.on('error', reject);
+    child.on('error', (e) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(e);
+    });
     child.on('close', code => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
       let json;
       try { json = JSON.parse(out); } catch { return reject(new Error(`claude -p exited ${code} with unparsable output: ${(out || err).slice(0, 2000)}`)); }
       if (code !== 0 || json.is_error) return reject(new Error(`claude -p failed (exit ${code}, ${json.subtype}): ${json.result ?? err}`));
@@ -97,7 +124,8 @@ export function createClaudeCodeModel(modelId) {
       schema = finalSchema;
     }
 
-    const json = await runClaude({ modelId, system: sys, user, schema, maxOutputTokens: options.maxOutputTokens, abortSignal: options.abortSignal });
+    const effort = options.providerOptions?.anthropic?.effort;
+    const json = await runClaude({ modelId, system: sys, user, schema, maxOutputTokens: options.maxOutputTokens, effort, abortSignal: options.abortSignal });
 
     const content = [];
     let unified = json.stop_reason === 'max_tokens' ? 'length' : 'stop';
@@ -106,11 +134,16 @@ export function createClaudeCodeModel(modelId) {
       if (s?.tool_calls?.length) {
         s.tool_calls.forEach((c, i) => content.push({ type: 'tool-call', toolCallId: `cc-${Date.now()}-${i}`, toolName: c.name, input: JSON.stringify(c.input) }));
         unified = 'tool-calls';
+      } else if (wantsJson && s?.final === undefined) {
+        throw new Error('claude -p returned structured output without tool_calls or final payload');
       } else {
-        content.push({ type: 'text', text: wantsJson ? JSON.stringify(s?.final) : String(s?.final ?? '') });
+        content.push({ type: 'text', text: wantsJson ? JSON.stringify(s.final) : String(s?.final ?? '') });
       }
     } else {
-      content.push({ type: 'text', text: wantsJson ? JSON.stringify(json.structured_output) : json.result });
+      if (wantsJson && json.structured_output === undefined) {
+        throw new Error('claude -p returned no structured_output for requested JSON schema');
+      }
+      content.push({ type: 'text', text: wantsJson ? JSON.stringify(json.structured_output) : String(json.result ?? '') });
     }
 
     const u = json.usage || {};

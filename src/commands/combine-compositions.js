@@ -4,7 +4,7 @@ import { fileURLToPath } from 'url';
 import { generateText, streamText } from 'ai';
 import { config } from '../utils/config.js';
 import { getMusicPieceInfo } from '../utils/dataset-utils.js';
-import { modifyCompositionWithClaude, generateDescription, getAnthropic, cleanAbcNotation, validateAbcNotation, validateWithAbc2Midi } from '../utils/claude.js';
+import { modifyCompositionWithClaude, generateDescription, getAnthropic, getModel, cleanAbcNotation, validateAbcNotation, validateWithAbc2Midi } from '../utils/claude.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -427,7 +427,7 @@ function combineGenres(genres) {
  */
 async function createCombinedPiece(abcNotations, genres, groupIndex, includeSolo = false, recordLabel = '', producer = '', instruments = '', useStreaming = false) {
   const myAnthropic = getAnthropic();
-  const model = myAnthropic('claude-3-7-sonnet-20250219');
+  const model = myAnthropic(getModel('claude-sonnet-4-6'));
 
   const combinedGenre = combineGenres(genres);
   const genreParts = combinedGenre.split('_x_');

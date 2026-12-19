@@ -4,6 +4,7 @@
 
 import fs from 'fs';
 import path from 'path';
+import { jest } from '@jest/globals';
 import mockFs from 'mock-fs';
 
 // Import the functions to test

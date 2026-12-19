@@ -1,178 +1,87 @@
 /**
- * Integration tests for ABC notation validation and conversion
+ * Integration tests for ABC notation validation and MIDI conversion
  */
 
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
-import mockFs from 'mock-fs';
-import { execa } from 'execa';
-
-// Import the functions to test
+import { jest } from '@jest/globals';
 import { validateAbcNotation, cleanAbcNotation } from '../../src/utils/claude.js';
 import { convertToMidi } from '../../src/commands/convert-midi.js';
-
-// Mock execa to avoid actual command execution
-jest.mock('execa', () => ({
-  execa: jest.fn().mockResolvedValue({ stdout: 'mocked output' })
-}));
+import { parseMidiBuffer } from '../../src/utils/midi-verifier.js';
 
 describe('ABC Notation Conversion Integration', () => {
-  // Sample invalid ABC notations for testing
-  const invalidAbcNotation = `X:1
-T:Invalid Test Piece with Blank Lines
-M:4/4
-L:1/8
-K:C
-%%MIDI program 1 0
-
-[V:1] CDEF GABc | cBAG FEDC |
-
-[V:2] C,E,G,C EGce | eGEC G,E,C, |`;
+  let tmpDir;
 
   const validAbcNotation = `X:1
 T:Valid Test Piece
 M:4/4
 L:1/8
+Q:1/4=120
 K:C
-%%MIDI program 1 0
-[V:1] CDEF GABc | cBAG FEDC |
-[V:2] C,E,G,C EGce | eGEC G,E,C, |`;
+[V:1 name="Lead" clef=treble]
+%%MIDI program 0
+C D E F G A B c | c B A G F E D C |
+[V:2 name="Bass" clef=bass]
+%%MIDI program 32
+C,2 E,2 G,2 C2 | G,2 E,2 C,4 |
+`;
 
-  beforeEach(() => {
-    // Setup a mock file system
-    mockFs({
-      '/output': {
-        'invalid.abc': invalidAbcNotation,
-        'valid.abc': validAbcNotation
-      }
-    });
-    
-    // Mock console.log and console.warn
+  const fencedAbcNotation = `Sure, here is your piece:
+\`\`\`abc
+X:1
+T:Fenced Test Piece
+M:4/4
+L:1/8
+Q:1/4=120
+K:C
+[V:1] C2 D2 E2 F2 |
+
+G2 A2 B2 c2 |
+\`\`\`
+`;
+
+  beforeEach(async () => {
+    tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'mediocre-conv-'));
     jest.spyOn(console, 'log').mockImplementation(() => {});
     jest.spyOn(console, 'warn').mockImplementation(() => {});
     jest.spyOn(console, 'error').mockImplementation(() => {});
   });
 
-  afterEach(() => {
-    mockFs.restore();
+  afterEach(async () => {
     jest.restoreAllMocks();
-    jest.clearAllMocks();
+    await fs.promises.rm(tmpDir, { recursive: true, force: true });
   });
 
-  describe('Conversion with Validation', () => {
-    test('should validate and fix ABC notation before conversion to MIDI', async () => {
-      // Mock fs.writeFileSync to capture writes to temp files
-      const originalWriteFileSync = fs.writeFileSync;
-      let capturedContent = null;
-      fs.writeFileSync = jest.fn((path, content) => {
-        if (path.includes('.fixed.abc')) {
-          capturedContent = content;
-        }
-        return originalWriteFileSync(path, content);
-      });
-      
-      // Call convertToMidi with invalid ABC file
-      await convertToMidi({
-        input: '/output/invalid.abc',
-        output: '/output'
-      });
-      
-      // execa should be called with abc2midi
-      expect(execa).toHaveBeenCalled();
-      
-      // A temp file should have been created with fixed content
-      expect(capturedContent).not.toBeNull();
-      
-      // Validate the fixed content - it should pass validation
-      if (capturedContent) {
-        const validation = validateAbcNotation(capturedContent);
-        // The fixed content should not have blank line issues
-        expect(validation.issues.filter(issue => issue.includes('Blank line'))).toHaveLength(0);
-      }
-      
-      // Restore original fs.writeFileSync
-      fs.writeFileSync = originalWriteFileSync;
-    });
-    
-    test('should convert valid ABC notation without modification', async () => {
-      // Set up a spy for fs.writeFileSync
-      const writeFileSpy = jest.spyOn(fs, 'writeFileSync');
-      
-      // Call convertToMidi with valid ABC file
-      await convertToMidi({
-        input: '/output/valid.abc',
-        output: '/output'
-      });
-      
-      // execa should be called with abc2midi
-      expect(execa).toHaveBeenCalled();
-      
-      // No temp file should be created for valid files
-      expect(writeFileSpy).not.toHaveBeenCalledWith(
-        expect.stringContaining('.fixed.abc'),
-        expect.anything()
-      );
-    });
+  test('validates and converts valid ABC notation into a playable MIDI file', async () => {
+    const inputPath = path.join(tmpDir, 'valid.abc');
+    await fs.promises.writeFile(inputPath, validAbcNotation);
+
+    const validation = await validateAbcNotation(validAbcNotation);
+    expect(validation.isValid).toBe(true);
+
+    const midis = await convertToMidi({ input: inputPath, output: tmpDir });
+    expect(midis.length).toBeGreaterThan(0);
+
+    const midiBuf = await fs.promises.readFile(midis[0]);
+    const parsed = parseMidiBuffer(midiBuf);
+    expect(parsed.error).toBeUndefined();
+    expect(parsed.noteCount).toBeGreaterThan(0);
+    expect(parsed.trackAlignmentRatio).toBe(1);
   });
-  
-  describe('End-to-end Validation Chain', () => {
-    test('should validate, fix, convert, and clean up all in sequence', async () => {
-      // Mock the fs.unlinkSync to track file deletion
-      const unlinkSpy = jest.spyOn(fs, 'unlinkSync').mockImplementation(() => {});
-      
-      // Call validation and convert function like the CLI would do
-      async function processAndConvert(inputPath) {
-        // Step 1: Validate
-        const abcContent = fs.readFileSync(inputPath, 'utf-8');
-        const validation = validateAbcNotation(abcContent);
-        
-        // Step 2: Fix if needed
-        if (!validation.isValid) {
-          console.warn(`Found ${validation.issues.length} issues in ${inputPath}`);
-          
-          // Create a fixed version
-          const tempPath = inputPath + '.fixed.abc';
-          fs.writeFileSync(tempPath, validation.fixedNotation);
-          
-          // Step 3: Convert fixed version
-          await convertToMidi({
-            input: tempPath,
-            output: '/output'
-          });
-          
-          // Step 4: Clean up
-          fs.unlinkSync(tempPath);
-          
-          return true;
-        }
-        
-        // If valid, just convert
-        await convertToMidi({
-          input: inputPath,
-          output: '/output'
-        });
-        
-        return true;
-      }
-      
-      // Run the process on invalid file
-      await processAndConvert('/output/invalid.abc');
-      
-      // Validate all steps were executed
-      expect(console.warn).toHaveBeenCalled();  // Should warn about issues
-      expect(execa).toHaveBeenCalled();         // Should call conversion
-      expect(unlinkSpy).toHaveBeenCalled();     // Should clean up temp file
-      
-      // Reset for the valid file test
-      jest.clearAllMocks();
-      
-      // Run the process on valid file
-      await processAndConvert('/output/valid.abc');
-      
-      // Validate steps for valid file
-      expect(console.warn).not.toHaveBeenCalled();  // No warnings for valid file
-      expect(execa).toHaveBeenCalled();             // Should still call conversion
-      expect(unlinkSpy).not.toHaveBeenCalled();     // No temp file to clean up
-    });
+
+  test('cleans fenced/blank-line ABC and converts it cleanly to MIDI', async () => {
+    const cleaned = cleanAbcNotation(fencedAbcNotation);
+    const fixedPath = path.join(tmpDir, 'cleaned.abc');
+    await fs.promises.writeFile(fixedPath, cleaned);
+
+    const validation = await validateAbcNotation(cleaned);
+    expect(validation.isValid).toBe(true);
+
+    const midis = await convertToMidi({ input: fixedPath, output: tmpDir });
+    expect(midis.length).toBeGreaterThan(0);
+
+    const parsed = parseMidiBuffer(await fs.promises.readFile(midis[0]));
+    expect(parsed.noteCount).toBe(8);
   });
 });

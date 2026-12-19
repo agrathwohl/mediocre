@@ -4,7 +4,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import chalk from 'chalk';
 import { streamText } from 'ai';
-import { getAnthropic } from '../utils/claude.js';
+import { getAnthropic, getModel } from '../utils/claude.js';
 import asciiArtManager from '../utils/ascii-art-manager.js';
 
 /**
@@ -40,7 +40,7 @@ export async function generateAsciiArt(options) {
 
   try {
     const myAnthropic = getAnthropic();
-    const model = myAnthropic("claude-3-7-sonnet-20250219");
+    const model = myAnthropic(getModel("claude-sonnet-4-6"));
 
     // Generate ASCII art using streaming
     const { textStream } = await streamText({
@@ -170,34 +170,12 @@ ${abcContent}
 \`\`\`
 ${styleHint}
 
-Generate ${count} ASCII art shapes with DIVERSE SIZES and varying intensities (small, medium, high, max) that could represent different elements of this music. Each shape should be distinct and visually interesting.
+Generate ${count} ASCII art shapes with varying intensities (small, medium, high, max) that could represent different elements of this music. Each shape must be distinct, detailed and visually interesting.
 
-🎨 SIZE DIVERSITY REQUIREMENTS:
-Create a MIX of different sizes - NOT all big shapes!
-
-**TINY objects (small intensity):**
-- 1x1: Single Nerd Font glyph (󰎈 󰎁 󰎆 󰎇  󰎊) or emoji (✨ 🌟 💫 ⭐ 🔥)
-- 2x1: Two characters side-by-side (◆◇ ▲▼ ◀▶ ★☆)
-- 2x2: Small 2-line blocks
-- 3x2: Compact mini-shapes
-- 4x2: Tiny horizontal elements
-- 4x3: Small detailed objects
-
-**SMALL objects (medium intensity):**
-- 5x3 to 8x5: Moderate-sized shapes with some detail
-
-**MEDIUM objects (high intensity):**
-- 10x6 to 15x10: Standard choreography objects
-
-**LARGE objects (max intensity):**
-- 20x12 to 30x20: Major visual centerpieces
-
-📏 SIZE GUIDELINES:
-- At LEAST ${Math.ceil(count * 0.3)} shapes should be TINY (1x1 to 4x3)
-- At LEAST ${Math.ceil(count * 0.2)} shapes should be SMALL (5x3 to 8x5)
-- Remaining shapes can be MEDIUM or LARGE
-- Use Nerd Font glyphs (       󰎈 󰎁  etc.) for compact, iconic shapes
-- Use emojis (✨🌟💫⭐🔥💧🌊) for instant recognizable tiny elements
+🎨 SIZE REQUIREMENTS:
+- Every shape must be at least 8 characters wide and 4 lines tall, with real detail: layers, texture, shading and a clear silhouette. No single glyphs, no emoji, no bare character pairs.
+- small: 8x4 to 12x6. medium: 12x6 to 20x10. high: 20x10 to 30x14. max: 30x14 to 45x22.
+- Spread the shapes across all four intensities.
 - Mix character types: Unicode symbols (◆◇▲▼◀▶★☆●○■□), box drawing (╔╗╚╝║═), blocks (█▓▒░)
 
 🌟 CREATIVE DIRECTION:
@@ -206,10 +184,9 @@ Create artistic, conceptual, and magical forms - NOT literal stick figures or si
 Avoid cliché music imagery (note glyphs, staves) and do not recite chords or note names in descriptions. Draw from the piece's character and world instead.
 
 Examples by size:
-- TINY: Single glyphs/emojis (✨ 󰎈 ⭐), small pairs (◆◇), compact symbols
-- SMALL: Energy bursts, flowing ribbons, abstract mini-dancers
-- MEDIUM: Swirling vortexes, fractal patterns, ethereal beings
-- LARGE: Cosmic shapes, complex energy manifestations, elaborate abstract forms
+- SMALL: energy bursts, flowing ribbons, compact detailed emblems
+- MEDIUM: swirling vortexes, fractal patterns, ethereal beings
+- LARGE: cosmic shapes, complex energy manifestations, elaborate abstract forms
 
 For each shape, provide:
 1. A description of what it represents
@@ -244,8 +221,8 @@ function parseAsciiArtShapes(response) {
     // Extract just the primary intensity value (before any arrows or special chars)
     const intensityClean = intensity.split(/[→>-]/)[0].trim().toLowerCase();
 
-    // Clean any remaining ``` markers from the art
-    const artClean = art.trim().replace(/^```\s*/gm, '').replace(/\s*```$/gm, '').trim();
+    // Clean any remaining ``` markers and blank edge lines; a plain trim() would eat the first line's leading spaces
+    const artClean = art.replace(/^```[^\n]*\n?/gm, '').replace(/\n[ \t]*```[ \t]*$/gm, '').replace(/^(?:[ \t]*\n)+/, '').replace(/\s+$/, '');
 
     shapes.push({
       description: description.trim(),

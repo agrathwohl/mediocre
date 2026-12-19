@@ -78,6 +78,7 @@ export class TriggerEvaluator {
 
     switch (trigger.type) {
       case 'time':
+      case 'onset': // "at" is the onset time in seconds
         return this.evaluateTimeTrigger(trigger, currentTime);
       case 'beat':
         return this.evaluateBeatTrigger(trigger, currentTime);

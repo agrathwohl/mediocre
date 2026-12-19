@@ -6,13 +6,25 @@ import { ADVENTUROUSNESS_MANDATE } from '../shared/adventurousness-directive.js'
 import { FORK_DIRECTIVES_REFERENCE } from '../shared/fork-directives-reference.js';
 import { getAnthropic, getModel, getAbc2midiBinary } from '../../utils/llm-client.js';
 import { cleanAbcNotation } from '../../utils/validation.js';
+import { splitSegments, joinSegments, barCounts } from '../shared/segments.js';
+import { formatVoiceNotes } from '../composition/index.js';
 
-function stripDrumContent(abc) {
+function computeRestBar(meter, defaultNoteLength) {
+  try {
+    const [mNum, mDen] = meter.split('/').map(Number);
+    const [lNum, lDen] = defaultNoteLength.split('/').map(Number);
+    const unitsPerBar = Math.round((mNum / mDen) / (lNum / lDen));
+    return `z${unitsPerBar}`;
+  } catch {
+    return 'z4';
+  }
+}
+
+export function stripDrumContent(abc) {
   // A voice header can be glued to the end of the previous voice ("|][V:2 ...]")
   const lines = abc.replace(/\|\](\[V:)/g, '|]\n$1').split('\n');
   const kept = [];
   const percIds = new Set();
-  const voiceText = {};
   let currentId = null;
   let inPercVoice = false;
   let meter = '4/4';
@@ -47,18 +59,118 @@ function stripDrumContent(abc) {
     if (/^%%MIDI\s+drumon/.test(line)) continue;
     if (/^%%MIDI\s+drumoff/.test(line)) continue;
 
-    // Collect the music of each voice across all its sections
-    if (currentId && !line.startsWith('%') && !line.match(/^[A-Za-z]:/)) {
-      voiceText[currentId] = (voiceText[currentId] || '') + '\n' + line;
-    }
-
     kept.push(line);
   }
 
-  const barsOf = (text) => text.split(/:?\|+\]?:?/).filter((b) => b.trim().length).length;
-  const maxBars = Math.max(0, ...Object.values(voiceText).map(barsOf));
+  const strippedAbc = kept.join('\n');
+  const hasExplicitSegments = /^% SEGMENT \d+:/m.test(strippedAbc);
+  const { header, segments } = splitSegments(strippedAbc);
+  const segmentBarCounts = segments.map((seg) => {
+    const counts = [...barCounts(header, seg.text).values()];
+    return counts.length > 0 ? Math.max(...counts) : 0;
+  });
+  const totalBars = segmentBarCounts.reduce((a, b) => a + b, 0);
 
-  return { strippedAbc: kept.join('\n'), barCount: maxBars || 32, meter, tempo, defaultNoteLength };
+  return {
+    strippedAbc,
+    barCount: totalBars || 32,
+    segmentBarCounts: hasExplicitSegments ? segmentBarCounts : null,
+    meter,
+    tempo,
+    defaultNoteLength,
+  };
+}
+
+/**
+ * Splice a structured drum output cleanly into strippedAbc, preserving % SEGMENT blocks
+ * when the score is segmented and applying beatDirectives at their target bar positions.
+ */
+export function spliceDrumVoice(strippedAbc, output, { allowedDrumNumbers, barCount, segmentBarCounts, meter, defaultNoteLength }) {
+  const restBar = computeRestBar(meter, defaultNoteLength);
+  const rawBars = Array.isArray(output.notes) ? [...output.notes] : [];
+  while (rawBars.length < barCount) rawBars.push(restBar);
+  const normalizedBars = rawBars.slice(0, barCount);
+
+  // Map 1-based bar number -> list of %%MIDI beat/beatstring directives to insert before that bar
+  const beatByBar = new Map();
+  for (const entry of output.beatDirectives || []) {
+    if (typeof entry === 'string') {
+      const list = beatByBar.get(1) || [];
+      list.push(entry);
+      beatByBar.set(1, list);
+    } else if (entry && typeof entry.directive === 'string') {
+      const targetBar = Math.max(1, Math.min(barCount, entry.bar || 1));
+      const list = beatByBar.get(targetBar) || [];
+      list.push(entry.directive);
+      beatByBar.set(targetBar, list);
+    }
+  }
+
+  const formatBarRange = (startIdx, endIdx) => {
+    const chunk = [];
+    for (let i = startIdx; i < endIdx; i++) {
+      const barNum = i + 1;
+      const dirs = beatByBar.get(barNum);
+      if (dirs) {
+        for (const dir of dirs) {
+          const clean = dir.replace(/^%%MIDI\s+/i, '').trim();
+          if (clean) chunk.push(`%%MIDI ${clean}`);
+        }
+      }
+      chunk.push(normalizedBars[i]);
+    }
+    return formatVoiceNotes(chunk);
+  };
+
+  const setupLines = ['%%MIDI channel 10'];
+  for (const entry of output.drumMapEntries || []) {
+    const pitch = allowedDrumNumbers.has(entry.midiPitch)
+      ? entry.midiPitch
+      : findNearestAllowed(entry.midiPitch, allowedDrumNumbers);
+    setupLines.push(`%%MIDI drummap ${entry.note} ${pitch}`);
+  }
+
+  if (output.inlineDrumPattern) {
+    const p = output.inlineDrumPattern;
+    const cleanPattern = p.pattern.replace(/\s+/g, '');
+    const progs = p.programs.map(gm =>
+      allowedDrumNumbers.has(gm) ? gm : findNearestAllowed(gm, allowedDrumNumbers)
+    );
+    setupLines.push(`%%MIDI drum ${cleanPattern} ${progs.join(' ')} ${p.velocities.join(' ')}`);
+    setupLines.push('%%MIDI drumon');
+  }
+
+  for (const dir of output.forkDirectives || []) {
+    setupLines.push(`%%${dir.replace(/^%%/, '')}`);
+  }
+
+  if (segmentBarCounts && segmentBarCounts.length > 0) {
+    const { header, segments } = splitSegments(strippedAbc);
+    let offset = 0;
+    const updatedSegments = segments.map((seg, idx) => {
+      const count = segmentBarCounts[idx] || 0;
+      const drumBlock = [];
+      if (idx === 0) {
+        drumBlock.push('[V:drums name="Drums" clef=perc]');
+        drumBlock.push(...setupLines);
+      } else {
+        drumBlock.push('[V:drums]');
+      }
+      if (count > 0) {
+        drumBlock.push(formatBarRange(offset, offset + count));
+      }
+      offset += count;
+      return { name: seg.name, text: `${seg.text}\n${drumBlock.join('\n')}` };
+    });
+    return cleanAbcNotation(joinSegments(header, updatedSegments));
+  }
+
+  const drumLines = [
+    '[V:drums name="Drums" clef=perc]',
+    ...setupLines,
+    formatBarRange(0, normalizedBars.length),
+  ];
+  return cleanAbcNotation(`${strippedAbc}\n${drumLines.join('\n')}\n`);
 }
 
 function findNearestAllowed(gm, allowedSet) {
@@ -80,7 +192,7 @@ export async function enhanceDrums(options) {
   console.log(`   Genre: ${genres.hybrid}`);
 
   // Strip ALL drum/perc content — the model only writes drums, never touches pitched voices
-  const { strippedAbc, barCount, meter, tempo, defaultNoteLength } = stripDrumContent(abc);
+  const { strippedAbc, barCount, segmentBarCounts, meter, tempo, defaultNoteLength } = stripDrumContent(abc);
   const allowedDrumNumbers = new Set(drumPrescription.drumKit.map(s => s.gm));
 
   const kitSummary = drumPrescription.drumKit
@@ -148,12 +260,18 @@ ${ABC2MIDI_REFERENCE}${usingFork ? '\n\n' + FORK_DIRECTIVES_REFERENCE : ''}${cus
 
           forkDirectives: z.array(z.string()).optional().describe('Per-voice fork directives without %% prefix for the drum voice (e.g., "PNEUMA humanize 8", "GRAVITY weight 1.1 1.0 0.9 1.0")'),
 
-          beatDirectives: z.array(z.string()).optional().describe('%%MIDI beat and %%MIDI beatstring directives without %%MIDI prefix — change these per section for dynamic variation. Example: ["beat 95 75 55 4", "beatstring fmpmfmpm"]'),
+          beatDirectives: z.array(z.union([
+            z.string(),
+            z.object({
+              bar: z.number().int().describe('1-based bar number where this beat directive takes effect'),
+              directive: z.string().describe('Directive without %%MIDI prefix, e.g. "beat 95 75 55 4" or "beatstring fmpmfmpm"'),
+            }),
+          ])).optional().describe('%%MIDI beat and %%MIDI beatstring directives placed at target bar numbers for section-by-section dynamic variation. Example: [{ bar: 1, directive: "beat 95 75 55 4" }, { bar: 17, directive: "beat 115 95 75 4" }]'),
 
           notes: z.array(z.string()).describe(`Array of drum measures using mapped note letters. Write EXACTLY ${barCount} bars to match the piece length. Each string is one complete bar in ${meter} at L:${defaultNoteLength}.`),
         }),
       }),
-      maxTokens: 32000,
+      maxOutputTokens: 32000,
       system: systemPrompt,
       prompt: `Write the drum/percussion voice (channel 10) for this ${genres.hybrid} composition (${genres.classical} × ${genres.modern}).
 
@@ -165,46 +283,16 @@ Here is the composition WITHOUT drums — read it to understand the structure, t
 ${strippedAbc}`,
     });
 
-    // Build the drum voice section — code handles the splice, not the model
-    const drumLines = [];
-    drumLines.push(`[V:drums name="Drums" clef=perc]`);
-    drumLines.push('%%MIDI channel 10');
+    const finalAbc = spliceDrumVoice(strippedAbc, output, {
+      allowedDrumNumbers,
+      barCount,
+      segmentBarCounts,
+      meter,
+      defaultNoteLength,
+    });
 
-    for (const entry of output.drumMapEntries) {
-      const pitch = allowedDrumNumbers.has(entry.midiPitch)
-        ? entry.midiPitch
-        : findNearestAllowed(entry.midiPitch, allowedDrumNumbers);
-      drumLines.push(`%%MIDI drummap ${entry.note} ${pitch}`);
-    }
-
-    if (output.inlineDrumPattern) {
-      const p = output.inlineDrumPattern;
-      const cleanPattern = p.pattern.replace(/\s+/g, '');
-      const progs = p.programs.map(gm =>
-        allowedDrumNumbers.has(gm) ? gm : findNearestAllowed(gm, allowedDrumNumbers)
-      );
-      drumLines.push(`%%MIDI drum ${cleanPattern} ${progs.join(' ')} ${p.velocities.join(' ')}`);
-      drumLines.push('%%MIDI drumon');
-    }
-
-    if (output.forkDirectives) {
-      for (const dir of output.forkDirectives) {
-        drumLines.push(`%%${dir}`);
-      }
-    }
-
-    if (output.beatDirectives) {
-      for (const dir of output.beatDirectives) {
-        drumLines.push(`%%MIDI ${dir}`);
-      }
-    }
-
-    drumLines.push(output.notes.join(' | '));
-
-    const finalAbc = strippedAbc + '\n' + drumLines.join('\n') + '\n';
-
-    console.log(`   ✅ Drum specialist: ${output.drumMapEntries.length} sounds mapped, ${output.notes.length} bars written`);
-    return cleanAbcNotation(finalAbc);
+    console.log(`   ✅ Drum specialist: ${output.drumMapEntries.length} sounds mapped, ${output.notes.length} bars written (target ${barCount})`);
+    return finalAbc;
 
   } catch (error) {
     console.error('Drum specialist worker error:', error.message);

@@ -31,6 +31,8 @@ export function buildSessionData(state) {
     genres,
     musicalContext,
     selectedSoundfonts,
+    drumPrescription,
+    drumSpecialistResult,
     iteration,
     maxIterations,
     workHistory,
@@ -79,6 +81,8 @@ export function buildSessionData(state) {
     // Context (for orchestrator prompt reconstruction)
     musicalContext: musicalContext || null,
     selectedSoundfonts: selectedSoundfonts || null,
+    drumPrescription: drumPrescription || null,
+    drumSpecialistResult: drumSpecialistResult || null,
 
     // File tracking
     writtenPaths: writtenPaths || [],
@@ -183,14 +187,17 @@ export function buildResumeOptions(sessionData, overrides = {}) {
     abcFilePath: sessionData.abcFilePath,
     musicalContext: sessionData.musicalContext,
     genres: sessionData.genres,
-    maxIterations: sessionData.iteration + additionalIterations,
+    // orchestratePostProcessing adds resumeState.currentIteration + maxIterations when resuming
+    maxIterations: additionalIterations,
     selectedSoundfonts: sessionData.selectedSoundfonts,
+    drumPrescription: sessionData.drumPrescription || null,
 
     // Resume state — tells orchestrator to pick up from checkpoint
     resumeState: {
       currentAbc: sessionData.currentAbc,
       originalAbc: sessionData.originalAbc,
-      iteration: sessionData.iteration,
+      currentIteration: sessionData.iteration || 0,
+      iteration: sessionData.iteration || 0,
       workHistory: sessionData.workHistory || [],
       sessionLog: sessionData.sessionLog || [],
       lastQaResult: sessionData.lastQaResult,

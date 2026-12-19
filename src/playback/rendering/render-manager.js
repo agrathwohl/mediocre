@@ -46,7 +46,11 @@ export const DEFAULT_RENDER_CONFIG = {
 export const ANSI_CODES = {
   clear: '\x1B[2J\x1B[H',
   reset: '\x1B[0m',
-  home: '\x1B[H'
+  home: '\x1B[H',
+  syncStart: '\x1B[?2026h',
+  syncEnd: '\x1B[?2026l',
+  hideCursor: '\x1B[?25l',
+  showCursor: '\x1B[?25h',
 };
 
 /**
@@ -160,8 +164,8 @@ export class RenderManager {
       );
     }
     
-    // Build output
-    let output = bgColor;
+    // Build output anchored at terminal home (0,0) with synchronized update framing (zero tear in Ghostty)
+    let output = ANSI_CODES.syncStart + ANSI_CODES.home + bgColor;
     const maxHeight = showOSD ? this.height - this.config.statusBarHeight : this.height;
     
     for (let y = 0; y < maxHeight; y++) {
@@ -207,6 +211,7 @@ export class RenderManager {
     } else {
       output += ANSI_CODES.reset;
     }
+    output += ANSI_CODES.syncEnd;
     
     // Output to terminal
     process.stdout.write(output);

@@ -12,6 +12,7 @@ import { createStepLogger } from '../shared/utils.js';
 import { BANNED_SOUNDFONTS, soundfontExists } from '../../utils/soundfont-tools.js';
 import { saveCustomTimidityConfig } from '../../utils/claude.js';
 import { getAnthropic, getModel } from '../../utils/llm-client.js';
+import { extractInstruments, extractMidiPrograms } from '../../utils/abc-parser.js';
 
 const SELECTION_SCHEMA = z.object({
   soundfonts: z.array(z.string()).describe('Soundfont filenames in TiMidity load order (general GM first, specialty last)'),
@@ -42,6 +43,13 @@ export async function arrangeSoundfontsAndGenerateConfig(options) {
 
   const anthropic = getAnthropic();
   const model = anthropic(getModel('claude-opus-5-5'), { cacheControl: { type: 'ephemeral' } });
+  // Extract instruments & MIDI programs from the FULL score before truncating the excerpt,
+  // so voices declared after char 2000 are never hidden from soundfont selection.
+  const fullInstruments = extractInstruments(abcNotation);
+  const fullPrograms = extractMidiPrograms(abcNotation);
+  const programSummary = fullPrograms.length > 0
+    ? fullPrograms.map(p => `${p.program}: ${p.name}`).join(', ')
+    : (fullInstruments.join(', ') || 'None explicitly declared');
   const abcExcerpt = `${abcNotation.substring(0, 2000)}${abcNotation.length > 2000 ? '\n[... truncated ...]' : ''}`;
 
   const gather = await generateText({
@@ -50,8 +58,8 @@ export async function arrangeSoundfontsAndGenerateConfig(options) {
     toolChoice: 'auto',
     stopWhen: stepCountIs(10),
     onStepFinish: createStepLogger('timidity-config:search'),
-    system: `You research soundfonts for TiMidity playback of a ${classicalGenre} × ${modernGenre} composition. Call extract_instruments once to see the MIDI programs used, then call search_soundfont_catalog for: a general GM soundfont, drums, bass, the actual instruments used, and the "${classicalGenre}" and "${modernGenre}" styles. Your only job here is to surface real candidate soundfonts from the catalog — search thoroughly.`,
-    prompt: `Genre: ${genre}\n\nABC:\n\`\`\`\n${abcExcerpt}\n\`\`\``,
+    system: `You research soundfonts for TiMidity playback of a ${classicalGenre} × ${modernGenre} composition. Review the full-score MIDI programs provided, then call search_soundfont_catalog for: a general GM soundfont, drums, bass, the actual instruments used, and the "${classicalGenre}" and "${modernGenre}" styles. Your only job here is to surface real candidate soundfonts from the catalog — search thoroughly.`,
+    prompt: `Genre: ${genre}\nFull-score MIDI programs (all voices): ${programSummary}\nInstruments: ${fullInstruments.join(', ') || 'Default'}\n\nABC excerpt:\n\`\`\`\n${abcExcerpt}\n\`\`\``,
   });
 
   const candidates = new Set();
