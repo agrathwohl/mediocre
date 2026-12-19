@@ -79,6 +79,7 @@ export function loadGhosttyPlan(planPath) {
 /** Applies the plan's events as playback time passes. tick() is cheap and is called every frame. */
 export function createGhosttyController(pid, events) {
   let next = 0;
+  let activeIndex = -1;
   const write = (text) => {
     fs.writeFileSync(GHOSTTY_STATE_FILE, text);
     process.kill(pid, 'SIGUSR2');
@@ -86,10 +87,27 @@ export function createGhosttyController(pid, events) {
   return {
     tick(elapsed) {
       let due = null;
-      while (next < events.length && events[next].at <= elapsed) due = events[next++];
+      while (next < events.length && events[next].at <= elapsed) {
+        activeIndex = next;
+        due = events[next++];
+      }
       if (due) write(stateText(due));
     },
+    seek(target) {
+      let idx = -1;
+      for (let i = 0; i < events.length; i++) {
+        if (events[i].at <= target) idx = i;
+        else break;
+      }
+      next = idx + 1;
+      if (idx === activeIndex) return;
+      activeIndex = idx;
+      if (idx >= 0) write(stateText(events[idx]));
+      else write('# idle\n');
+    },
     stop() {
+      activeIndex = -1;
+      next = 0;
       write('# idle\n');
     },
   };

@@ -573,6 +573,36 @@ export class BackgroundManager {
   /**
    * Clear all caches
    */
+  /**
+   * Immediately finish any in-flight background transition (used during timeline seek replay)
+   */
+  commitTransition() {
+    if (this.transitionActive && this.transitionTo) {
+      this.currentMode = this.transitionTo.mode;
+      this.currentConfig = { ...this.transitionTo.config };
+      this.transitionActive = false;
+      this.transitionFrom = null;
+      this.transitionTo = null;
+    }
+  }
+
+  /**
+   * Reset background manager back to initial default state (used on timeline seek/reset)
+   */
+  reset() {
+    this.currentMode = this.settings.mode;
+    this.currentConfig = { ...(this.settings[this.currentMode] || {}) };
+    this.transitionActive = false;
+    this.transitionStartTime = 0;
+    this.transitionDuration = 0;
+    this.transitionFrom = null;
+    this.transitionTo = null;
+    this.transitionEasing = this.settings.transition?.easing || 'ease-in-out';
+    this.bannerScrollOffset = 0;
+    this.lastBannerUpdate = 0;
+    this.clearCaches();
+  }
+
   clearCaches() {
     this.colorCache.clear();
     this.contentCache.clear();

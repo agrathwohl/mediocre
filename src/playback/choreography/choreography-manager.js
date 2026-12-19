@@ -509,16 +509,161 @@ export class ChoreographyManager {
   }
 
   /**
+   * Deterministically seeks forward or backward to any timestamp by resetting
+   * playback state and replaying chronological event boundaries, delayed actions,
+   * object lifetimes, and motion up to targetTime.
+   *
+   * @param {number} targetTime - Target timestamp in seconds
+   * @param {Object} [options={}]
+   * @param {Function} [options.getAudioData] - Optional (timeSec) => { amplitude, velocity }
+   * @param {number} [options.stepSize=0.25] - Max simulation slice (seconds) while objects are active
+   * @returns {Object} Resulting playback state at targetTime
+   */
+  seekTo(targetTime, options = {}) {
+    const { getAudioData = null, stepSize = 0.25 } = options;
+    const duration = this.metadata?.duration;
+    let target = Math.max(0, Number.isFinite(targetTime) ? targetTime : 0);
+    if (typeof duration === 'number' && duration > 0) {
+      target = Math.min(duration, target);
+    }
+
+    const wasPlaying = this.isPlaying;
+
+    // Reset all mutable state cleanly before replay
+    this.objectPool.clear();
+    this.objectPool.nextId = 0;
+    this.timelineProcessor.reset();
+    this.triggerEvaluator.resetLoops();
+    if (this.renderManager?.backgroundManager?.reset) {
+      this.renderManager.backgroundManager.reset();
+    }
+    this.stats = {
+      eventsExecuted: 0,
+      objectsSpawned: 0,
+      objectsDestroyed: 0
+    };
+    this.currentTime = 0;
+
+    // Collect sorted unique event timestamps in (0, target]
+    const checkpointSet = new Set();
+    const recordTriggerTime = (trigger) => {
+      if (!trigger || !trigger.type) return;
+      let t = null;
+      if ((trigger.type === 'time' || trigger.type === 'onset') && typeof trigger.at === 'number') {
+        t = trigger.at;
+      } else if (trigger.type === 'beat') {
+        const measure = Math.max(1, trigger.measure || 1);
+        const beat = Math.max(1, trigger.beat || 1);
+        t = this.triggerEvaluator.getBeatTime(measure, beat);
+      }
+      if (t !== null && t > 0 && t <= target) {
+        checkpointSet.add(t);
+      }
+    };
+
+    for (const event of this.data.timeline || []) {
+      recordTriggerTime(event?.trigger);
+    }
+    for (const event of this.data.backgroundEvents || []) {
+      recordTriggerTime(event?.trigger);
+    }
+    const checkpoints = Array.from(checkpointSet).sort((a, b) => a - b);
+
+    const sampleAudio = (simTime) =>
+      getAudioData ? (getAudioData(simTime) || { amplitude: 0, velocity: 0 }) : { amplitude: 0, velocity: 0 };
+
+    const processAt = (simTime, audioData) => {
+      this.currentTime = simTime;
+      const timelineResult = this.timelineProcessor.processTimeline(
+        simTime,
+        this.triggerEvaluator,
+        this.actionExecutor,
+        this.objectPool,
+        audioData
+      );
+      const backgroundResult = this.timelineProcessor.processBackgroundEvents(
+        simTime,
+        (action) => this.actionExecutor.executeBackground(action)
+      );
+      if (this.renderManager?.backgroundManager?.commitTransition) {
+        this.renderManager.backgroundManager.commitTransition();
+      }
+      this.stats.eventsExecuted += timelineResult.executedCount + backgroundResult.executedCount;
+      this.stats.objectsSpawned = this.objectPool.getObjectCount();
+    };
+
+    const advancePhysics = (fromTime, toTime) => {
+      const dt = toTime - fromTime;
+      if (dt <= 0) return;
+      this.currentTime = toTime;
+      const audioData = sampleAudio(toTime);
+      this.objectPool.updateLifetimes(dt);
+      const expiredCount = this.objectPool.removeExpired(toTime);
+      if (expiredCount > 0) {
+        this.stats.objectsDestroyed += expiredCount;
+        this.cleanupActiveObjects();
+      }
+      for (const obj of this.objectPool.getAllObjects()) {
+        this.stepMotion(obj, dt, audioData);
+      }
+    };
+
+    // Execute all t = 0 events first
+    processAt(0, sampleAudio(0));
+
+    let cursor = 0;
+    let cpIdx = 0;
+    const EPS = 1e-6;
+    const maxSlice = Math.max(0.05, stepSize);
+
+    while (cursor < target - EPS) {
+      while (cpIdx < checkpoints.length && checkpoints[cpIdx] <= cursor + EPS) {
+        cpIdx++;
+      }
+
+      // Next boundary is the earliest of: next timeline checkpoint, earliest pending delayed action, or target
+      let nextStop = target;
+      if (cpIdx < checkpoints.length && checkpoints[cpIdx] < nextStop) {
+        nextStop = checkpoints[cpIdx];
+      }
+      for (const item of this.timelineProcessor.pendingActions) {
+        if (item.executeAt > cursor + EPS && item.executeAt < nextStop) {
+          nextStop = item.executeAt;
+        }
+      }
+
+      // Advance smoothly to nextStop (jump directly when no objects exist)
+      if (this.objectPool.getObjectCount() === 0) {
+        cursor = nextStop;
+      } else {
+        while (cursor < nextStop - EPS) {
+          const step = Math.min(maxSlice, nextStop - cursor);
+          const nextCursor = Math.min(nextStop, cursor + step);
+          advancePhysics(cursor, nextCursor);
+          cursor = nextCursor;
+        }
+      }
+
+      processAt(cursor, sampleAudio(cursor));
+    }
+
+    const now = Date.now();
+    this.currentTime = target;
+    this.isPlaying = wasPlaying;
+    this.startTime = wasPlaying ? now - Math.round(target * 1000) : null;
+    this.lastFrameTime = now;
+    this.stats.objectsSpawned = this.objectPool.getObjectCount();
+
+    return this.getState();
+  }
+
+  /**
    * Skips to a specific time in the choreography
-   * 
+   *
    * @param {number} targetTime - Time to skip to (in seconds)
    */
   skipTo(targetTime) {
-    this.timelineProcessor.skipToTime(targetTime);
-    this.currentTime = targetTime;
-    if (this.startTime) {
-      this.startTime = Date.now() - (targetTime * 1000);
-    }
+    return this.seekTo(targetTime);
   }
 
   /**

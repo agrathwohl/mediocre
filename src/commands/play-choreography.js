@@ -24,6 +24,7 @@
  */
 
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import chalk from 'chalk';
 import { spawn } from 'child_process';
@@ -36,6 +37,12 @@ import { ChoreographyManager } from '../playback/choreography/choreography-manag
 import { RenderManager } from '../playback/rendering/render-manager.js';
 import { ColorSystem } from '../playback/core/color-system.js';
 import { ObjectPool } from '../playback/core/object-pool.js';
+import {
+  clampSeekTime,
+  createKeyParser,
+  coalesceInputEvents,
+  createMpvIpcClient,
+} from '../playback/core/seek-controller.js';
 import { findGhosttyPid, isStateFileIncluded, loadGhosttyPlan, createGhosttyController, GHOSTTY_INCLUDE_LINE } from '../utils/ghostty.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -496,6 +503,7 @@ export async function playChoreography(options) {
       console.log(chalk.gray('\n' + choreographyData.metadata.description));
     }
 
+    console.log(chalk.gray('\n  Controls: ←/→ seek ±5s  |  ↓/↑ seek ±20s  |  q / Ctrl+C quit'));
     console.log();
     
     // Small delay for title visibility
@@ -503,24 +511,22 @@ export async function playChoreography(options) {
     console.clear();
   }
 
-  // Start audio playback with mpv
+  // Start audio playback with mpv (IPC socket for live seeking; --no-terminal keeps stdin ours)
+  const ipcSocketPath = path.join(os.tmpdir(), `mediocre-mpv-${process.pid}-${Date.now()}.sock`);
   const mpv = spawn(process.env.MPV_BIN || 'mpv', [
     audio,
     '--no-video',
+    '--no-terminal',
     '--really-quiet',
-    '--volume=100'
-  ]);
+    '--volume=100',
+    `--input-ipc-server=${ipcSocketPath}`,
+  ], { stdio: ['ignore', 'ignore', 'ignore'] });
 
-  mpv.on('error', (err) => {
-    console.error(chalk.red(`\n❌ Error starting audio playback: ${err.message}`));
-    console.error(chalk.yellow('Make sure mpv is installed'));
-    if (recorderProcess) recorderProcess.kill();
-    process.exit(1);
-  });
+  const mpvIpc = createMpvIpcClient(ipcSocketPath);
 
   // Start choreography
   choreographyManager.start();
-  const startTime = Date.now();
+  let startTime = Date.now();
   process.stdout.write('\x1B[?25l'); // Hide cursor during animation
 
   // Main animation loop (~60 FPS frame pacing instead of 100%-CPU setImmediate spin)
@@ -528,13 +534,131 @@ export async function playChoreography(options) {
   let lastFrameTime = startTime;
   let currentSampleIndex = 0;
   let loopTimer = null;
+  let seekSyncTimer = null;
+  let seekGen = 0;
+  let shuttingDown = false;
+  let rawModeEnabled = false;
+
+  const getAudioDataAt = (timeSec) => {
+    const idx = Math.max(0, Math.floor(timeSec * 30));
+    return {
+      amplitude: audioAnalysis.samples[idx] || 0,
+      velocity: velocities[idx] || 0,
+    };
+  };
+
+  let onStdinData = null;
 
   const cleanupTerminal = () => {
-    if (loopTimer) clearTimeout(loopTimer);
+    if (loopTimer) {
+      clearTimeout(loopTimer);
+      loopTimer = null;
+    }
+    if (seekSyncTimer) {
+      clearTimeout(seekSyncTimer);
+      seekSyncTimer = null;
+    }
+    if (onStdinData) {
+      process.stdin.off('data', onStdinData);
+      onStdinData = null;
+    }
+    if (rawModeEnabled && process.stdin.isTTY && typeof process.stdin.setRawMode === 'function') {
+      try { process.stdin.setRawMode(false); } catch {}
+      rawModeEnabled = false;
+    }
+    if (process.stdin.isTTY) {
+      try { process.stdin.pause(); } catch {}
+    }
     process.stdout.write('\x1B[?25h\x1B[0m'); // Restore cursor & reset color
   };
 
+  const shutdown = (exitCode = 0, message = null) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    cleanupTerminal();
+    ghosttyController?.stop();
+    renderManager.clear();
+    mpvIpc.close();
+    try { mpv.kill(); } catch {}
+    if (recorderProcess) {
+      try { recorderProcess.kill(); } catch {}
+    }
+    if (message) console.log(message);
+    if (exitCode !== null) process.exit(exitCode);
+  };
+
+  mpv.on('error', (err) => {
+    cleanupTerminal();
+    ghosttyController?.stop();
+    mpvIpc.close();
+    console.error(chalk.red(`\n❌ Error starting audio playback: ${err.message}`));
+    console.error(chalk.yellow('Make sure mpv is installed'));
+    if (recorderProcess) {
+      try { recorderProcess.kill(); } catch {}
+    }
+    process.exit(1);
+  });
+
+  const performSeek = (deltaSeconds) => {
+    if (shuttingDown || !deltaSeconds) return;
+    const currentElapsed = (Date.now() - startTime) / 1000;
+    const target = clampSeekTime(currentElapsed + deltaSeconds, audioAnalysis.duration);
+    const myGen = ++seekGen;
+
+    const seekIssuedAt = Date.now();
+    mpvIpc.seek(target);
+
+    const state = choreographyManager.seekTo(target, { getAudioData: getAudioDataAt });
+    startTime = seekIssuedAt - Math.round(target * 1000);
+    choreographyManager.startTime = startTime;
+    lastFrameTime = Date.now();
+    ghosttyController?.seek(target);
+
+    const { amplitude } = getAudioDataAt(target);
+    renderManager.render(state.objects, amplitude, target, osd);
+
+    // Re-lock visual clock to mpv's authoritative audio head once seek settles
+    if (seekSyncTimer) clearTimeout(seekSyncTimer);
+    seekSyncTimer = setTimeout(async () => {
+      seekSyncTimer = null;
+      if (shuttingDown || myGen !== seekGen) return;
+      const mpvPos = await mpvIpc.getTimePos(180);
+      if (shuttingDown || myGen !== seekGen || mpvPos === null) return;
+      const expected = (Date.now() - startTime) / 1000;
+      if (Math.abs(mpvPos - expected) > 0.05 && Math.abs(mpvPos - expected) < 3.0) {
+        const syncedStart = Date.now() - Math.round(mpvPos * 1000);
+        startTime = syncedStart;
+        choreographyManager.startTime = syncedStart;
+      }
+    }, 120);
+    if (typeof seekSyncTimer.unref === 'function') seekSyncTimer.unref();
+  };
+
+  // Interactive keyboard controls (←/→ ±5s, ↓/↑ ±20s, q / Ctrl+C quit)
+  if (process.stdin.isTTY && typeof process.stdin.setRawMode === 'function') {
+    const keyParser = createKeyParser();
+    try {
+      process.stdin.setRawMode(true);
+      rawModeEnabled = true;
+      process.stdin.resume();
+      onStdinData = (chunk) => {
+        const { quit, seekDelta } = coalesceInputEvents(keyParser.feed(chunk));
+        if (quit) {
+          shutdown(0, chalk.yellow('\n\n⚠ Playback stopped'));
+          return;
+        }
+        if (seekDelta !== 0) {
+          performSeek(seekDelta);
+        }
+      };
+      process.stdin.on('data', onStdinData);
+    } catch {
+      rawModeEnabled = false;
+    }
+  }
+
   const animationLoop = () => {
+    if (shuttingDown) return;
     const now = Date.now();
     const elapsed = (now - startTime) / 1000;
     const deltaTime = (now - lastFrameTime) / 1000;
@@ -542,19 +666,14 @@ export async function playChoreography(options) {
 
     // Check if playback should end
     if (elapsed >= audioAnalysis.duration) {
-      cleanupTerminal();
-      ghosttyController?.stop();
-      renderManager.clear();
-      console.log(chalk.green('\n✓ Playback complete'));
-      mpv.kill();
-      if (recorderProcess) recorderProcess.kill();
+      shutdown(null, chalk.green('\n✓ Playback complete'));
       return;
     }
 
     ghosttyController?.tick(elapsed);
 
     // Get current audio sample
-    currentSampleIndex = Math.floor(elapsed * 30);
+    currentSampleIndex = Math.max(0, Math.floor(elapsed * 30));
     const amplitude = audioAnalysis.samples[currentSampleIndex] || 0;
     const velocity = velocities[currentSampleIndex] || 0;
 
@@ -569,16 +688,9 @@ export async function playChoreography(options) {
     loopTimer = setTimeout(animationLoop, Math.max(1, targetFrameMs - renderMs));
   };
 
-  // Handle interrupt
-  process.on('SIGINT', () => {
-    cleanupTerminal();
-    console.log(chalk.yellow('\n\n⚠ Playback interrupted'));
-    ghosttyController?.stop();
-    renderManager.clear();
-    mpv.kill();
-    if (recorderProcess) recorderProcess.kill();
-    process.exit(0);
-  });
+  // Handle interrupt signals
+  process.on('SIGINT', () => shutdown(0, chalk.yellow('\n\n⚠ Playback interrupted')));
+  process.on('SIGTERM', () => shutdown(0, chalk.yellow('\n\n⚠ Playback terminated')));
 
   // Start animation loop
   animationLoop();
