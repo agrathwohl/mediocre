@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2303040a'/%3E%3Ctext x='16' y='23' text-anchor='middle' font-family='monospace' font-size='20' fill='%23e8ff40'%3E%E2%9C%A6%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+  <title>Nebulae Dissolving (After Mars) — Live Web Choreography</title>
+  <style>
+    :root {
+      --bg: #03040a;
+      --fg: #e2e8f0;
+      --muted: #8a94b0;
+      --accent: #e8ff40;
+      --crimson: #e03c52;
+      --panel: rgba(6, 8, 16, 0.78);
+      --border: rgba(255, 255, 255, 0.12);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: "JetBrains Mono", "Iosevka", "Fira Code", "DejaVu Sans Mono", ui-monospace, monospace;
+      user-select: none;
+    }
+    #stage {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+    }
+    #curtain {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at center, rgba(10, 8, 22, 0.55) 0%, rgba(3, 4, 10, 0.88) 75%);
+      backdrop-filter: blur(4px);
+      z-index: 20;
+      transition: opacity 0.65s ease, visibility 0.65s ease;
+    }
+    #curtain.hidden {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    .card {
+      max-width: 680px;
+      width: 90%;
+      padding: 36px 40px;
+      background: rgba(6, 8, 18, 0.86);
+      border: 1px solid rgba(232, 255, 64, 0.25);
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.75), 0 0 40px rgba(224, 60, 82, 0.14);
+      text-align: center;
+    }
+    .eyebrow {
+      font-size: 11px;
+      letter-spacing: 0.28em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 12px;
+    }
+    .back-link {
+      display: inline-block;
+      margin-bottom: 16px;
+      font-size: 11px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--muted);
+      text-decoration: none;
+      transition: color 0.15s;
+    }
+    .back-link:hover { color: var(--accent); }
+    h1 {
+      font-size: clamp(22px, 3.2vw, 34px);
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: #ffffff;
+      margin-bottom: 10px;
+    }
+    .subtitle {
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.5;
+      margin-bottom: 24px;
+    }
+    .btn-primary {
+      appearance: none;
+      border: 1px solid var(--accent);
+      background: rgba(232, 255, 64, 0.14);
+      color: var(--accent);
+      font: 700 14px inherit;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      padding: 14px 32px;
+      cursor: pointer;
+      transition: background 0.18s ease, transform 0.12s ease, box-shadow 0.18s ease;
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent);
+      color: #04050a;
+      box-shadow: 0 0 28px rgba(232, 255, 64, 0.45);
+      transform: translateY(-1px);
+    }
+    .btn-primary:disabled { opacity: 0.45; cursor: wait; }
+    .jumps {
+      margin-top: 22px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: center;
+    }
+    .jump-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.04);
+      color: #cbd5e1;
+      font: 500 11px inherit;
+      padding: 6px 10px;
+      cursor: pointer;
+      transition: border-color 0.15s, color 0.15s, background 0.15s;
+    }
+    .jump-btn:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: rgba(232, 255, 64, 0.08);
+    }
+    #load-status {
+      margin-top: 18px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .keys-hint {
+      margin-top: 14px;
+      font-size: 11px;
+      color: rgba(138, 148, 176, 0.72);
+    }
+    #osd {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      z-index: 15;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 10px 14px;
+      font-size: 11px;
+      line-height: 1.55;
+      color: #d8e2f0;
+      backdrop-filter: blur(6px);
+      pointer-events: none;
+    }
+    #osd.hidden { display: none; }
+    #osd span { color: var(--accent); font-weight: 700; margin-right: 4px; }
+    #osd .osd-act { color: #ff8ea0; margin-top: 4px; max-width: 340px; }
+
+    #hud {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 15;
+      padding: 12px 18px 14px;
+      background: linear-gradient(to top, rgba(3, 4, 10, 0.92), rgba(3, 4, 10, 0.55) 75%, transparent);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.35s ease;
+    }
+    #hud.visible { opacity: 1; pointer-events: auto; }
+    #hud.idle, #hud.force-hide { opacity: 0; pointer-events: none; }
+    #scrubber {
+      position: relative;
+      height: 12px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+    .scrubber-track {
+      position: relative;
+      width: 100%;
+      height: 4px;
+      background: rgba(255, 255, 255, 0.16);
+      overflow: hidden;
+    }
+    #scrubber-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #e03c52, #e8ff40);
+    }
+    #scrubber-markers {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+    #scrubber-markers .marker {
+      position: absolute;
+      top: 2px;
+      bottom: 2px;
+      width: 1px;
+      background: rgba(255, 255, 255, 0.32);
+    }
+    .controls-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 12px;
+    }
+    .ctrl-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--fg);
+      font: 600 11px inherit;
+      padding: 5px 10px;
+      cursor: pointer;
+    }
+    .ctrl-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .ctrl-btn.active { border-color: var(--accent); color: var(--accent); background: rgba(232, 255, 64, 0.1); }
+    #time-display { font-variant-numeric: tabular-nums; color: #cbd5e1; white-space: nowrap; }
+    #act-label {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--muted);
+      font-size: 11px;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <div id="osd" class="hidden"></div>
+
+  <div id="curtain">
+    <div class="card">
+      <a class="back-link" href="../">← Back to MEDIOCRE Gallery</a>
+      <div class="eyebrow">Mediocre · Native Browser ASCII + WebGL2 Ghostty Performance</div>
+      <h1 id="piece-title">Nebulae Dissolving (After Mars)</h1>
+      <div id="piece-subtitle" class="subtitle">Holst × Tim Hecker × John Zorn Alto Sax Improvisation</div>
+      <button id="btn-start" class="btn-primary" disabled>▶ Begin Performance</button>
+      <div class="jumps">
+        <button class="jump-btn" data-jump="90">Act III · Mars (1:30)</button>
+        <button class="jump-btn" data-jump="140">Act IV · Zorn Erupts (2:20)</button>
+        <button class="jump-btn" data-jump="320">Act VI · Apex (5:20)</button>
+        <button class="jump-btn" data-jump="340">Act VII · Collapse (5:40)</button>
+        <button class="jump-btn" data-jump="420">Act IX · Zorn Solo Cadenza (7:00)</button>
+      </div>
+      <div id="load-status">Initializing…</div>
+      <div class="keys-hint">Space: Play/Pause · ←/→ ±5s · ↑/↓ ±20s · G: GLSL · Q: BG Quality · O: OSD · F: Fullscreen · H: Hide HUD</div>
+    </div>
+  </div>
+
+  <div id="hud">
+    <div id="scrubber">
+      <div class="scrubber-track"><div id="scrubber-fill"></div></div>
+      <div id="scrubber-markers"></div>
+    </div>
+    <div class="controls-row">
+      <button id="btn-play" class="ctrl-btn">▶</button>
+      <span id="time-display">0:00 / 7:58</span>
+      <span id="act-label"></span>
+      <button id="btn-quality" class="ctrl-btn" title="Background shader resolution scale (Q)">BG: 50%</button>
+      <button id="btn-shaders" class="ctrl-btn active">GLSL: ON</button>
+      <button id="btn-osd" class="ctrl-btn">OSD</button>
+      <button id="btn-fs" class="ctrl-btn">⛶</button>
+    </div>
+  </div>
+
+  <script type="module" src="./player.js"></script>
+</body>
+</html>
