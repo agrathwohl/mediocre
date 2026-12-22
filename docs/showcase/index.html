@@ -71,7 +71,7 @@
       flex-direction: column;
       transition: border-color 0.2s, transform 0.2s;
     }
-    .track:target {
+    .track:target, .track.playing {
       border-color: var(--acid);
       box-shadow: 0 0 36px rgba(232, 255, 64, 0.22);
     }
@@ -176,8 +176,9 @@
   <div class="wrap">
     <nav class="topbar">
       <a href="../">← Full Archive Gallery</a>
-      <a href="../nebulae-dissolving/">▶ WebGL2: Nebulae Dissolving</a>
-      <a href="../mahler-stott/" style="color: #ff8a2b;">▶ WebGL2: Mahler × Stott (3 Mvts)</a>
+      <a href="../nebulae-dissolving/">▶ WebGL2: Nebulae</a>
+      <a href="../mahler-stott/" style="color: #ff8a2b;">▶ WebGL2: Mahler × Stott</a>
+      <a href="../partch-bug/" style="color: #ff2d55;">▶ WebGL2: Partch × The Bug</a>
       <a href="https://github.com/agrathwohl/mediocre" target="_blank">GitHub Repo ↗</a>
     </nav>
 
@@ -220,8 +221,12 @@
           <p class="desc">
             Berkeley Radiation Laboratory Pyrex Carboy #11 ceremony violently invaded by a 49 Hz odd-partial saturated subwoofer wall and live BBCut2 11/8 Patois MC toasting as the Diamond Marimba is progressively murdered from 24-bit down to 8-bit.
           </p>
-          <div class="specs">11/8 @ 140 BPM · 14-ch SC3 · 2,786 onsets · +81/80 comma-drift dub echo</div>
+          <div class="specs">3 movements (30:07 total) · 11/8 @ 140 BPM · 14-ch SC3 · 27 Ghostty GLSL shaders</div>
           <audio controls preload="metadata" src="audio/partch-bug-murder.mp3"></audio>
+          <div class="actions">
+            <a class="btn" href="../partch-bug/" style="border-color: #ff2d55; color: #ff6280; background: rgba(255, 45, 85, 0.12);">▶ Watch Live 3-Mvt WebGL2 Stage</a>
+            <a class="btn sec" href="../partch-bug/#mvt3">Jump to Mvt. III →</a>
+          </div>
         </div>
       </article>
 
@@ -310,5 +315,24 @@
       </article>
     </main>
   </div>
+  <script>
+    (() => {
+      const players = [...document.querySelectorAll('audio')];
+      for (const audio of players) {
+        audio.addEventListener('play', () => {
+          for (const other of players) {
+            if (other !== audio && !other.paused) other.pause();
+          }
+          for (const card of document.querySelectorAll('.track.playing')) {
+            card.classList.remove('playing');
+          }
+          audio.closest('.track')?.classList.add('playing');
+        });
+        const clearPlaying = () => audio.closest('.track')?.classList.remove('playing');
+        audio.addEventListener('pause', clearPlaying);
+        audio.addEventListener('ended', clearPlaying);
+      }
+    })();
+  </script>
 </body>
 </html>

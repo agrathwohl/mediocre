@@ -14,7 +14,7 @@
 
 <br />
 
-### **[▶ Live WebGL2: Nebulae Dissolving](https://agrathwohl.github.io/mediocre/nebulae-dissolving/) &nbsp;·&nbsp; [▶ Live WebGL2: Mahler × Stott (3 Mvts)](https://agrathwohl.github.io/mediocre/mahler-stott/) &nbsp;·&nbsp; [🎧 Audio Showcase](https://agrathwohl.github.io/mediocre/showcase/) &nbsp;·&nbsp; [📚 Full Archive](https://agrathwohl.github.io/mediocre/)**
+### **[▶ WebGL2: Nebulae Dissolving](https://agrathwohl.github.io/mediocre/nebulae-dissolving/) &nbsp;·&nbsp; [▶ WebGL2: Mahler × Stott](https://agrathwohl.github.io/mediocre/mahler-stott/) &nbsp;·&nbsp; [▶ WebGL2: Partch × The Bug](https://agrathwohl.github.io/mediocre/partch-bug/) &nbsp;·&nbsp; [🎧 Audio Showcase](https://agrathwohl.github.io/mediocre/showcase/)**
 
 </div>
 
@@ -49,12 +49,12 @@ Every frame below is rendered directly by MEDIOCRE's onset-locked choreography e
   </tr>
   <tr>
     <td align="center" width="50%">
-      <a href="https://agrathwohl.github.io/mediocre/showcase/#partch-bug-murder">
+      <a href="https://agrathwohl.github.io/mediocre/partch-bug/">
         <img src="./docs/assets/screenshots/partch-bug-murder.png" alt="Harry Partch x The Bug — Murder We Pon De Tone Diamond" />
       </a>
       <br />
-      <strong>Murder We Pon De Tone Diamond</strong> — Harry Partch × The Bug<br />
-      <sub>43-tone JI · London Zoo subwoofer scoops + 8-bit Tone Diamonds · <a href="https://agrathwohl.github.io/mediocre/showcase/#partch-bug-murder"><strong>Listen →</strong></a></sub>
+      <strong>Diamond Tings (Mvt. I–III)</strong> — Harry Partch × The Bug<br />
+      <sub>43-tone JI · 27 Ghostty GLSL shaders · London Zoo scoops + 8-bit Tone Diamonds · <a href="https://agrathwohl.github.io/mediocre/partch-bug/"><strong>Launch Live 3-Mvt WebGL2 →</strong></a></sub>
     </td>
     <td align="center" width="50%">
       <a href="https://agrathwohl.github.io/mediocre/showcase/#partch-jam-riot">
@@ -129,7 +129,7 @@ Listen in the interactive **[Flagship Audio & Choreography Listening Room](https
 | Work | Hybrid Fusion | What's Happening Inside | Listen / Watch |
 |---|---|---|---|
 | ***Nebulae Dissolving (After Mars)*** | **Holst × Tim Hecker × John Zorn** | 16-voice `5/4` Mars war-machine colliding with 5-layer Hecker granulation, 4096-pt FFT freeze, tape-splice cuts, and a non-grid chaotic alto sax returning solo at `7:00` (`7:58` full work). | **[▶ Live WebGL2 Stage](https://agrathwohl.github.io/mediocre/nebulae-dissolving/)** · [Direct MP3](https://agrathwohl.github.io/mediocre/nebulae-dissolving/assets/audio.mp3) |
-| ***Murder We Pon De Tone Diamond*** | **Harry Partch × The Bug** *(Mvt. I)* | Berkeley Radiation Lab Pyrex Carboy #11 ceremony invaded by a `49 Hz` saturated sub wall & live BBCut2 `11/8` Patois MC toasting as the 43-tone Diamond Marimba crushes `24-bit → 8-bit`. | **[🎧 Listening Room](https://agrathwohl.github.io/mediocre/showcase/#partch-bug-murder)** · [MP3](https://agrathwohl.github.io/mediocre/showcase/audio/partch-bug-murder.mp3) |
+| ***Diamond Tings*** *(Murder We Pon De Tone Diamond)* | **Harry Partch × The Bug** *(3 Movements, 30:07)* | Berkeley Radiation Lab Pyrex Carboy #11 ceremony invaded by a `49 Hz` saturated sub wall, undertone drops (`42.9 → 28 Hz`), &amp; live BBCut2 `11/8` Patois MC toasting across 27 Ghostty GLSL shaders. | **[▶ Live 3-Mvt WebGL2 Stage](https://agrathwohl.github.io/mediocre/partch-bug/)** · [Mvt. I Excerpt MP3](https://agrathwohl.github.io/mediocre/showcase/audio/partch-bug-murder.mp3) |
 | ***The Yard Riot*** | **Harry Partch × Jam City** *(Mvt. III)* | Delusion Act II stamping hobo mob vs. self-checkout machine accelerating by exact ratios (`132 → 148.5 → 154 → 176 BPM`) through the `C→D→A→E` Comma Pump to an instant cut & lone comma-sharp glass bowl. | **[🎧 Listening Room](https://agrathwohl.github.io/mediocre/showcase/#partch-jam-riot)** · [MP3](https://agrathwohl.github.io/mediocre/showcase/audio/partch-jam-riot.mp3) |
 | ***The Curve*** | **Harry Partch × Jam City** *(Mvt. II)* | Rain-streaked shop-window 11-limit R&B bloom interleaving gig-economy courier alerts with 1940s hobo chalk glyphs, a cliff-edge `16/11` receipt cut, and a `+21.4¢` (`81/80`) comma-drifted reprise. | **[🎧 Listening Room](https://agrathwohl.github.io/mediocre/showcase/#partch-jam-curve)** · [MP3](https://agrathwohl.github.io/mediocre/showcase/audio/partch-jam-curve.mp3) |
 | ***Whirly Bird: Fission*** | **Stockhausen × Count Basie** *(Mvt. I)* | Binaural 3D spatialized *Helikopter-Streichquartett* rotor wash and Doppler brass glissandi colliding directly with swinging Count Basie big-band charts (best on headphones). | **[🎧 Listening Room](https://agrathwohl.github.io/mediocre/showcase/#stockhausen-basie-whirlybird)** · [MP3](https://agrathwohl.github.io/mediocre/showcase/audio/stockhausen-basie-whirlybird.mp3) |
@@ -405,7 +405,7 @@ node src/index.js --claude-code generate -C "Ligeti" -M "Autechre" --sequential 
 
 Everything we run in **Ghostty** can also be distributed as a zero-dependency static web bundle — no screen recordings, no video compression artifacts, full interactive seeking in any browser tab.
 
-See the live multi-work deployments in [`docs/nebulae-dissolving/`](./docs/nebulae-dissolving/) (**[open live](https://agrathwohl.github.io/mediocre/nebulae-dissolving/)**) and the 3-movement, 69-minute symphony in [`docs/mahler-stott/`](./docs/mahler-stott/) (**[open live](https://agrathwohl.github.io/mediocre/mahler-stott/)**):
+See the three live deployments in [`docs/nebulae-dissolving/`](./docs/nebulae-dissolving/) (**[open live](https://agrathwohl.github.io/mediocre/nebulae-dissolving/)**), the 69-minute symphony in [`docs/mahler-stott/`](./docs/mahler-stott/) (**[open live](https://agrathwohl.github.io/mediocre/mahler-stott/)**), and the 3-movement 43-tone JI × dub sound-clash in [`docs/partch-bug/`](./docs/partch-bug/) (**[open live](https://agrathwohl.github.io/mediocre/partch-bug/)**):
 - **GPU Glyph Atlas (`GlyphAtlas`):** Pre-bakes all unique ASCII/Unicode glyphs once into a single WebGL2 texture (`32×16` slots) with seamless block-element rendering and zero per-frame Canvas2D `fillText()` loops.
 - **260× Lower Per-Frame Bandwidth:** Uploads only two tiny `cols × rows` `Uint8Array` cell textures (`~28 KB` each, `UNPACK_FLIP_Y_WEBGL = false`) and rasterizes the entire terminal grid in a single WebGL2 fragment shader pass.
 - **Verbatim 2-Pass Ghostty GLSL Pipeline:** Wraps unmodified `.glsl` shaders (`iResolution`, `iTime`, `iChannel0`, `iBackgroundColor`, `iForegroundColor`, `iCursorColor`, `iPalette[16]`) executing `textShader` → `backgroundShader` in exact Ghostty order, with split-resolution compositing so heavy multi-octave FBM backgrounds run 4×–9× faster while ASCII typography stays 100% native crisp resolution.

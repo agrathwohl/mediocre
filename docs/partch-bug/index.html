@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23050307'/%3E%3Ctext x='16' y='23' text-anchor='middle' font-family='monospace' font-size='20' fill='%23ff2d55'%3E%E2%97%86%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+  <title>Diamond Tings — Harry Partch × The Bug (Live 3-Movement WebGL2 Choreography)</title>
+  <style>
+    :root {
+      --bg: #050307;
+      --fg: #f0ecf5;
+      --muted: #9a90a6;
+      --accent: #ff2d55;
+      --pyrex: #22f5b8;
+      --amber: #ffb800;
+      --panel: rgba(9, 5, 13, 0.84);
+      --border: rgba(255, 255, 255, 0.13);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: "JetBrains Mono", "Iosevka", "Fira Code", "DejaVu Sans Mono", ui-monospace, monospace;
+      user-select: none;
+    }
+    #stage {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+    }
+    #curtain {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at center, rgba(36, 8, 20, 0.52) 0%, rgba(5, 3, 7, 0.90) 76%);
+      backdrop-filter: blur(4px);
+      z-index: 20;
+      transition: opacity 0.65s ease, visibility 0.65s ease;
+    }
+    #curtain.hidden {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    .card {
+      max-width: 800px;
+      width: 92%;
+      padding: 32px 36px;
+      background: rgba(9, 5, 14, 0.90);
+      border: 1px solid rgba(255, 45, 85, 0.36);
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.82), 0 0 48px rgba(255, 45, 85, 0.16), 0 0 28px rgba(34, 245, 184, 0.08);
+      text-align: center;
+    }
+    .top-links {
+      display: flex;
+      justify-content: center;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    .back-link {
+      display: inline-block;
+      font-size: 11px;
+      letter-spacing: 0.13em;
+      text-transform: uppercase;
+      color: var(--muted);
+      text-decoration: none;
+      transition: color 0.15s;
+    }
+    .back-link:hover { color: var(--pyrex); }
+    .eyebrow {
+      font-size: 11px;
+      letter-spacing: 0.24em;
+      text-transform: uppercase;
+      color: var(--pyrex);
+      margin-bottom: 10px;
+    }
+    h1 {
+      font-size: clamp(22px, 3.2vw, 34px);
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: #ffffff;
+      margin-bottom: 6px;
+    }
+    .composer-line {
+      font-size: 12.5px;
+      color: #dfd6e8;
+      letter-spacing: 0.07em;
+      margin-bottom: 18px;
+    }
+    .mvt-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-bottom: 18px;
+    }
+    @media (max-width: 640px) {
+      .mvt-tabs { grid-template-columns: 1fr; }
+    }
+    .mvt-tab {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.03);
+      color: #cbd5e1;
+      font: 600 11px inherit;
+      padding: 10px 10px;
+      cursor: pointer;
+      text-align: left;
+      line-height: 1.4;
+      transition: border-color 0.15s, background 0.15s, color 0.15s;
+    }
+    .mvt-tab .mvt-num {
+      display: block;
+      font-size: 10px;
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 2px;
+    }
+    .mvt-tab .mvt-dur {
+      float: right;
+      font-size: 10px;
+      color: var(--muted);
+    }
+    .mvt-tab:hover {
+      border-color: rgba(255, 45, 85, 0.65);
+      background: rgba(255, 45, 85, 0.08);
+    }
+    .mvt-tab.active {
+      border-color: var(--accent);
+      background: rgba(255, 45, 85, 0.16);
+      color: #ffffff;
+    }
+    .mvt-tab.active .mvt-num { color: var(--accent); }
+    .subtitle {
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.5;
+      margin-bottom: 20px;
+    }
+    .btn-primary {
+      appearance: none;
+      border: 1px solid var(--accent);
+      background: rgba(255, 45, 85, 0.18);
+      color: #ff6280;
+      font: 700 14px inherit;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      padding: 14px 32px;
+      cursor: pointer;
+      transition: background 0.18s ease, transform 0.12s ease, box-shadow 0.18s ease, color 0.18s ease;
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent);
+      color: #070309;
+      box-shadow: 0 0 30px rgba(255, 45, 85, 0.5);
+      transform: translateY(-1px);
+    }
+    .btn-primary:disabled { opacity: 0.45; cursor: wait; }
+    .jumps {
+      margin-top: 18px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      justify-content: center;
+    }
+    .jump-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.04);
+      color: #d6cee0;
+      font: 500 11px inherit;
+      padding: 6px 10px;
+      cursor: pointer;
+      transition: border-color 0.15s, color 0.15s, background 0.15s;
+    }
+    .jump-btn:hover {
+      border-color: var(--pyrex);
+      color: var(--pyrex);
+      background: rgba(34, 245, 184, 0.08);
+    }
+    #load-status {
+      margin-top: 16px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .keys-hint {
+      margin-top: 12px;
+      font-size: 11px;
+      color: rgba(154, 144, 166, 0.78);
+    }
+    #osd {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      z-index: 15;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 10px 14px;
+      font-size: 11px;
+      line-height: 1.55;
+      color: #e6deee;
+      backdrop-filter: blur(6px);
+      pointer-events: none;
+    }
+    #osd.hidden { display: none; }
+    #osd span { color: var(--pyrex); font-weight: 700; margin-right: 4px; }
+    #osd .osd-act { color: #ff7a95; margin-top: 4px; max-width: 380px; }
+
+    #hud {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 15;
+      padding: 12px 18px 14px;
+      background: linear-gradient(to top, rgba(5, 3, 7, 0.94), rgba(5, 3, 7, 0.62) 75%, transparent);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.35s ease;
+    }
+    #hud.visible { opacity: 1; pointer-events: auto; }
+    #hud.idle, #hud.force-hide { opacity: 0; pointer-events: none; }
+    #scrubber {
+      position: relative;
+      height: 12px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+    .scrubber-track {
+      position: relative;
+      width: 100%;
+      height: 4px;
+      background: rgba(255, 255, 255, 0.16);
+      overflow: hidden;
+    }
+    #scrubber-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #22f5b8, #ff2d55, #ffb800);
+    }
+    #scrubber-markers {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+    #scrubber-markers .marker {
+      position: absolute;
+      top: 2px;
+      bottom: 2px;
+      width: 1px;
+      background: rgba(255, 255, 255, 0.32);
+    }
+    .controls-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      flex-wrap: wrap;
+    }
+    .hud-mvt-group {
+      display: inline-flex;
+      gap: 3px;
+    }
+    .ctrl-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--fg);
+      font: 600 11px inherit;
+      padding: 5px 9px;
+      cursor: pointer;
+    }
+    .ctrl-btn:hover { border-color: var(--pyrex); color: var(--pyrex); }
+    .ctrl-btn.active { border-color: var(--accent); color: #ff6280; background: rgba(255, 45, 85, 0.14); }
+    #time-display { font-variant-numeric: tabular-nums; color: #e6deee; white-space: nowrap; }
+    #act-label {
+      flex: 1;
+      min-width: 160px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--muted);
+      font-size: 11px;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <div id="osd" class="hidden"></div>
+
+  <div id="curtain">
+    <div class="card">
+      <div class="top-links">
+        <a class="back-link" href="../">← MEDIOCRE Gallery</a>
+        <a class="back-link" href="../showcase/">🎧 Audio Showcase</a>
+        <a class="back-link" href="../nebulae-dissolving/">✦ Nebulae</a>
+        <a class="back-link" href="../mahler-stott/">✦ Mahler × Stott</a>
+      </div>
+      <div class="eyebrow">Mediocre · 43-Tone Just Intonation × London Zoo Dub · 27 Verbatim Ghostty GLSL Shaders</div>
+      <h1 id="work-title">Diamond Tings</h1>
+      <div id="composer-line" class="composer-line">Harry Partch × The Bug · 3 Full Movements (30:07) · 11/8 · Real-Time GPU ASCII</div>
+
+      <div class="mvt-tabs" role="tablist" aria-label="Movements">
+        <button class="mvt-tab active" data-mvt="mvt1" role="tab" aria-selected="true">
+          <span class="mvt-num">Movement I <span class="mvt-dur">8:45</span></span>
+          Murder We Pon De Tone Diamond
+        </button>
+        <button class="mvt-tab" data-mvt="mvt2" role="tab" aria-selected="false">
+          <span class="mvt-num">Movement II <span class="mvt-dur">9:50</span></span>
+          Version: Utonal Wake
+        </button>
+        <button class="mvt-tab" data-mvt="mvt3" role="tab" aria-selected="false">
+          <span class="mvt-num">Movement III <span class="mvt-dur">11:32</span></span>
+          Diamond Tings: Delusion
+        </button>
+      </div>
+
+      <div id="piece-subtitle" class="subtitle">Loading Movement I…</div>
+      <button id="btn-start" class="btn-primary" disabled>▶ Begin Movement I</button>
+      <div id="jumps-container" class="jumps"></div>
+      <div id="load-status">Initializing WebGL2 engine…</div>
+      <div class="keys-hint">1/2/3: Movements · Space: Play/Pause · ←/→ ±5s · ↑/↓ ±20s · G: GLSL · Q: BG Quality · O: OSD · F: Fullscreen · H: Hide HUD</div>
+    </div>
+  </div>
+
+  <div id="hud">
+    <div id="scrubber">
+      <div class="scrubber-track"><div id="scrubber-fill"></div></div>
+      <div id="scrubber-markers"></div>
+    </div>
+    <div class="controls-row">
+      <button id="btn-play" class="ctrl-btn">▶</button>
+      <div class="hud-mvt-group" aria-label="Switch Movement">
+        <button class="ctrl-btn active" data-hud-mvt="mvt1" title="Movement I: Murder We Pon De Tone Diamond (1)">I</button>
+        <button class="ctrl-btn" data-hud-mvt="mvt2" title="Movement II: Version: Utonal Wake (2)">II</button>
+        <button class="ctrl-btn" data-hud-mvt="mvt3" title="Movement III: Diamond Tings: Delusion (3)">III</button>
+      </div>
+      <span id="time-display">0:00 / 8:45</span>
+      <span id="act-label"></span>
+      <button id="btn-curtain" class="ctrl-btn" title="Open Movement & Landmark Menu (M)">Menu</button>
+      <button id="btn-quality" class="ctrl-btn" title="Background shader resolution scale (Q)">BG: 50%</button>
+      <button id="btn-shaders" class="ctrl-btn active">GLSL: ON</button>
+      <button id="btn-osd" class="ctrl-btn">OSD</button>
+      <button id="btn-fs" class="ctrl-btn">⛶</button>
+    </div>
+  </div>
+
+  <script type="module" src="./player.js"></script>
+</body>
+</html>
