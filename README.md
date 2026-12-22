@@ -14,7 +14,9 @@
 
 <br />
 
-### **[▶ WebGL2: Nebulae Dissolving](https://agrathwohl.github.io/mediocre/nebulae-dissolving/) &nbsp;·&nbsp; [▶ WebGL2: Mahler × Stott](https://agrathwohl.github.io/mediocre/mahler-stott/) &nbsp;·&nbsp; [▶ WebGL2: Partch × The Bug](https://agrathwohl.github.io/mediocre/partch-bug/) &nbsp;·&nbsp; [🎧 Audio Showcase](https://agrathwohl.github.io/mediocre/showcase/)**
+### **[🎧 Flagship Listening Room (All 6 Works)](https://agrathwohl.github.io/mediocre/showcase/) &nbsp;·&nbsp; [▶ 6 Live WebGL2 + Ghostty Stages (15 Movements, 130 GLSL Shaders)](https://agrathwohl.github.io/mediocre/)**
+
+<sub>Direct WebGL2 Stages: <a href="https://agrathwohl.github.io/mediocre/nebulae-dissolving/">Holst × Hecker × Zorn</a> · <a href="https://agrathwohl.github.io/mediocre/mahler-stott/">Mahler × Stott</a> · <a href="https://agrathwohl.github.io/mediocre/partch-bug/">Partch × The Bug</a> · <a href="https://agrathwohl.github.io/mediocre/partch-jam/">Partch × Jam City</a> · <a href="https://agrathwohl.github.io/mediocre/stockhausen-basie/">Stockhausen × Basie</a> · <a href="https://agrathwohl.github.io/mediocre/reich-ellington/">Reich × Ellington</a></sub>
 
 </div>
 
@@ -57,40 +59,40 @@ Every frame below is rendered directly by MEDIOCRE's onset-locked choreography e
       <sub>43-tone JI · 27 Ghostty GLSL shaders · London Zoo scoops + 8-bit Tone Diamonds · <a href="https://agrathwohl.github.io/mediocre/partch-bug/"><strong>Launch Live 3-Mvt WebGL2 →</strong></a></sub>
     </td>
     <td align="center" width="50%">
-      <a href="https://agrathwohl.github.io/mediocre/showcase/#partch-jam-riot">
+      <a href="https://agrathwohl.github.io/mediocre/partch-jam/#mvt3">
         <img src="./docs/assets/screenshots/partch-jam-riot.png" alt="Harry Partch x Jam City — The Yard Riot" />
       </a>
       <br />
       <strong>The Yard Riot (Mvt. III)</strong> — Harry Partch × Jam City<br />
-      <sub>176 BPM Comma Pump · stamping hobo mob &amp; VAT receipts · <a href="https://agrathwohl.github.io/mediocre/showcase/#partch-jam-riot"><strong>Listen →</strong></a></sub>
+      <sub>176 BPM Comma Pump · stamping hobo mob &amp; VAT receipts · <a href="https://agrathwohl.github.io/mediocre/partch-jam/#mvt3"><strong>Launch Live 3-Mvt WebGL2 →</strong></a></sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <a href="https://agrathwohl.github.io/mediocre/showcase/#stockhausen-basie-whirlybird">
+      <a href="https://agrathwohl.github.io/mediocre/stockhausen-basie/">
         <img src="./docs/assets/screenshots/stockhausen-basie-helicopters.png" alt="Stockhausen x Count Basie — Whirly Bird" />
       </a>
       <br />
-      <strong>Whirly Bird: Fission</strong> — Stockhausen × Count Basie<br />
-      <sub>Binaural helicopters × big-band swing · <code>rotor-lift-vortex.glsl</code> · <a href="https://agrathwohl.github.io/mediocre/showcase/#stockhausen-basie-whirlybird"><strong>Listen →</strong></a></sub>
+      <strong>Whirly Bird: Fission &amp; Fusion</strong> — Stockhausen × Count Basie<br />
+      <sub>Binaural helicopters × big-band swing · <code>rotor-lift-vortex.glsl</code> · <a href="https://agrathwohl.github.io/mediocre/stockhausen-basie/"><strong>Launch Live Binaural WebGL2 →</strong></a></sub>
     </td>
     <td align="center" width="50%">
-      <a href="https://agrathwohl.github.io/mediocre/showcase/#reich-ellington-a-trains">
+      <a href="https://agrathwohl.github.io/mediocre/reich-ellington/">
         <img src="./docs/assets/screenshots/reich-ellington-trains.png" alt="Steve Reich x Duke Ellington — Take the Different A Trains" />
       </a>
       <br />
       <strong>Take the Different A Trains</strong> — Steve Reich × Duke Ellington<br />
-      <sub>16-voice phasing brass · <code>splice-tile-tunnel.glsl</code> · <a href="https://agrathwohl.github.io/mediocre/showcase/#reich-ellington-a-trains"><strong>Listen →</strong></a></sub>
+      <sub>16-voice phasing brass · <code>splice-tile-tunnel.glsl</code> · <a href="https://agrathwohl.github.io/mediocre/reich-ellington/"><strong>Launch Live 3-Mvt WebGL2 →</strong></a></sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <a href="https://agrathwohl.github.io/mediocre/showcase/#partch-jam-curve">
+      <a href="https://agrathwohl.github.io/mediocre/partch-jam/#mvt2">
         <img src="./docs/assets/screenshots/partch-jam-curve.png" alt="Harry Partch x Jam City — The Curve" />
       </a>
       <br />
       <strong>The Curve (Mvt. II)</strong> — Harry Partch × Jam City<br />
-      <sub>81/80 comma reprise · rain-lit shop window vitrine · <a href="https://agrathwohl.github.io/mediocre/showcase/#partch-jam-curve"><strong>Listen →</strong></a></sub>
+      <sub>81/80 comma reprise · rain-lit shop window vitrine · <a href="https://agrathwohl.github.io/mediocre/partch-jam/#mvt2"><strong>Launch Mvt. II →</strong></a></sub>
     </td>
     <td align="center" width="50%">
       <a href="https://agrathwohl.github.io/mediocre/mahler-stott/#mvt2">
@@ -130,11 +132,11 @@ Listen in the interactive **[Flagship Audio & Choreography Listening Room](https
 |---|---|---|---|
 | ***Nebulae Dissolving (After Mars)*** | **Holst × Tim Hecker × John Zorn** | 16-voice `5/4` Mars war-machine colliding with 5-layer Hecker granulation, 4096-pt FFT freeze, tape-splice cuts, and a non-grid chaotic alto sax returning solo at `7:00` (`7:58` full work). | **[▶ Live WebGL2 Stage](https://agrathwohl.github.io/mediocre/nebulae-dissolving/)** · [Direct MP3](https://agrathwohl.github.io/mediocre/nebulae-dissolving/assets/audio.mp3) |
 | ***Diamond Tings*** *(Murder We Pon De Tone Diamond)* | **Harry Partch × The Bug** *(3 Movements, 30:07)* | Berkeley Radiation Lab Pyrex Carboy #11 ceremony invaded by a `49 Hz` saturated sub wall, undertone drops (`42.9 → 28 Hz`), &amp; live BBCut2 `11/8` Patois MC toasting across 27 Ghostty GLSL shaders. | **[▶ Live 3-Mvt WebGL2 Stage](https://agrathwohl.github.io/mediocre/partch-bug/)** · [Mvt. I Excerpt MP3](https://agrathwohl.github.io/mediocre/showcase/audio/partch-bug-murder.mp3) |
-| ***The Yard Riot*** | **Harry Partch × Jam City** *(Mvt. III)* | Delusion Act II stamping hobo mob vs. self-checkout machine accelerating by exact ratios (`132 → 148.5 → 154 → 176 BPM`) through the `C→D→A→E` Comma Pump to an instant cut & lone comma-sharp glass bowl. | **[🎧 Listening Room](https://agrathwohl.github.io/mediocre/showcase/#partch-jam-riot)** · [MP3](https://agrathwohl.github.io/mediocre/showcase/audio/partch-jam-riot.mp3) |
-| ***The Curve*** | **Harry Partch × Jam City** *(Mvt. II)* | Rain-streaked shop-window 11-limit R&B bloom interleaving gig-economy courier alerts with 1940s hobo chalk glyphs, a cliff-edge `16/11` receipt cut, and a `+21.4¢` (`81/80`) comma-drifted reprise. | **[🎧 Listening Room](https://agrathwohl.github.io/mediocre/showcase/#partch-jam-curve)** · [MP3](https://agrathwohl.github.io/mediocre/showcase/audio/partch-jam-curve.mp3) |
-| ***Whirly Bird: Fission*** | **Stockhausen × Count Basie** *(Mvt. I)* | Binaural 3D spatialized *Helikopter-Streichquartett* rotor wash and Doppler brass glissandi colliding directly with swinging Count Basie big-band charts (best on headphones). | **[🎧 Listening Room](https://agrathwohl.github.io/mediocre/showcase/#stockhausen-basie-whirlybird)** · [MP3](https://agrathwohl.github.io/mediocre/showcase/audio/stockhausen-basie-whirlybird.mp3) |
+| ***The Yard Riot*** | **Harry Partch × Jam City** *(3 Mvts, 26:51)* | Delusion Act II stamping hobo mob vs. self-checkout machine accelerating by exact ratios (`132 → 148.5 → 154 → 176 BPM`) through the `C→D→A→E` Comma Pump across 27 Ghostty GLSL shaders. | **[▶ Live 3-Mvt WebGL2 Stage](https://agrathwohl.github.io/mediocre/partch-jam/#mvt3)** · [Excerpt MP3](https://agrathwohl.github.io/mediocre/showcase/audio/partch-jam-riot.mp3) |
+| ***The Curve*** | **Harry Partch × Jam City** *(Mvt. II)* | Rain-streaked shop-window 11-limit R&B bloom interleaving gig-economy courier alerts with 1940s hobo chalk glyphs, a cliff-edge `16/11` receipt cut, and a `+21.4¢` (`81/80`) comma-drifted reprise. | **[▶ Live WebGL2 (Mvt. II)](https://agrathwohl.github.io/mediocre/partch-jam/#mvt2)** · [Excerpt MP3](https://agrathwohl.github.io/mediocre/showcase/audio/partch-jam-curve.mp3) |
+| ***Whirly Bird: Fission &amp; Fusion*** | **Stockhausen × Count Basie** *(2 Binaural Mvts, 42:34)* | Binaural 3D spatialized *Helikopter-Streichquartett* rotor wash and Doppler brass glissandi colliding directly with swinging Count Basie big-band charts across 18 Ghostty GLSL shaders (headphones!). | **[▶ Live Binaural WebGL2 Stage](https://agrathwohl.github.io/mediocre/stockhausen-basie/)** · [Excerpt MP3](https://agrathwohl.github.io/mediocre/showcase/audio/stockhausen-basie-whirlybird.mp3) |
 | ***Symphony of a Thousand Subwoofers*** | **Mahler × Andy Stott** *(3 Movements, 69 min)* | 3-movement symphony where tape varispeed modulates C minor to E-flat major — ten horns & 32' pipe organ slamming into 64 detuned sine voices sidechaining the whole orchestra across 24 Ghostty GLSL shaders. | **[▶ Live 3-Mvt WebGL2 Stage](https://agrathwohl.github.io/mediocre/mahler-stott/)** · [Mvt. III Excerpt MP3](https://agrathwohl.github.io/mediocre/showcase/audio/mahler-stott-long-ascent.mp3) |
-| ***Take the Different A Trains*** | **Steve Reich × Duke Ellington** *(Mvt. I)* | 16-voice Ellington big-band brass & reed voicings locked into Reichian phase-shifting rail propulsion across three full movements. | **[🎧 Listening Room](https://agrathwohl.github.io/mediocre/showcase/#reich-ellington-a-trains)** · [MP3](https://agrathwohl.github.io/mediocre/showcase/audio/reich-ellington-a-trains.mp3) |
+| ***Take the Different A Trains*** | **Steve Reich × Duke Ellington** *(3 Movements, 25:55)* | 16-voice Ellington big-band brass & reed voicings locked into Reichian phase-shifting rail propulsion across three full movements and 26 Ghostty GLSL shaders. | **[▶ Live 3-Mvt WebGL2 Stage](https://agrathwohl.github.io/mediocre/reich-ellington/)** · [Excerpt MP3](https://agrathwohl.github.io/mediocre/showcase/audio/reich-ellington-a-trains.mp3) |
 
 ---
 
@@ -405,7 +407,7 @@ node src/index.js --claude-code generate -C "Ligeti" -M "Autechre" --sequential 
 
 Everything we run in **Ghostty** can also be distributed as a zero-dependency static web bundle — no screen recordings, no video compression artifacts, full interactive seeking in any browser tab.
 
-See the three live deployments in [`docs/nebulae-dissolving/`](./docs/nebulae-dissolving/) (**[open live](https://agrathwohl.github.io/mediocre/nebulae-dissolving/)**), the 69-minute symphony in [`docs/mahler-stott/`](./docs/mahler-stott/) (**[open live](https://agrathwohl.github.io/mediocre/mahler-stott/)**), and the 3-movement 43-tone JI × dub sound-clash in [`docs/partch-bug/`](./docs/partch-bug/) (**[open live](https://agrathwohl.github.io/mediocre/partch-bug/)**):
+All **6 flagship works** (15 full movements, 130 verbatim Ghostty GLSL shaders) are deployed live on GitHub Pages — [`docs/nebulae-dissolving/`](./docs/nebulae-dissolving/) (**[Holst × Hecker × Zorn](https://agrathwohl.github.io/mediocre/nebulae-dissolving/)**), [`docs/mahler-stott/`](./docs/mahler-stott/) (**[Mahler × Stott](https://agrathwohl.github.io/mediocre/mahler-stott/)**), [`docs/partch-bug/`](./docs/partch-bug/) (**[Partch × The Bug](https://agrathwohl.github.io/mediocre/partch-bug/)**), [`docs/partch-jam/`](./docs/partch-jam/) (**[Partch × Jam City](https://agrathwohl.github.io/mediocre/partch-jam/)**), [`docs/stockhausen-basie/`](./docs/stockhausen-basie/) (**[Stockhausen × Basie](https://agrathwohl.github.io/mediocre/stockhausen-basie/)**), and [`docs/reich-ellington/`](./docs/reich-ellington/) (**[Reich × Ellington](https://agrathwohl.github.io/mediocre/reich-ellington/)**) — powered by the shared pure-ESM engine in [`docs/js/webgl-stage-player.js`](./docs/js/webgl-stage-player.js):
 - **GPU Glyph Atlas (`GlyphAtlas`):** Pre-bakes all unique ASCII/Unicode glyphs once into a single WebGL2 texture (`32×16` slots) with seamless block-element rendering and zero per-frame Canvas2D `fillText()` loops.
 - **260× Lower Per-Frame Bandwidth:** Uploads only two tiny `cols × rows` `Uint8Array` cell textures (`~28 KB` each, `UNPACK_FLIP_Y_WEBGL = false`) and rasterizes the entire terminal grid in a single WebGL2 fragment shader pass.
 - **Verbatim 2-Pass Ghostty GLSL Pipeline:** Wraps unmodified `.glsl` shaders (`iResolution`, `iTime`, `iChannel0`, `iBackgroundColor`, `iForegroundColor`, `iCursorColor`, `iPalette[16]`) executing `textShader` → `backgroundShader` in exact Ghostty order, with split-resolution compositing so heavy multi-octave FBM backgrounds run 4×–9× faster while ASCII typography stays 100% native crisp resolution.
