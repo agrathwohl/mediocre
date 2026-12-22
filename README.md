@@ -1,193 +1,460 @@
 <div align="center">
 
-# MEDIOCRE-MUSIC
+<a href="https://agrathwohl.github.io/mediocre/nebulae-dissolving/">
+  <img src="./docs/assets/mediocre-logo.svg" alt="MEDIOCRE — Symbolic Multi-Agent Composition Engine, Just Intonation & GPU ASCII Choreography" width="960" />
+</a>
 
-**An AI tool for generating unique, cutting-edge musical compositions via hybridization.**
+<br />
 
-![](./screenshot.png)
+[![npm version](https://img.shields.io/npm/v/mediocre-music.svg?style=for-the-badge&color=ff2d6a)](https://www.npmjs.com/package/mediocre-music)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D18-e8ff40?style=for-the-badge&logo=node.js&logoColor=05060d)](https://nodejs.org)
+[![WebGL2 Stage](https://img.shields.io/badge/Live_Stage-WebGL2_%2B_Ghostty_GLSL-00f0ff?style=for-the-badge)](https://agrathwohl.github.io/mediocre/nebulae-dissolving/)
+[![Showcase](https://img.shields.io/badge/Audio_Showcase-24--bit_%2F_48_kHz_SC3-b347ff?style=for-the-badge)](https://agrathwohl.github.io/mediocre/showcase/)
+[![MIT License](https://img.shields.io/badge/license-MIT-38bdf8?style=for-the-badge)](LICENSE)
 
-[![npm version](https://img.shields.io/npm/v/mediocre-music.svg?style=flat-square)](https://www.npmjs.com/package/mediocre-music)
-[![MIT License](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
-[![Node.js Version](https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg?style=flat-square)](https://nodejs.org)
+<br />
 
-**[Listen to what it makes →](https://agrathwohl.github.io/mediocre/)**
+### **[▶ Live WebGL2: Nebulae Dissolving](https://agrathwohl.github.io/mediocre/nebulae-dissolving/) &nbsp;·&nbsp; [▶ Live WebGL2: Mahler × Stott (3 Mvts)](https://agrathwohl.github.io/mediocre/mahler-stott/) &nbsp;·&nbsp; [🎧 Audio Showcase](https://agrathwohl.github.io/mediocre/showcase/) &nbsp;·&nbsp; [📚 Full Archive](https://agrathwohl.github.io/mediocre/)**
 
 </div>
 
 ---
 
-Generate exceptionally new forms of music by merging disparate genres, influences, and properties.
-
-mediocre-music runs a coordinated pipeline of AI agents — composer, QA critic, orchestrator, drum arranger, soundfont selector, ornament specialist — that iteratively generate and refine compositions in ABC notation, then render them to MIDI and WAV. You control how long it runs and how weird it gets.
-
-It's built as a training data generator for audio ML, but the output is genuinely interesting on its own.
-
-Supports a number of different compositional philosophies but is grounded in a baseline principle: that new technologies should expand and intensify musical possibilities, and not merely streamline, automate, and simplify the generation of that which has already been tried.
-
-This project's success in pursuing this principle remains a work in progress, but the results so far are telling: cloud-based and local LLMs both are able to think musically, inventively, and experimentally. These models have the potential today to compose moving works of symphonic music, free jazz freakouts, and everything in between. Sometimes the stuff they come up with are genuinely puzzling, other times incredibly breathtaking, and still yet sometimes they just fail to even produce ABC notation that parses correctly. It's a gamble but it's one that shows great promise.
-
-With Mediocre, you can compose a dataset of 5,000 music compositions or more in a single month of a Claude Max 200 subscription. Most of them will be at least serviceable, even if 10% of them are total flops.
+**MEDIOCRE** is a multi-agent **symbolic** composition, orchestration, audio-realization, and GPU-accelerated audiovisual choreography engine. Instead of prompting a black-box diffusion model to hallucinate a baked-in, uneditable 44.1 kHz MP3 soup, MEDIOCRE directs swarms of specialized LLM agents to compose **real, inspectable, microtonal, multi-movement musical scores** (ABC notation, MusicXML, and MIDI), realize them cleanly through curated **FluidSynth-HQ** acoustic SoundFonts or **24-bit / 48 kHz multi-channel SuperCollider** patches, and drive **onset-locked ASCII + verbatim Ghostty GLSL shader performances** in both your terminal and native WebGL2 browsers.
 
 ---
 
-## Hear It
+## Visual Choreography Gallery (Real Ghostty GLSL + GPU ASCII Renders)
 
-**Stochastic Voltage** — Xenakis × Lightning Bolt
+Every frame below is rendered directly by MEDIOCRE's onset-locked choreography engine and verbatim LLM-composed Ghostty `.glsl` fragment shaders — zero video editors, zero stock templates:
 
-[stochastic-voltage.webm](https://github.com/user-attachments/assets/4c9de31c-53e5-48fe-a1aa-30fda538b8d6)
-
-**Ionisation Infinitum: Noise Architecture for Orchestral Machines** — Varèse × Merzbow
-
-[ionisation-infinitum.webm](https://github.com/user-attachments/assets/f8bfddbc-6ad2-49e1-adc8-37bb7718f308)
-
-**Viennese Glitch Waltz** — Strauss × Oneohtrix Point Never
-
-[viennese-glitch-waltz.webm](https://github.com/user-attachments/assets/eeffcca9-7832-480e-9741-0dbaefe0c109)
-
-**Ride of the Hypercore Valkyries** — Wagner × Speedcore
-
-[ride-of-the-hypercore-valkyries.webm](https://github.com/user-attachments/assets/129f107e-99cd-4068-a51d-5ebf98bd922f)
-
-**Partchcore Genesis** — Harry Partch × Happy Hardcore
-
-[partchcore-genesis.webm](https://github.com/user-attachments/assets/8babcb1f-0831-4f37-bb26-705225bd3555)
-
-**[Full gallery with PDF scores and analysis →](https://agrathwohl.github.io/mediocre/)**
+<table align="center">
+  <tr>
+    <td align="center" width="50%">
+      <a href="https://agrathwohl.github.io/mediocre/nebulae-dissolving/">
+        <img src="./docs/assets/screenshots/nebulae-zorn-eruption.png" alt="Nebulae Dissolving — Zorn Alto Sax Acid Plasma Eruption" />
+      </a>
+      <br />
+      <strong>Nebulae Dissolving (After Mars)</strong> — Holst × Tim Hecker × John Zorn<br />
+      <sub>Act IV Zorn sax eruption · <code>bg-acid-plasma.glsl</code> + <code>tx-chroma-split.glsl</code> · <a href="https://agrathwohl.github.io/mediocre/nebulae-dissolving/"><strong>Launch Live WebGL2 →</strong></a></sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="https://agrathwohl.github.io/mediocre/mahler-stott/#mvt3">
+        <img src="./docs/assets/screenshots/mahler-stott-ascent.png" alt="Mahler x Andy Stott — Symphony of a Thousand Subwoofers Mvt. III" />
+      </a>
+      <br />
+      <strong>Symphony of a Thousand Subwoofers (Mvt. III)</strong> — Mahler × Andy Stott<br />
+      <sub>69-min 3-mvt symphony · <code>array-eye.glsl</code> + 8 surround arrays · <a href="https://agrathwohl.github.io/mediocre/mahler-stott/"><strong>Launch Live 3-Mvt WebGL2 →</strong></a></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="https://agrathwohl.github.io/mediocre/showcase/#partch-bug-murder">
+        <img src="./docs/assets/screenshots/partch-bug-murder.png" alt="Harry Partch x The Bug — Murder We Pon De Tone Diamond" />
+      </a>
+      <br />
+      <strong>Murder We Pon De Tone Diamond</strong> — Harry Partch × The Bug<br />
+      <sub>43-tone JI · London Zoo subwoofer scoops + 8-bit Tone Diamonds · <a href="https://agrathwohl.github.io/mediocre/showcase/#partch-bug-murder"><strong>Listen →</strong></a></sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="https://agrathwohl.github.io/mediocre/showcase/#partch-jam-riot">
+        <img src="./docs/assets/screenshots/partch-jam-riot.png" alt="Harry Partch x Jam City — The Yard Riot" />
+      </a>
+      <br />
+      <strong>The Yard Riot (Mvt. III)</strong> — Harry Partch × Jam City<br />
+      <sub>176 BPM Comma Pump · stamping hobo mob &amp; VAT receipts · <a href="https://agrathwohl.github.io/mediocre/showcase/#partch-jam-riot"><strong>Listen →</strong></a></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="https://agrathwohl.github.io/mediocre/showcase/#stockhausen-basie-whirlybird">
+        <img src="./docs/assets/screenshots/stockhausen-basie-helicopters.png" alt="Stockhausen x Count Basie — Whirly Bird" />
+      </a>
+      <br />
+      <strong>Whirly Bird: Fission</strong> — Stockhausen × Count Basie<br />
+      <sub>Binaural helicopters × big-band swing · <code>rotor-lift-vortex.glsl</code> · <a href="https://agrathwohl.github.io/mediocre/showcase/#stockhausen-basie-whirlybird"><strong>Listen →</strong></a></sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="https://agrathwohl.github.io/mediocre/showcase/#reich-ellington-a-trains">
+        <img src="./docs/assets/screenshots/reich-ellington-trains.png" alt="Steve Reich x Duke Ellington — Take the Different A Trains" />
+      </a>
+      <br />
+      <strong>Take the Different A Trains</strong> — Steve Reich × Duke Ellington<br />
+      <sub>16-voice phasing brass · <code>splice-tile-tunnel.glsl</code> · <a href="https://agrathwohl.github.io/mediocre/showcase/#reich-ellington-a-trains"><strong>Listen →</strong></a></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="https://agrathwohl.github.io/mediocre/showcase/#partch-jam-curve">
+        <img src="./docs/assets/screenshots/partch-jam-curve.png" alt="Harry Partch x Jam City — The Curve" />
+      </a>
+      <br />
+      <strong>The Curve (Mvt. II)</strong> — Harry Partch × Jam City<br />
+      <sub>81/80 comma reprise · rain-lit shop window vitrine · <a href="https://agrathwohl.github.io/mediocre/showcase/#partch-jam-curve"><strong>Listen →</strong></a></sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="https://agrathwohl.github.io/mediocre/mahler-stott/#mvt2">
+        <img src="./docs/assets/screenshots/mahler-stott-landler.png" alt="Mahler x Andy Stott — Ländler, Dragged and Degraded (Mvt. II)" />
+      </a>
+      <br />
+      <strong>Ländler, Dragged &amp; Degraded (Mvt. II)</strong> — Mahler × Andy Stott<br />
+      <sub>Tape-degraded lantern hall · <code>hall-lantern-tape.glsl</code> + <code>cassette-wow.glsl</code> · <a href="https://agrathwohl.github.io/mediocre/mahler-stott/#mvt2"><strong>Launch Mvt. II →</strong></a></sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
-## Try It
+## Why Symbolic Multi-Agent Composition Beats Black-Box Generative Audio Models
 
-```bash
-npm install -g mediocre-music
-export ANTHROPIC_API_KEY=your_key_here
+Generative audio diffusion platforms (Suno, Udio, AudioLDM, etc.) treat music as a **slot machine that outputs an uneditable compressed audio blob**. That approach is fundamentally compromised for serious experimental composers, sound designers, and engineers. **MEDIOCRE** takes the opposite stance: **decouple symbolic musical intelligence from acoustic realization**, keep every single note and DSP decision transparent, and let real synthesis engines make the sound.
 
-mediocre generate \
-  -C "Messiaen,Varese,Spectralism" \
-  -M "Merzbow,Burial,Oneohtrix Point Never" \
-  -s "Excessively Experimental" \
-  --sequential --max-iterations 8 --stream-text
+| Dimension | Black-Box Generative Audio Slop (Suno / Udio / Diffusion) | **MEDIOCRE (Symbolic Multi-Agent + Real Synthesis)** |
+|---|---|---|
+| **Inspectability & Control** | Opaque latent pixels baked into a stereo file. You cannot fix bar 77's harmony, mute the cello, or tighten a snare flam without re-rolling the slot machine. | **100% Glass-Box Score.** Every voice, dynamic hairpin, articulation, ratio, lyric syllable, and tempo modulation lives in plain-text ABC / MusicXML / MIDI. Edit one bar or re-run QA on one voice. |
+| **Long-Form Structural Memory** | Loses thematic coherence after ~45–90 seconds; hallucinates generic verse-chorus pop structures and cheesy fadeouts. | **True Symphonic Architecture.** Multi-movement `--movements` orchestrator builds 25–70 minute works with recurring inverted motifs, exact bar-count ratios, hard cuts, and formal symmetry. |
+| **Microtonality & Tuning Theory** | Hard-baked into 12-TET Western pop priors. Cannot execute a real `81/80` syntonic comma pump, 43-tone Partch diamond, or `45/44` beating clock. | **Exact Mathematical Pitch.** Full support for microtonal Just Intonation ratios (`11/8`, `7/4`, `33/32`, `81/80`, `45/44`) realized sample-accurately in SuperCollider or microtonal MIDI pitch bends. |
+| **Audio Fidelity & Stems** | Characteristic diffusion shimmer/fizz, phasey cymbals, garbled phantom vocals, baked-in brickwall limiting, and ugly AI stem-splitter bleed. | **Studio 24-bit / 48 kHz Discrete Stems.** Render the exact same score through 1.2 GB+ acoustic SoundFonts (`FluidSynth-HQ`) OR 14–18 discrete post-FX SuperCollider stems with zero compression, zero bleed, and unlimited dynamic range. |
+| **Video & Choreography Sync** | Guesswork timing; cannot reliably hit exact frame offsets or hold strict silence during spoken narration. | **Deterministic Timing.** `score-timeline` solves exact bar grids to frame-accurate `timeline.json` cues (with hard `TACET` spans), and `generate-choreography` locks ASCII + GLSL events straight to extracted audio onsets. |
+| **Ownership & Longevity** | Platform-locked, censored prompt guardrails, watermarked audio, and ephemeral models that silently change next month. | **Local-First & Yours Forever.** Works with Claude Code, Antigravity, Anthropic API, or 100% offline local `llama.cpp` / `vLLM` servers. Scores are plain text in git. |
+
+> **Core philosophy:** New technologies should *expand and intensify* musical possibilities — 69-minute Mahler × Andy Stott sub-symphonies, 43-tone Harry Partch × The Bug dub sound-clashes, binaural Stockhausen × Count Basie helicopters — not smooth everything down into frictionless background muzak.
+
+---
+
+## Hear It — Flagship 24-bit / 48 kHz Showcase
+
+Listen in the interactive **[Flagship Audio & Choreography Listening Room](https://agrathwohl.github.io/mediocre/showcase/)** or jump directly into any piece below:
+
+| Work | Hybrid Fusion | What's Happening Inside | Listen / Watch |
+|---|---|---|---|
+| ***Nebulae Dissolving (After Mars)*** | **Holst × Tim Hecker × John Zorn** | 16-voice `5/4` Mars war-machine colliding with 5-layer Hecker granulation, 4096-pt FFT freeze, tape-splice cuts, and a non-grid chaotic alto sax returning solo at `7:00` (`7:58` full work). | **[▶ Live WebGL2 Stage](https://agrathwohl.github.io/mediocre/nebulae-dissolving/)** · [Direct MP3](https://agrathwohl.github.io/mediocre/nebulae-dissolving/assets/audio.mp3) |
+| ***Murder We Pon De Tone Diamond*** | **Harry Partch × The Bug** *(Mvt. I)* | Berkeley Radiation Lab Pyrex Carboy #11 ceremony invaded by a `49 Hz` saturated sub wall & live BBCut2 `11/8` Patois MC toasting as the 43-tone Diamond Marimba crushes `24-bit → 8-bit`. | **[🎧 Listening Room](https://agrathwohl.github.io/mediocre/showcase/#partch-bug-murder)** · [MP3](https://agrathwohl.github.io/mediocre/showcase/audio/partch-bug-murder.mp3) |
+| ***The Yard Riot*** | **Harry Partch × Jam City** *(Mvt. III)* | Delusion Act II stamping hobo mob vs. self-checkout machine accelerating by exact ratios (`132 → 148.5 → 154 → 176 BPM`) through the `C→D→A→E` Comma Pump to an instant cut & lone comma-sharp glass bowl. | **[🎧 Listening Room](https://agrathwohl.github.io/mediocre/showcase/#partch-jam-riot)** · [MP3](https://agrathwohl.github.io/mediocre/showcase/audio/partch-jam-riot.mp3) |
+| ***The Curve*** | **Harry Partch × Jam City** *(Mvt. II)* | Rain-streaked shop-window 11-limit R&B bloom interleaving gig-economy courier alerts with 1940s hobo chalk glyphs, a cliff-edge `16/11` receipt cut, and a `+21.4¢` (`81/80`) comma-drifted reprise. | **[🎧 Listening Room](https://agrathwohl.github.io/mediocre/showcase/#partch-jam-curve)** · [MP3](https://agrathwohl.github.io/mediocre/showcase/audio/partch-jam-curve.mp3) |
+| ***Whirly Bird: Fission*** | **Stockhausen × Count Basie** *(Mvt. I)* | Binaural 3D spatialized *Helikopter-Streichquartett* rotor wash and Doppler brass glissandi colliding directly with swinging Count Basie big-band charts (best on headphones). | **[🎧 Listening Room](https://agrathwohl.github.io/mediocre/showcase/#stockhausen-basie-whirlybird)** · [MP3](https://agrathwohl.github.io/mediocre/showcase/audio/stockhausen-basie-whirlybird.mp3) |
+| ***Symphony of a Thousand Subwoofers*** | **Mahler × Andy Stott** *(3 Movements, 69 min)* | 3-movement symphony where tape varispeed modulates C minor to E-flat major — ten horns & 32' pipe organ slamming into 64 detuned sine voices sidechaining the whole orchestra across 24 Ghostty GLSL shaders. | **[▶ Live 3-Mvt WebGL2 Stage](https://agrathwohl.github.io/mediocre/mahler-stott/)** · [Mvt. III Excerpt MP3](https://agrathwohl.github.io/mediocre/showcase/audio/mahler-stott-long-ascent.mp3) |
+| ***Take the Different A Trains*** | **Steve Reich × Duke Ellington** *(Mvt. I)* | 16-voice Ellington big-band brass & reed voicings locked into Reichian phase-shifting rail propulsion across three full movements. | **[🎧 Listening Room](https://agrathwohl.github.io/mediocre/showcase/#reich-ellington-a-trains)** · [MP3](https://agrathwohl.github.io/mediocre/showcase/audio/reich-ellington-a-trains.mp3) |
+
+---
+
+## System Architecture & Workflows
+
+### 1. End-to-End Composition → Audio Realization → GPU Choreography Pipeline
+
+```mermaid
+flowchart LR
+  subgraph IN["1. Creative Seed"]
+    PROMPT["Genre Fusion / Bible / Prompt<br/>(-C, -M, --instructions, --movements)"]
+    TIMELINE["Or Video / Visual Timeline<br/>(score-timeline timeline.json)"]
+  end
+
+  subgraph AGENTS["2. Multi-Agent Symbolic Core"]
+    RES["Genre Researcher &<br/>Architectural Planner"]
+    COMP["Segmented Composition Agent<br/>(Zod-Structured ABC / MXML)"]
+    QA["QA Critic &<br/>MIDI Timing Verifier"]
+    ORCH["Orchestrator Loop<br/>(Drum / Ornament / Expression Workers)"]
+    RES --> COMP --> QA --> ORCH
+    ORCH -->|"Targeted Fix / Iteration"| COMP
+  end
+
+  subgraph AUDIO["3. Decoupled Acoustic Realization"]
+    ABC["Score Artifacts<br/>(.abc · .mid · .pdf · .md)"]
+    FS["FluidSynth-HQ<br/>(1.2GB+ Curated SF2 Banks)"]
+    SC3["SuperCollider Supernova<br/>(24-bit/48kHz Multi-Ch Stems + JI DSP)"]
+    ABC --> FS
+    ABC --> SC3
+  end
+
+  subgraph VIS["4. Audiovisual Stage"]
+    ONSET["Onset Extraction<br/>(aubioonset on Master WAV)"]
+    ART["Bespoke ASCII Art Library<br/>(--bible, --also-register)"]
+    CHOREO["6-Agent Choreography +<br/>Ghostty GLSL Composer"]
+    TERM["Live Ghostty Terminal<br/>(play-choreography --ghostty)"]
+    WEB["Standalone WebGL2 Bundle<br/>(GPU Glyph Atlas + Split-Res GLSL)"]
+    FS --> ONSET
+    SC3 --> ONSET
+    ONSET --> CHOREO
+    ART --> CHOREO
+    CHOREO --> TERM
+    CHOREO --> WEB
+  end
+
+  PROMPT --> RES
+  TIMELINE --> COMP
+  ORCH --> ABC
 ```
 
-That's it. Walk away. Come back to rendered audio.
+### 2. Multi-Provider LLM Routing
 
----
+Every command in MEDIOCRE speaks through a unified Vercel AI SDK + recording-middleware layer (`src/utils/llm-client.js`), logging every call to `./logs/model-calls.jsonl` and saving raw diagnostics to `./failures/` on any provider glitch:
 
-## What It Does
+```mermaid
+flowchart TD
+  CLI["mediocre <global-provider-flags> <subcommand>"]
+  CLI -->|--claude-code| CC["Claude Code CLI (claude -p)<br/>Uses Claude Max/Pro login · Zero API key"]
+  CLI -->|--agy / --antigravity| AGY["Antigravity CLI (agy)<br/>Defaults to gemini-4-neon · Huge context"]
+  CLI -->|--llama-server URL| LOCAL["Local OpenAI-Compatible Server<br/>llama.cpp · vLLM · Ollama (100% offline)"]
+  CLI -->|ANTHROPIC_API_KEY / --proxy-url| API["Anthropic Direct API or Custom Proxy<br/>LiteLLM · OpenRouter · Custom --model"]
 
-- **Genre fusion at scale** — give it any classical composers and modern artists, it figures out how to merge them
-- **Multi-agent pipeline** — 10+ specialized agents (composer, QA critic, orchestrator, drum arranger, soundfont selector, ornamentation, MIDI expression, title guard, genre researcher) run in coordination
-- **Iterative refinement** — the orchestrator scores each iteration and directs targeted improvements until the piece passes QA or hits your iteration limit
-- **Human-in-the-loop** — `--interactive` mode lets you approve, reject, redirect, listen, or branch at every iteration
-- **Full render pipeline** — ABC → MIDI → WAV → WebM, with PDF scores and structured JSON analysis for every piece
-- **Soundfont-aware** — custom TiMidity configs per composition, soundfont selected per genre
-- **Structured output** — composition agent uses Zod schemas to build valid ABC deterministically, not by hoping the LLM gets the syntax right
-- **Dataset-ready** — everything outputs to structured JSON alongside the audio for ML training
+  CC --> MW["Recording Middleware<br/>Token telemetry · Failure capture · Zero silent retries"]
+  AGY --> MW
+  LOCAL --> MW
+  API --> MW
 
----
-
-## Install
-
-```bash
-npm install -g mediocre-music
+  MW --> SWARM["Agent Swarm<br/>Composer · Orchestrator · QA · SoundFont · ASCII · Choreography · Ghostty GLSL"]
 ```
 
-**Requires:** Node.js 18+, `ANTHROPIC_API_KEY`, and these system tools:
+### 3. Inverse Workflow: Frame-Accurate Video & Choreography Scoring (`score-timeline`)
 
-```bash
-# Ubuntu/Debian
-apt install abcmidi abcm2ps ghostscript timidity fluidsynth sox ffmpeg
+Not only can MEDIOCRE generate visual choreography from music — it also runs **in reverse**, generating continuous, bar-grid-solved musical scores directly from a visual `timeline.json` or `choreography.v1.1.json`:
 
-# macOS
-brew install abcmidi abcm2ps ghostscript timidity fluidsynth sox ffmpeg
-
-# NixOS
-nix-shell -p abcmidi abcm2ps ghostscript timidity fluidsynth sox ffmpeg
+```mermaid
+flowchart LR
+  TL["timeline.json / choreography.v1.1.json<br/>(Scene cuts, narration spans, foley hits)"] --> SPOT["Spotting Planner (--ai-spot)<br/>Dramatic cues + hard TACET spans"]
+  SPOT --> GRID["Deterministic Bar-Grid Solver<br/>Exact BPM + measure counts per cue"]
+  GRID --> SEG["Continuous Segmented Composition<br/>Full manifest continuity across all scenes"]
+  SEG --> SF["SoundFont Selector (USE_FLUIDSYNTH=true)<br/>Acoustic SF2 bank ordering"]
+  SF --> WAV["Time-Locked Score WAV + ABC + MIDI"]
 ```
 
 ---
 
-## Key Flags
+## Connecting LLMs Into MEDIOCRE
 
-| Flag                   | What it does                                                                                     |
-| ---------------------- | ------------------------------------------------------------------------------------------------ |
-| `-C`                   | Classical composers/genres to fuse from                                                          |
-| `-M`                   | Modern artists/genres to fuse from                                                               |
-| `-s`                   | Style description                                                                                |
-| `--sequential`         | Enable multi-agent orchestration loop                                                            |
-| `--max-iterations N`   | How many refinement cycles (default: 5)                                                          |
-| `--interactive`        | Pause at each iteration for human control                                                        |
-| `--stream-text`        | Watch the composition being written in real time                                                 |
-| `-c N`                 | Generate N compositions                                                                          |
-| `--model <id>`         | Use a different model (works with `--proxy-url` + `--api-key` for any provider)                  |
-| `--llama-server <url>` | Use a local LLM via OpenAI-compatible API instead of Anthropic (e.g. `http://localhost:8001/v1`) |
-| `--abc2midi <path>`    | Path to a custom abc2midi binary (see [abc2midi-llm fork](#abc2midi-llm-fork) below)             |
-| `--instruments <list>` | Comma-separated instruments for template composition (e.g. `"sitar,tabla,fretless bass"`)        |
+MEDIOCRE supports **four first-class LLM backends** via top-level global flags placed *before* the subcommand. No code edits required — switch providers per run:
+
+| Provider | Global Flag(s) | Auth Required | Best For |
+|---|---|---|---|
+| **Claude Code CLI** | `--claude-code [--model <id>]` | Existing `claude` CLI login (Claude Pro/Max) | Heavy multi-movement composition & surgical QA with zero per-token API billing |
+| **Antigravity CLI** | `--agy` or `--antigravity [--model <id>]` | Existing `agy` CLI login (default `gemini-4-neon`) | Huge-context multi-movement works, 14-shape ASCII casts, Ghostty GLSL shader suites |
+| **Local LLM Server** | `--llama-server http://host:port/v1 [--model <id>]` | **None** (100% offline) | Unlimited local dataset generation via `llama.cpp`, `vLLM`, or `Ollama` |
+| **Anthropic / Proxy API** | `ANTHROPIC_API_KEY` (optional `--proxy-url`, `--api-key`, `--model`) | API key in `.env` or flag | Standard cloud API, LiteLLM, or OpenRouter routing |
+
+### Quick Setup Examples
+
+```bash
+# 1. Claude Code CLI (no API key needed; uses your `claude` login)
+node src/index.js --claude-code --model claude-opus-5-5 generate \
+  -C "Harry Partch" -M "The Bug" --movements 3 --sequential --stream-text
+
+# 2. Antigravity CLI (defaults to gemini-4-neon)
+node src/index.js --agy generate \
+  -C "Gustav Mahler" -M "Andy Stott" --movements 3 --sequential --stream-text
+
+# 3. Local llama.cpp / vLLM / Ollama server (100% offline, zero cost)
+node src/index.js --llama-server http://127.0.0.1:8001/v1 generate \
+  -g "bartok_x_venetian_snares" --sequential --stream-text
+
+# 4. Direct Anthropic API or OpenAI/Anthropic-compatible proxy
+export ANTHROPIC_API_KEY="sk-ant-..."
+node src/index.js --model claude-sonnet-4-6 generate \
+  -C "Messiaen,Varese" -M "Merzbow,Burial" --sequential --max-iterations 6
+```
+
+### Useful `.env` Variables
+
+```bash
+ANTHROPIC_API_KEY=sk-ant-...          # Only required when using direct Anthropic API
+USE_FLUIDSYNTH=true                   # Bypass TiMidity's 200 MB soundfont limit for 1.2GB+ acoustic SF2s
+MEDIOCRE_ABC2MIDI=~/.local/bin/abc2midi   # Default path to custom abc2midi-llm (Pneuma) binary
+```
 
 ---
 
-## Local Model Support
+## Power-User Workflows & Example Commands
 
-mediocre-music works with any OpenAI-compatible local inference server (llama.cpp, vLLM, etc.):
+### 1. Multi-Movement Symphonic Composition + Crash-Proof Resume
+
+Compose a connected multi-movement work where each movement gets its own full Orchestrator + QA enhancement loop and shares thematic DNA with the previous movements:
 
 ```bash
-mediocre generate \
-  -g "bartok_x_venetian_snares" \
-  --llama-server http://localhost:8001/v1 \
+# Generate a 3-movement fusion work with hard compositional instructions
+node src/index.js --claude-code --model claude-opus-5-5 generate \
+  -C "Harry Partch" \
+  -M "Jam City" \
+  -s "11-limit Just Intonation, sterile glass plinths colliding with rail-yard grime" \
+  --movements 3 \
+  --sequential \
+  --max-iterations 4 \
+  --stream-text \
   --abc2midi ~/.local/bin/abc2midi \
-  --sequential --stream-text
+  -o ./test-partch-jam
+
+# Interrupted mid-movement? Resume cleanly from the saved checkpoint & _partial.abc:
+node src/index.js --claude-code --model claude-opus-5-5 generate \
+  --resume ./test-partch-jam/Harry_Partch_x_Jam_City-score1-1797838401921_process.json
 ```
 
-No API key needed. The `--llama-server` flag switches all LLM calls from Anthropic to your local endpoint. Works with `generate`, `compose`, and all agent-based commands.
+### 2. High-Fidelity SoundFont Realization (`USE_FLUIDSYNTH=true` + `fluidsynth-hq.sh`)
 
----
-
-## Template Pipeline
-
-Generate structured compositions by first creating a formal template, then filling it with LLM-generated content:
+Traditional TiMidity chokes past ~200 MB of SoundFonts. Setting `USE_FLUIDSYNTH=true` lets the SoundFont Selection Agent choose flagship multi-gigabyte acoustic SoundFonts (e.g., *Orpheus 1.2 GB*, *Timbres of Heaven*, *SGMv2.01-YamahaGrand*) in proper last-wins FluidSynth priority order, and `./fluidsynth-hq.sh` bounces clean 24-bit / 48 kHz studio WAVs:
 
 ```bash
-# Create a 192-bar ritual form template
-mediocre template --form ritual --key Ddor --meter 7/8 --bars 192 \
+# Generate an intelligent SoundFont config for a composition
+USE_FLUIDSYNTH=true node src/index.js --agy timidity-config \
+  test-partch-jam/Harry_Partch_x_Jam_City-score1_mvt1-1797838401921_1.abc
+
+# Render crisp high-quality WAV via FluidSynth-HQ
+./fluidsynth-hq.sh \
+  test-partch-jam/Harry_Partch_x_Jam_City-score1_mvt1-1797838401921_1.mid
+```
+
+### 3. Unified Visual Bible → Bespoke ASCII Art → Onset-Locked Ghostty GLSL Choreography
+
+This is the exact workflow behind every screenshot in the gallery above:
+
+```bash
+# Step 1: Extract real audio onsets directly from your 24-bit/48 kHz stereo master WAV
+node src/index.js generate-onsets \
+  -a test-partch-bug/Murder_We_Pon_De_Tone_Diamond_Mvt1_v2-stereo-24bit-48kHz.abc
+
+# Step 2: Generate a unified 14-shape bespoke ASCII art cast guided by your Visual Bible
+#         and register it simultaneously across all movements of the trilogy
+node src/index.js --agy generate-ascii-art \
+  -a test-partch-bug/Murder_We_Pon_De_Tone_Diamond_Mvt1_v2-stereo-24bit-48kHz.abc \
+  --bible test-partch-bug/Partch_x_The_Bug_Bible.md \
+  --count 14 \
+  --also-register \
+    test-partch-bug/Version_Utonal_Wake_Mvt2-stereo-24bit-48kHz.abc \
+    test-partch-bug/Diamond_Tings_Delusion_Mvt3-stereo-24bit-48kHz.abc
+
+# Step 3: Run the 6-agent v1.1 Choreography + Ghostty GLSL Shader generator
+node src/index.js --agy generate-choreography \
+  -a test-partch-bug/Murder_We_Pon_De_Tone_Diamond_Mvt1_v2-stereo-24bit-48kHz.abc \
+  --desc test-partch-bug/Murder_We_Pon_De_Tone_Diamond_Mvt1_v2_choreodesc.md \
+  -o test-partch-bug \
+  --ghostty
+
+# Step 4: Play it live in Ghostty with real-time GLSL shader switching & interactive seeking!
+node src/index.js play-choreography \
+  test-partch-bug/Murder_We_Pon_De_Tone_Diamond_Mvt1_v2-stereo-24bit-48kHz.wav \
+  test-partch-bug/Murder_We_Pon_De_Tone_Diamond_Mvt1_v2-stereo-24bit-48kHz-choreography.v1.1.json \
+  --ghostty --osd
+```
+
+**Live Playback Controls (Terminal & Browser WebGL2 Stage):**
+- **`Space`** — Play / Pause
+- **`←` / `→`** — Deterministic seek `±5s` (re-simulates choreography + Ghostty shader state cleanly)
+- **`↑` / `↓`** — Deterministic seek `±20s`
+- **`G`** — Toggle verbatim 2-pass Ghostty GLSL shaders (`textShader` → `backgroundShader`)
+- **`Q`** *(Browser)* — Cycle background shader resolution (`50%` / `75%` / `100%` / `35%`) while keeping ASCII glyphs at 100% native resolution
+- **`O`** — Toggle live telemetry OSD (FPS, CPU frame ms, GPU renderer, grid size, amplitude meter, active shaders)
+
+### 4. Score a Video or Choreography Timeline (`score-timeline`)
+
+Feed a `timeline.json` (narration, scene beats, foley events) or an existing `choreography.v1.1.json` and let MEDIOCRE solve the bar grid, plan dramatic cues + `TACET` silence spans, and compose a continuous time-locked orchestral score:
+
+```bash
+# Step 1 (optional): inspect AI spotting sheet before composing
+node src/index.js --claude-code score-timeline ./project/timeline.json \
+  --ai-spot --spotting-only -o ./project/score
+
+# Step 2: Compose a continuous time-locked score with full timeline continuity
+USE_FLUIDSYNTH=true node src/index.js --claude-code --model claude-opus-5-5 \
+  score-timeline ./project/timeline.json \
+  -C "Sun Ra,Prokofiev" -M "Cartoon Chamber Jazz" \
+  --ai-spot --mode continuous --max-iterations 2 \
+  -o ./project/score
+```
+
+### 5. Formal Template Scaffolding & `abc2midi-llm` Pneuma Humanization
+
+Use our [`abc2midi-llm`](https://github.com/agrathwohl/abc2midi-llm) fork for expressive biological timing directly inside ABC notation:
+
+```bash
+# Scaffold a 192-bar ritual template with Pneuma humanization directives
+node src/index.js template --form ritual --key Ddor --meter 7/8 --bars 192 \
   --instruments "shakuhachi,koto,erhu,fretless bass" \
   --pneuma organic
 
-# Fill the template with LLM content
-mediocre compose template-ritual.abc \
-  --llama-server http://localhost:8001/v1 \
+# Fill content slots with any LLM provider (even 100% offline local llama-server)
+node src/index.js --llama-server http://127.0.0.1:8001/v1 compose template-ritual.abc \
   --abc2midi ~/.local/bin/abc2midi
 ```
 
-Available forms: `ritual`, `stack-overflow`, `source-transfer`, `accumulative`. Each generates a scaffold with pre-written structural voices (drums, drones), content slots for the LLM to fill, and temporal humanization directives.
+| `abc2midi-llm` Directive | Musical Effect |
+|---|---|
+| `%%PNEUMA` | Biological micro-timing — onset jitter, sinusoidal breathing tempo, cumulative drift, rubato |
+| `%%ENSEMBLE` | Inter-voice micro-timing offsets so independent voices breathe like live human players |
+| `%%BREATH` | Automatic phrasing rests at structural boundaries |
+| `%%GRAVITY` | Phrase-level weight — heavier downbeats, lighter middles, stretched cadences |
+| `%%ARTICULATE` | Context-aware note durations — crisp repeated notes, expressive leaps, sustained endings |
+| `%%SPATIAL` | Millisecond acoustic distance offsets between instrumental choirs |
+| `%%TRANSFORM` | Cross-voice algorithmic retrograde, inversion, fragmentation, and time-scaling |
 
----
-
-## abc2midi-llm Fork
-
-For the best results, use our [abc2midi-llm fork](https://github.com/agrathwohl/abc2midi-llm) which adds seven directives designed for LLM-generated music:
-
-| Directive      | What it does                                                                                             |
-| -------------- | -------------------------------------------------------------------------------------------------------- |
-| `%%PNEUMA`     | Biological timing — note onset jitter, sinusoidal breathing tempo, cumulative drift, free time, rubato   |
-| `%%ENSEMBLE`   | Inter-voice micro-timing offsets so independently generated voices sound like musicians playing together |
-| `%%BREATH`     | Automatic rest insertion at phrase boundaries — the piece breathes                                       |
-| `%%GRAVITY`    | Phrase-level weight — heavier openings, lighter middles, stretched endings                               |
-| `%%ARTICULATE` | Context-aware note length — repeated notes shortened, leaps lengthened, phrase endings sustained         |
-| `%%SPATIAL`    | Millisecond-scale delays between voice groups simulating physical distance                               |
-| `%%TRANSFORM`  | Cross-voice algorithmic transformation — retrograde, inversion, fragmentation, pitch shift, time scale   |
-
-Point mediocre-music at the fork with `--abc2midi`:
+### 6. Evolutionary Remixing, Surgical Fixes & Human-in-the-Loop
 
 ```bash
-mediocre generate -g "messiaen_x_burial" \
-  --system-prompt prompts/pneuma-system-prompt.txt \
-  --abc2midi /path/to/abc2midi-llm/abc2midi
-```
+# Surgical enhancement pass on an existing score
+node src/index.js --claude-code enhance ./output/piece.abc --max-iterations 3
 
-The template pipeline automatically includes these directives via `--pneuma` presets (`subtle`, `organic`, `drunk`, `ritual`, `mechanical`).
+# Tell the agent what's wrong in plain English and let it rewrite the score
+node src/index.js --claude-code complain ./output/piece.abc
+
+# Breed two existing compositions together
+node src/index.js --agy mix-and-match ./pieceA.abc ./pieceB.abc
+
+# Interactive human-in-the-loop mode (approve, redirect, listen, or branch every iteration)
+node src/index.js --claude-code generate -C "Ligeti" -M "Autechre" --sequential --interactive
+```
 
 ---
 
-## More
+## Native Browser WebGL2 Performance Engine
 
-Full CLI reference, architecture docs, advanced usage, and troubleshooting in **[DOCS.md](./DOCS.md)**.
+Everything we run in **Ghostty** can also be distributed as a zero-dependency static web bundle — no screen recordings, no video compression artifacts, full interactive seeking in any browser tab.
+
+See the live multi-work deployments in [`docs/nebulae-dissolving/`](./docs/nebulae-dissolving/) (**[open live](https://agrathwohl.github.io/mediocre/nebulae-dissolving/)**) and the 3-movement, 69-minute symphony in [`docs/mahler-stott/`](./docs/mahler-stott/) (**[open live](https://agrathwohl.github.io/mediocre/mahler-stott/)**):
+- **GPU Glyph Atlas (`GlyphAtlas`):** Pre-bakes all unique ASCII/Unicode glyphs once into a single WebGL2 texture (`32×16` slots) with seamless block-element rendering and zero per-frame Canvas2D `fillText()` loops.
+- **260× Lower Per-Frame Bandwidth:** Uploads only two tiny `cols × rows` `Uint8Array` cell textures (`~28 KB` each, `UNPACK_FLIP_Y_WEBGL = false`) and rasterizes the entire terminal grid in a single WebGL2 fragment shader pass.
+- **Verbatim 2-Pass Ghostty GLSL Pipeline:** Wraps unmodified `.glsl` shaders (`iResolution`, `iTime`, `iChannel0`, `iBackgroundColor`, `iForegroundColor`, `iCursorColor`, `iPalette[16]`) executing `textShader` → `backgroundShader` in exact Ghostty order, with split-resolution compositing so heavy multi-octave FBM backgrounds run 4×–9× faster while ASCII typography stays 100% native crisp resolution.
+
+---
+
+## Installation & Requirements
+
+```bash
+git clone https://github.com/agrathwohl/mediocre.git
+cd mediocre
+npm install
+```
+
+Or install globally via npm:
+
+```bash
+npm install -g mediocre-music
+```
+
+**System Dependencies** (Node.js 18+ plus audio/notation tools):
+
+```bash
+# Ubuntu / Debian
+sudo apt install abcmidi abcm2ps ghostscript fluidsynth timidity aubio-tools sox ffmpeg
+
+# macOS (Homebrew)
+brew install abcmidi abcm2ps ghostscript fluid-synth timidity aubio sox ffmpeg
+
+# Nix / NixOS
+nix-shell -p abcmidi abcm2ps ghostscript fluidsynth timidity aubio sox ffmpeg
+```
+
+**Optional Power Upgrades:**
+- **[Ghostty](https://ghostty.org/)** — required for live terminal GLSL shader switching (`play-choreography --ghostty`)
+- **[abc2midi-llm](https://github.com/agrathwohl/abc2midi-llm)** — adds `%%PNEUMA` / `%%ENSEMBLE` / `%%BREATH` directives
+- **[SuperCollider (`supernova`)](https://supercollider.github.io/)** — for 24-bit / 48 kHz multi-channel stem & microtonal Just Intonation realizations
+
+---
+
+## Documentation & Deep Dives
+
+- **[DOCS.md](./DOCS.md)** — Full CLI reference, agent architecture, and troubleshooting
+- **[CHOREOGRAPHY_V1.1_SCHEMA.md](./docs/CHOREOGRAPHY_V1.1_SCHEMA.md)** — Choreography v1.1 JSON specification
+- **[COMPOSITION_WORKFLOW_OBJECT_MODE.md](./docs/COMPOSITION_WORKFLOW_OBJECT_MODE.md)** — Zod-structured multi-agent composition architecture
+- **[CUSTOM_PROMPTS.md](./docs/CUSTOM_PROMPTS.md)** — Writing custom system/user prompts and Visual Bibles
+
+---
+
+<div align="center">
+  <sub>MIT License · Built for composers, sound-system obsessives, and audio ML researchers who want the score, the stems, and the shaders.</sub>
+</div>

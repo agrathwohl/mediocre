@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2305060d'/%3E%3Ctext x='16' y='23' text-anchor='middle' font-family='monospace' font-size='20' fill='%23e8ff40'%3E%E2%9C%A6%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <title>MEDIOCRE — Flagship Audio &amp; Choreography Showcase</title>
+  <style>
+    :root {
+      --bg: #05060d;
+      --card: #0b0c18;
+      --border: rgba(255, 255, 255, 0.11);
+      --fg: #eef2ff;
+      --muted: #94a3b8;
+      --acid: #e8ff40;
+      --pink: #ff2d6a;
+      --cyan: #00f0ff;
+      --mono: 'JetBrains Mono', ui-monospace, monospace;
+      --sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: radial-gradient(circle at 18% 0%, rgba(255, 45, 106, 0.12), transparent 45%),
+                  radial-gradient(circle at 85% 15%, rgba(0, 240, 255, 0.08), transparent 45%),
+                  var(--bg);
+      color: var(--fg);
+      font-family: var(--sans);
+      line-height: 1.6;
+      padding: 32px 20px 80px;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; }
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 28px;
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+    .topbar a {
+      color: var(--cyan);
+      text-decoration: none;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .topbar a:hover { color: var(--acid); }
+    .hero { text-align: center; margin-bottom: 42px; }
+    .hero img { max-width: 100%; height: auto; border-radius: 12px; }
+    .hero p {
+      margin: 16px auto 0;
+      max-width: 780px;
+      color: var(--muted);
+      font-size: 15px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
+      gap: 24px;
+    }
+    .track {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      transition: border-color 0.2s, transform 0.2s;
+    }
+    .track:target {
+      border-color: var(--acid);
+      box-shadow: 0 0 36px rgba(232, 255, 64, 0.22);
+    }
+    .track:hover { border-color: rgba(0, 240, 255, 0.45); transform: translateY(-2px); }
+    .track.featured {
+      grid-column: 1 / -1;
+      border-color: rgba(232, 255, 64, 0.45);
+      background: linear-gradient(135deg, rgba(255, 45, 106, 0.09), rgba(11, 12, 24, 0.96) 55%, rgba(0, 240, 255, 0.08));
+    }
+    .shot-wrap {
+      position: relative;
+      aspect-ratio: 16 / 9;
+      background: #020308;
+      overflow: hidden;
+      border-bottom: 1px solid var(--border);
+    }
+    .track.featured .shot-wrap { max-height: 400px; width: 100%; }
+    .shot-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .pill {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      background: rgba(4, 5, 12, 0.84);
+      border: 1px solid rgba(232, 255, 64, 0.5);
+      color: var(--acid);
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.1em;
+      padding: 4px 8px;
+      border-radius: 4px;
+      text-transform: uppercase;
+    }
+    .body {
+      padding: 18px 20px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      flex: 1;
+    }
+    .fusion {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--cyan);
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+    h2 {
+      font-family: var(--mono);
+      font-size: 18px;
+      color: #ffffff;
+      line-height: 1.3;
+    }
+    .desc {
+      font-size: 13.5px;
+      color: var(--muted);
+      flex: 1;
+    }
+    .specs {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: #cbd5e1;
+      opacity: 0.85;
+    }
+    audio {
+      width: 100%;
+      height: 38px;
+      margin-top: 4px;
+      filter: invert(0.92) hue-rotate(180deg);
+      border-radius: 6px;
+    }
+    .actions {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 4px;
+    }
+    .btn {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      text-decoration: none;
+      padding: 8px 14px;
+      border-radius: 4px;
+      border: 1px solid var(--acid);
+      background: rgba(232, 255, 64, 0.12);
+      color: var(--acid);
+    }
+    .btn:hover { background: var(--acid); color: #05060d; }
+    .btn.sec {
+      border-color: var(--border);
+      background: rgba(255, 255, 255, 0.05);
+      color: #cbd5e1;
+    }
+    .btn.sec:hover { border-color: var(--cyan); color: var(--cyan); background: rgba(0, 240, 255, 0.08); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <nav class="topbar">
+      <a href="../">← Full Archive Gallery</a>
+      <a href="../nebulae-dissolving/">▶ WebGL2: Nebulae Dissolving</a>
+      <a href="../mahler-stott/" style="color: #ff8a2b;">▶ WebGL2: Mahler × Stott (3 Mvts)</a>
+      <a href="https://github.com/agrathwohl/mediocre" target="_blank">GitHub Repo ↗</a>
+    </nav>
+
+    <header class="hero">
+      <img src="../assets/mediocre-logo.svg" alt="MEDIOCRE Logo" />
+      <p>
+        Every track below was composed symbolically in ABC notation by multi-agent LLMs, realized in 24-bit / 48 kHz multi-channel SuperCollider (with exact Just Intonation ratios, live FFT granulation, BBCut2 slicing, and studio acoustic stems), and paired with onset-locked ASCII + Ghostty GLSL choreographies. Zero generative audio diffusion.
+      </p>
+    </header>
+
+    <main class="grid">
+      <article id="nebulae-dissolving" class="track featured">
+        <div class="shot-wrap">
+          <img src="../assets/screenshots/nebulae-zorn-eruption.png" alt="Nebulae Dissolving — Zorn Alto Sax Acid Plasma Eruption" />
+          <span class="pill">FULL 7:58 · LIVE WEBGL2 + GHOSTTY STAGE</span>
+        </div>
+        <div class="body">
+          <div class="fusion">Gustav Holst × Tim Hecker × John Zorn (Alto Sax Improv)</div>
+          <h2>Nebulae Dissolving (After Mars) — SC3 v7 Rendition</h2>
+          <p class="desc">
+            5/4 Mars orchestral monoliths colliding with 5-layer Tim Hecker 8ms–4000ms granulation, 4096-pt FFT spectral freeze, tape-splice cuts, and a non-grid breath-cycle chaotic John Zorn alto saxophone improviser (128 close-mic samples) returning alone from the ashes at 7:00.
+          </p>
+          <div class="specs">16 voices · 18-ch SC3 stems · 827 onsets · 14 ASCII shapes · 8 verbatim Ghostty GLSL shaders</div>
+          <audio controls preload="metadata" src="../nebulae-dissolving/assets/audio.mp3"></audio>
+          <div class="actions">
+            <a class="btn" href="../nebulae-dissolving/">▶ Watch Live WebGL2 + ASCII Performance</a>
+            <a class="btn sec" href="../nebulae-dissolving/assets/audio.mp3" download>Download Full MP3 (11 MB)</a>
+          </div>
+        </div>
+      </article>
+
+      <article id="partch-bug-murder" class="track">
+        <div class="shot-wrap">
+          <img src="../assets/screenshots/partch-bug-murder.png" alt="Harry Partch x The Bug — Murder We Pon De Tone Diamond" />
+          <span class="pill">43-TONE JI · 11/8 · 2:30 PEAK EXCERPT</span>
+        </div>
+        <div class="body">
+          <div class="fusion">Harry Partch × The Bug — "Diamond Tings" Mvt. I</div>
+          <h2>Murder We Pon De Tone Diamond</h2>
+          <p class="desc">
+            Berkeley Radiation Laboratory Pyrex Carboy #11 ceremony violently invaded by a 49 Hz odd-partial saturated subwoofer wall and live BBCut2 11/8 Patois MC toasting as the Diamond Marimba is progressively murdered from 24-bit down to 8-bit.
+          </p>
+          <div class="specs">11/8 @ 140 BPM · 14-ch SC3 · 2,786 onsets · +81/80 comma-drift dub echo</div>
+          <audio controls preload="metadata" src="audio/partch-bug-murder.mp3"></audio>
+        </div>
+      </article>
+
+      <article id="partch-jam-riot" class="track">
+        <div class="shot-wrap">
+          <img src="../assets/screenshots/partch-jam-riot.png" alt="Harry Partch x Jam City — The Yard Riot" />
+          <span class="pill">11-LIMIT JI · 176 BPM COMMA PUMP · 2:42</span>
+        </div>
+        <div class="body">
+          <div class="fusion">Harry Partch × Jam City — "Tone Diamonds from the Hobo Hats" Mvt. III</div>
+          <h2>The Yard Riot (Unexpected Item in the Bagging Area)</h2>
+          <p class="desc">
+            Delusion Act II stamping hobo mob vs. self-checkout machine accelerating by exact ratios (132 → 148.5 → 154 → 176 BPM) through the C→D→A→E (27/16) Comma Pump to an instant guillotine cut leaving ONE lone comma-sharp glass bowl ringing into silence.
+          </p>
+          <div class="specs">10 voices · 23 Spoils-of-War &amp; grime percussion stems · 4,606 onsets · 9 Ghostty shaders</div>
+          <audio controls preload="metadata" src="audio/partch-jam-riot.mp3"></audio>
+        </div>
+      </article>
+
+      <article id="partch-jam-curve" class="track">
+        <div class="shot-wrap">
+          <img src="../assets/screenshots/partch-jam-curve.png" alt="Harry Partch x Jam City — The Curve" />
+          <span class="pill">81/80 COMMA REPRISE · 2:05 EXCERPT</span>
+        </div>
+        <div class="body">
+          <div class="fusion">Harry Partch × Jam City — "Tone Diamonds from the Hobo Hats" Mvt. II</div>
+          <h2>The Curve (Kind Woman / Rate Your Driver)</h2>
+          <p class="desc">
+            A vast, rain-streaked shop-window 11-limit R&amp;B bloom interleaving gig-economy courier alerts with 1940s hobo-code fence glyphs — blowing out into an 11/8 climax, hard-cutting to a stark 16/11 receipt void, then returning +21.4¢ higher.
+          </p>
+          <div class="specs">77 → 132 (×12/7) BPM · 13-ch SC3 · 6.8s shop-window hall · 9 Ghostty shaders</div>
+          <audio controls preload="metadata" src="audio/partch-jam-curve.mp3"></audio>
+        </div>
+      </article>
+
+      <article id="stockhausen-basie-whirlybird" class="track">
+        <div class="shot-wrap">
+          <img src="../assets/screenshots/stockhausen-basie-helicopters.png" alt="Stockhausen x Count Basie — Whirly Bird" />
+          <span class="pill">BINAURAL 3D · HELICOPTERS × SWING · 2:15</span>
+        </div>
+        <div class="body">
+          <div class="fusion">Karlheinz Stockhausen × Count Basie — Mvt. I</div>
+          <h2>Whirly Bird: Fission (Binaural)</h2>
+          <p class="desc">
+            Helikopter-Streichquartett spatialized binaural rotor wash and brass Doppler glissandi colliding head-on with full Count Basie big-band swing charts. Put headphones on for the overhead chopper trajectories.
+          </p>
+          <div class="specs">Binaural 24-bit / 48 kHz SC3 spatial mix · rotor-wash Ghostty GLSL vortex</div>
+          <audio controls preload="metadata" src="audio/stockhausen-basie-whirlybird.mp3"></audio>
+        </div>
+      </article>
+
+      <article id="mahler-stott-long-ascent" class="track">
+        <div class="shot-wrap">
+          <img src="../assets/screenshots/mahler-stott-ascent.png" alt="Mahler x Andy Stott — The Long Ascent (Array 8 Ring Closed)" />
+          <span class="pill">69-MIN SYMPHONY · MVT. III CLIMAX · 2:45</span>
+        </div>
+        <div class="body">
+          <div class="fusion">Gustav Mahler × Andy Stott — "Symphony of a Thousand Subwoofers" Mvt. III</div>
+          <h2>The Long Ascent (The Thousand)</h2>
+          <p class="desc">
+            Ten horns bells-up, SATB chorus, and 32-foot pipe organ varispeed-climbing from C minor to E-flat major into four hammer blows backed by 64 detuned sine voices — sidechaining the entire symphony orchestra under a 30 Hz sub swell.
+          </p>
+          <div class="specs">3 movements (~69 min total) · v3/v4 SC3 masters · 24 Ghostty GLSL shaders</div>
+          <audio controls preload="metadata" src="audio/mahler-stott-long-ascent.mp3"></audio>
+          <div class="actions">
+            <a class="btn" href="../mahler-stott/" style="border-color: #ff8a2b; color: #ff8a2b; background: rgba(255, 138, 43, 0.12);">▶ Watch Live 3-Mvt WebGL2 Stage</a>
+            <a class="btn sec" href="../mahler-stott/#mvt3">Jump to Mvt. III →</a>
+          </div>
+        </div>
+      </article>
+
+      <article id="reich-ellington-a-trains" class="track">
+        <div class="shot-wrap">
+          <img src="../assets/screenshots/reich-ellington-trains.png" alt="Steve Reich x Duke Ellington — Take the Different A Trains" />
+          <span class="pill">PHASING BIG BAND · 2:10 EXCERPT</span>
+        </div>
+        <div class="body">
+          <div class="fusion">Steve Reich × Duke Ellington — Mvt. I</div>
+          <h2>Take the Different A Trains</h2>
+          <p class="desc">
+            Sixteen-voice Ellington big-band brass &amp; saxophone voicings locked into Reichian tape-phase propulsion and rhythmic rail-click counterpoint across three full movements.
+          </p>
+          <div class="specs">3 movements · 16 voices · 24-bit / 48 kHz SC3 stereo master</div>
+          <audio controls preload="metadata" src="audio/reich-ellington-a-trains.mp3"></audio>
+        </div>
+      </article>
+    </main>
+  </div>
+</body>
+</html>
