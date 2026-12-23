@@ -468,7 +468,7 @@ void main() {
         const singleUnwarpedSample =
           texCalls.length === 1 && texCalls[0][1].trim() === 'uv';
         const isStdMix =
-          /fragColor\s*=\s*vec4\(\s*mix\(\s*(?:effect|col|clamp\(\s*col\s*,\s*0\.0\s*,\s*1\.0\s*\))\s*,\s*term\.rgb\s*,\s*m\s*\)\s*,\s*1\.0\s*\)/.test(src);
+          /fragColor\s*=\s*vec4\(\s*mix\(\s*(?:effect|col|c|bg|clamp\(\s*(?:col|c|effect|bg)\s*,\s*0\.0\s*,\s*1\.0\s*\))\s*,\s*term\.rgb\s*,\s*m\s*\)\s*,\s*1\.0\s*\)/.test(src);
         this.shaderSupportsSplitBg.set(key, singleUnwarpedSample && isStdMix);
         count++;
       }
@@ -1009,7 +1009,7 @@ export async function bootStage(MOVEMENTS) {
     for (const btn of hudMvtBtns) {
       btn.classList.toggle('active', btn.dataset.hudMvt === mvtId);
     }
-    startBtn.textContent = `▶ Begin Movement ${meta.roman}`;
+    startBtn.textContent = MOVEMENTS.length === 1 ? '▶ Begin Performance' : `▶ Begin Movement ${meta.roman}`;
   };
 
   const renderJumpButtons = (jumps) => {
