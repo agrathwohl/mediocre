@@ -144,8 +144,24 @@ export function assembleAbcNotation(structured, options = {}) {
     }
   }
 
-  // Check if any drummap entries exist in midiExtensions
-  const hasDrumMap = structured.midiExtensions?.some(ext => ext.type === 'drummap') ?? false;
+  // Check if any drummap entries exist in midiExtensions; if a prescribed drumMapTable
+  // was supplied and the score has a perc voice, emit all missing prescribed entries
+  // into the Segment 1 header so later segments can never hit unmapped GM percussion pitches.
+  const emittedDrumNotes = new Set(
+    (structured.midiExtensions || [])
+      .filter(ext => ext.type === 'drummap')
+      .map(ext => ext.note)
+  );
+  const hasPercVoice = structured.voices?.some(v => v.clef === 'perc') ?? false;
+  if (hasPercVoice && Array.isArray(options.drumMapTable) && options.drumMapTable.length > 0) {
+    for (const m of options.drumMapTable) {
+      if (!emittedDrumNotes.has(m.abcNote)) {
+        lines.push(`%%MIDI drummap ${m.abcNote} ${m.gm}`);
+        emittedDrumNotes.add(m.abcNote);
+      }
+    }
+  }
+  const hasDrumMap = emittedDrumNotes.size > 0;
 
   // Voices
   for (const voice of structured.voices) {
@@ -192,11 +208,11 @@ export function assembleAbcNotation(structured, options = {}) {
  * @param {Array<{gm: number, name: string, role: string}>} drumKit
  * @returns {Array<{abcNote: string, gm: number, name: string, role: string}>}
  */
-function buildDrumMapTable(drumKit) {
+export function buildDrumMapTable(drumKit) {
   // ABC note letters assigned in priority order: foundation → timekeeping → accent → color
   const abcNotes = ['C', 'D', 'E', 'F', 'G', 'A', 'B', 'c', 'd', 'e', 'f', 'g', 'a', 'b'];
   const rolePriority = { foundation: 0, timekeeping: 1, accent: 2, color: 3, ethnic: 4, novelty: 5 };
-  const sorted = [...drumKit].sort((a, b) => (rolePriority[a.role] || 5) - (rolePriority[b.role] || 5));
+  const sorted = [...drumKit].sort((a, b) => (rolePriority[a.role] ?? 5) - (rolePriority[b.role] ?? 5));
   const mappings = [];
   for (let i = 0; i < sorted.length && i < abcNotes.length; i++) {
     mappings.push({
@@ -597,43 +613,117 @@ function formatSegmentPlan(plan) {
 Voices, in this order and with these ids, in every segment:
 ${plan.voices.map((v) => `  [V:${v.id}] ${v.name} (clef=${v.clef}) — ${v.role}`).join('\n')}
 Segments:
-${plan.segments.map((s, i) => `  ${i + 1}. ${s.name} — ${s.bars} bars, starts at Q:${s.tempo}\n     ${s.brief}`).join('\n')}`;
+${plan.segments.map((s, i) => {
+  const mStr = s.meter ? ` M:${s.meter}` : '';
+  const kStr = s.key ? ` K:${s.key}` : '';
+  return `  ${i + 1}. ${s.name} — ${s.bars} bars,${mStr}${kStr} Q:${s.tempo}\n     ${s.brief}`;
+}).join('\n')}`;
+}
+
+/**
+ * Prepend inline ABC field changes (`[M:...]`, `[L:...]`, `[K:...]`, `[Q:...]`)
+ * onto the first musical line of a voice block when not already present.
+ */
+function prependInlineFields(notesText, { meter, unitNoteLength, key, tempo }) {
+  const tokens = [];
+  if (meter && !/\[M:|^\s*M:/m.test(notesText)) {
+    tokens.push(`[M:${meter}]`);
+    if (unitNoteLength && !/\[L:|^\s*L:/m.test(notesText)) {
+      tokens.push(`[L:${unitNoteLength}]`);
+    }
+  }
+  if (key && !/\[K:|^\s*K:/m.test(notesText)) tokens.push(`[K:${key}]`);
+  if (tempo && !/\[Q:|^\s*Q:/m.test(notesText)) tokens.push(`[Q:${tempo}]`);
+  if (tokens.length === 0) return notesText;
+
+  const prefix = tokens.join('') + ' ';
+  const lines = notesText.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (trimmed && !trimmed.startsWith('%') && !/^[A-Za-z]:/.test(trimmed)) {
+      lines[i] = prefix + lines[i];
+      return lines.join('\n');
+    }
+  }
+  return prefix + notesText;
+}
+
+/**
+ * Build a deterministic pure-rest segment block for TACET / silence timeline spans
+ * so silence never wastes an LLM call or drifts off the picture grid.
+ */
+export function buildTacetSegment({ segNum, segName, voices, bars, meter = '4/4', unitNoteLength = '1/8', key = null, tempo = null, prevMeter = null, prevKey = null, prevTempo = null }) {
+  const restBar = computeRestBar(meter, unitNoteLength);
+  const lines = [`% SEGMENT ${segNum}: ${segName}`];
+  const meterChanged = Boolean(meter && meter !== prevMeter);
+  const keyChanged = Boolean(key && key !== prevKey);
+  const tempoChanged = Boolean(tempo && tempo !== prevTempo);
+  voices.forEach((voice, idx) => {
+    lines.push(`[V:${voice.id}]`);
+    const barLines = Array.from({ length: bars }, () => `${restBar} |`).join('\n');
+    const injected = prependInlineFields(barLines, {
+      meter: meterChanged ? meter : null,
+      unitNoteLength: meterChanged ? unitNoteLength : null,
+      key: (keyChanged && voice.clef !== 'perc') ? key : null,
+      tempo: (tempoChanged && idx === 0) ? tempo : null,
+    });
+    lines.push(injected);
+  });
+  return lines.join('\n');
 }
 
 // Object mode: one structured segment as ABC. Segment 1 carries the headers, global directives and voice declarations.
-export function assembleSegment(output, { segNum, segName, withHeader, allowedDrumNumbers, hasHeaderDrumMap = false }) {
+export function assembleSegment(output, {
+  segNum,
+  segName,
+  withHeader,
+  allowedDrumNumbers,
+  drumMapTable = null,
+  hasHeaderDrumMap = false,
+  segmentChanges = null,
+}) {
   const marker = `% SEGMENT ${segNum}: ${segName}`;
   if (segNum === 1) {
-    const abc = assembleAbcNotation(output, { allowedDrumNumbers });
+    const abc = assembleAbcNotation(output, { allowedDrumNumbers, drumMapTable });
     const at = abc.search(/^\[V:/m);
     const marked = at === -1 ? `${abc}\n${marker}` : `${abc.slice(0, at)}${marker}\n${abc.slice(at)}`;
     return withHeader ? marked : marked.slice(marked.indexOf(marker));
   }
   const hasDrumMap = hasHeaderDrumMap || (output.midiExtensions?.some(ext => ext.type === 'drummap') ?? false);
   const lines = [marker];
-  for (const voice of output.voices) {
+  output.voices.forEach((voice, idx) => {
     lines.push(`[V:${voice.id}]`);
     if (voice.clef !== 'perc' && voice.midiProgram !== undefined) {
       lines.push(`%%MIDI program ${voice.midiProgram}`);
     }
     for (const dir of voice.forkDirectives || []) lines.push(`%%${dir}`);
+    let formattedNotes;
     if (voice.clef === 'perc' && !hasDrumMap) {
-      const restBar = computeRestBar(output.meter || '4/4', output.defaultNoteLength || '1/8');
+      const restBar = computeRestBar(segmentChanges?.meter || output.meter || '4/4', segmentChanges?.unitNoteLength || output.defaultNoteLength || '1/8');
       if (Array.isArray(voice.notes)) {
-        lines.push(voice.notes.map(() => `${restBar} |`).join('\n'));
+        formattedNotes = voice.notes.map(() => `${restBar} |`).join('\n');
       } else {
         const barCount = Math.max(1, (String(voice.notes || '').match(/\|/g) || []).length + 1);
-        lines.push(Array(barCount).fill(`${restBar} |`).join('\n'));
+        formattedNotes = Array(barCount).fill(`${restBar} |`).join('\n');
       }
     } else {
-      lines.push(formatVoiceNotes(voice.notes));
+      formattedNotes = formatVoiceNotes(voice.notes);
     }
+    if (segmentChanges) {
+      formattedNotes = prependInlineFields(formattedNotes, {
+        meter: segmentChanges.meterChanged ? segmentChanges.meter : null,
+        unitNoteLength: segmentChanges.meterChanged ? segmentChanges.unitNoteLength : null,
+        key: (segmentChanges.keyChanged && voice.clef !== 'perc') ? segmentChanges.key : null,
+        tempo: (segmentChanges.tempoChanged && idx === 0) ? segmentChanges.tempo : null,
+      });
+    }
+    lines.push(formattedNotes);
     for (const w of voice.lyrics || []) lines.push(`w:${w}`);
-  }
+  });
   return lines.join('\n');
 }
 
-async function callSegmentModel({ label, system, messages, objectMode, drumMapTable, allowedDrumNumbers, segNum, segName, withHeader, header = '' }) {
+async function callSegmentModel({ label, system, messages, objectMode, drumMapTable, allowedDrumNumbers, segNum, segName, withHeader, header = '', segmentChanges = null }) {
   if (objectMode) {
     const agent = createCompositionAgent({ drumMapTable });
     let streamError = null; // the SDK hides the model's error behind "No output generated"
@@ -641,7 +731,7 @@ async function callSegmentModel({ label, system, messages, objectMode, drumMapTa
     let output;
     try { output = await objectStream.output; } catch (err) { throw streamError || err; }
     const hasHeaderDrumMap = (drumMapTable?.length > 0) || /%%MIDI\s+drummap\b/.test(header || '');
-    return assembleSegment(output, { segNum, segName, withHeader, allowedDrumNumbers, hasHeaderDrumMap });
+    return assembleSegment(output, { segNum, segName, withHeader, allowedDrumNumbers, drumMapTable, hasHeaderDrumMap, segmentChanges });
   }
   const anthropic = getAnthropic();
   const startedAt = Date.now();
@@ -722,24 +812,25 @@ Output the corrected segment ${segNum} in full, in the same format.`;
 function composeTask(plan, k, objectMode) {
   const seg = plan.segments[k - 1];
   const n = plan.segments.length;
-  const count = `exactly ${seg.bars} bars in every voice (a multi-bar rest Zn counts as n bars)`;
+  const segMeter = seg.meter || plan.meter;
+  const segKey = seg.key || plan.key;
+  const count = `exactly ${seg.bars} bars in every voice in meter M:${segMeter} (a multi-bar rest Zn counts as n bars)`;
   if (objectMode) {
     return `## YOUR TASK: SEGMENT ${k} OF ${n} — "${seg.name}"
 Fill the structured output with segment ${k} only: the plan's voices in the plan's order with the plan's ids, each with ${count}.
 ${k === 1
-    ? `Use title "${plan.title}", meter ${plan.meter}, default note length ${plan.unitNoteLength}, key ${plan.key}, tempo ${seg.tempo}. Global directives (drummap etc.) go in midiExtensions.`
-    : `Header fields and midiExtensions are ignored after segment 1 (fill them with the plan values); settings from earlier segments stay in force. New per-voice directives go in forkDirectives. If the tempo changes to ${seg.tempo}, start the first voice's first measure with [Q:${seg.tempo}].`}
+    ? `Use title "${plan.title}", meter ${segMeter}, default note length ${plan.unitNoteLength}, key ${segKey}, tempo ${seg.tempo}. Global directives (drummap etc.) go in midiExtensions.`
+    : `Segment ${k} runs in M:${segMeter}, K:${segKey}, Q:${seg.tempo} (fill meter/key/tempo with these values — inline [M:]/[K:]/[Q:] transitions from earlier segments are injected automatically on assembly, and earlier voice headers/drummaps stay in force). Continue voice-leading, motifs, and dynamics naturally from the end of segment ${k - 1}.`}
 Do not call validate_abc: the code checks each segment against the score so far.`;
   }
   return `## YOUR TASK: SEGMENT ${k} OF ${n} — "${seg.name}"
 Write ONLY segment ${k}, with ${count}. Output, in this order:
 ${k === 1
-    ? `1. The headers X:1, T:${plan.title}, M:${plan.meter}, L:${plan.unitNoteLength}, Q:${seg.tempo}, K:${plan.key} (and %%score if you group voices).
+    ? `1. The headers X:1, T:${plan.title}, M:${segMeter}, L:${plan.unitNoteLength}, Q:${seg.tempo}, K:${segKey} (and %%score if you group voices).
 2. The line: % SEGMENT 1: ${seg.name}
 3. For each voice, in the plan's order: its [V:id name="..." clef=...] line, its %%MIDI program line (the percussion voice gets %%MIDI channel 10 and its %%MIDI drummap lines), then its ${seg.bars} bars.`
     : `1. The line: % SEGMENT ${k}: ${seg.name}
-2. For each voice, in the plan's order: a bare [V:id] line, then its ${seg.bars} bars. Do not repeat headers, voice names, programs or drummaps; they stay in force from earlier segments. Add %% directives only where something changes.
-If the tempo changes to ${seg.tempo}, start the first voice's first bar with [Q:${seg.tempo}].`}
+2. For each voice, in the plan's order: a bare [V:id] line, then its ${seg.bars} bars in M:${segMeter}, K:${segKey}, Q:${seg.tempo}. Do not repeat headers, voice names, programs or drummaps; they stay in force from earlier segments.`}
 Continue ties, phrases and dynamics from the score so far, and end where the next segment can pick up.
 NO blank lines. Output only ABC: no fences, no commentary.`;
 }
@@ -775,6 +866,7 @@ export async function generateMusicWithAgent(options) {
     userInstructions = '',
     segmentPlan = null,
     resumeAbc = null,
+    onSegmentComplete = null,
   } = options;
   if (!segmentPlan) throw new Error('generateMusicWithAgent needs options.segmentPlan from planSegments()');
 
@@ -840,7 +932,44 @@ ${formatSegmentPlan(segmentPlan)}`;
   try {
     for (let k = segments.length + 1; k <= total; k++) {
       const seg = segmentPlan.segments[k - 1];
-      console.log(`\n✍️ Composing segment ${k}/${total}: ${seg.name} (${seg.bars} bars)`);
+      const prevSeg = k > 1 ? segmentPlan.segments[k - 2] : null;
+      const prevMeter = prevSeg ? (prevSeg.meter || segmentPlan.meter) : segmentPlan.meter;
+      const prevKey = prevSeg ? (prevSeg.key || segmentPlan.key) : segmentPlan.key;
+      const prevTempo = prevSeg ? prevSeg.tempo : seg.tempo;
+      const segMeter = seg.meter || segmentPlan.meter;
+      const segKey = seg.key || segmentPlan.key;
+      const segTempo = seg.tempo;
+      const segmentChanges = k > 1 ? {
+        meter: segMeter,
+        unitNoteLength: segmentPlan.unitNoteLength || '1/8',
+        key: segKey,
+        tempo: segTempo,
+        meterChanged: segMeter !== prevMeter,
+        keyChanged: segKey !== prevKey,
+        tempoChanged: segTempo !== prevTempo,
+      } : null;
+
+      if (seg.isTacet && k > 1) {
+        console.log(`\n🤫 Segment ${k}/${total}: ${seg.name} (${seg.bars} bars TACET — deterministic silence)`);
+        const tacetText = buildTacetSegment({
+          segNum: k,
+          segName: seg.name,
+          voices: segmentPlan.voices,
+          bars: seg.bars,
+          meter: segMeter,
+          unitNoteLength: segmentPlan.unitNoteLength || '1/8',
+          key: segKey,
+          tempo: segTempo,
+          prevMeter,
+          prevKey,
+          prevTempo,
+        });
+        segments.push({ name: seg.name, text: tacetText });
+        if (onSegmentComplete) await onSegmentComplete(cleanAbcNotation(joinSegments(header, segments)), k, total);
+        continue;
+      }
+
+      console.log(`\n✍️ Composing segment ${k}/${total}: ${seg.name} (${seg.bars} bars, M:${segMeter}, K:${segKey}, Q:${segTempo})`);
       const compose = () => writeSegment({
         label: `CompositionAgent[segment ${k}/${total}]`,
         system,
@@ -861,6 +990,7 @@ ${formatSegmentPlan(segmentPlan)}`;
         segName: seg.name,
         withHeader: k === 1,
         expectBars: seg.bars,
+        segmentChanges,
       });
       let result;
       for (let attempt = 0; ; attempt++) {
@@ -872,6 +1002,7 @@ ${formatSegmentPlan(segmentPlan)}`;
       }
       header = result.header;
       segments.push({ name: seg.name, text: result.text });
+      if (onSegmentComplete) await onSegmentComplete(cleanAbcNotation(joinSegments(header, segments)), k, total);
     }
     console.log(`✅ Composition generated: ${segmentPlan.title} (${total} segments)`);
     return cleanAbcNotation(joinSegments(header, segments));
@@ -909,6 +1040,8 @@ export async function modifyMusicWithAgent(options) {
     drumPrescription = null,
     userInstructions = '',
     customSystemPrompt = null,
+    lockBars = false,
+    segmentBriefs = null,
   } = options;
 
   // Build drum constraints from drum arranger's selection
@@ -941,18 +1074,26 @@ ${qaFeedback.recommendations?.filter(r => r.priority === 'medium').map(r => `- [
   try {
     for (const k of targets) {
       const seg = segments[k - 1];
+      const segMeta = Array.isArray(segmentBriefs) ? segmentBriefs[k - 1] : null;
+      if (segMeta?.isTacet) {
+        console.log(`\n🤫 Skipping TACET segment ${k}/${segments.length}: ${seg.name} (deterministic silence preserved)`);
+        continue;
+      }
       const counts = barCounts(header, seg.text);
       const bars = Math.max(0, ...counts.values());
       const maxBars = Math.max(bars, Math.floor((SEGMENT_VOICE_BARS * MAX_SEGMENT_GROWTH) / Math.max(1, counts.size)));
       const voiceLines = k === 1
         ? 'its full [V:id name=... clef=...] line and its %%MIDI program/channel/drummap lines'
         : 'a bare [V:id] line';
+      const segTimelineBlock = segMeta?.brief
+        ? `\n## AUTHORITATIVE TIMELINE & BAR/BEAT OFFSETS FOR SEGMENT ${k} (${segMeta.startSec.toFixed(2)}s → ${segMeta.endSec.toFixed(2)}s, ${segMeta.bars}b ${segMeta.meter} K:${segMeta.key} Q:${segMeta.tempo})\n${segMeta.brief}\n`
+        : '';
       const task = objectMode
-        ? `Fill the structured output with the new segment ${k} only: the same voices with the same ids in the same order, every voice with the same number of measures (at most ${maxBars}). Header fields and midiExtensions are ignored; settings from earlier segments stay in force. Do not call validate_abc.`
+        ? `Fill the structured output with the new segment ${k} only: the same voices with the same ids in the same order, every voice with ${lockBars ? `EXACTLY ${bars} measures (DO NOT add or drop bars — picture timing is locked)` : `the same number of measures (at most ${maxBars})`}. Keep every inline [M:]/[L:]/[K:]/[Q:] marker intact on bar 1 if present in the existing segment. Header fields and midiExtensions are ignored; settings from earlier segments stay in force. Do not call validate_abc.`
         : `Output ONLY the new segment ${k}:
 1. The line: % SEGMENT ${k}: ${seg.name}
 2. Every voice of this segment, in the same order: ${voiceLines}, then its bars.
-- Every voice must have the same number of bars (a multi-bar rest Zn counts as n bars). You may change the number of bars if the directive needs it, up to ${maxBars}.
+- Every voice must have ${lockBars ? `EXACTLY ${bars} bars (DO NOT change the bar count — picture timing is locked)` : `the same number of bars (a multi-bar rest Zn counts as n bars). You may change the number of bars if the directive needs it, up to ${maxBars}`}.
 - NO blank lines. Output only ABC: no fences, no commentary.`;
       console.log(`\n✍️ Rewriting segment ${k}/${segments.length}: ${seg.name} (${bars} bars × ${counts.size} voices)`);
       const result = await writeSegment({
@@ -969,7 +1110,7 @@ ${qaSection}`,
           segments,
           cacheThrough: k - 1,
           tail: `## YOUR TASK: REWRITE SEGMENT ${k} OF ${segments.length} — "${seg.name}" (now ${bars} bars × ${counts.size} voices)
-Apply the directive to this segment only. Keep everything the directive does not ask you to change. The segment must still join the segments before and after it.
+${segTimelineBlock}Apply the directive to this segment only. Keep everything the directive does not ask you to change. The segment must still join the segments before and after it.
 ${task}`,
         }),
         objectMode,
@@ -980,7 +1121,8 @@ ${task}`,
         segNum: k,
         segName: seg.name,
         withHeader: false,
-        maxBars,
+        expectBars: lockBars ? bars : null,
+        maxBars: lockBars ? bars : maxBars,
       });
       segments[k - 1] = { name: seg.name, text: result.text };
     }

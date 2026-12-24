@@ -599,6 +599,13 @@ export async function playChoreography(options) {
     process.exit(1);
   });
 
+  const getOsdMeta = () => ({
+    title: choreographyData.metadata?.title || choreographyData.metadata?.name || path.basename(audio, path.extname(audio)),
+    duration: audioAnalysis.duration,
+    bpm: choreographyData.metadata?.bpm,
+    cueLabel: ghosttyController?.getActiveLabel?.() || null,
+  });
+
   const performSeek = (deltaSeconds) => {
     if (shuttingDown || !deltaSeconds) return;
     const currentElapsed = (Date.now() - startTime) / 1000;
@@ -615,7 +622,7 @@ export async function playChoreography(options) {
     ghosttyController?.seek(target);
 
     const { amplitude } = getAudioDataAt(target);
-    renderManager.render(state.objects, amplitude, target, osd);
+    renderManager.render(state.objects, amplitude, target, osd, null, osd ? getOsdMeta() : null);
 
     // Re-lock visual clock to mpv's authoritative audio head once seek settles
     if (seekSyncTimer) clearTimeout(seekSyncTimer);
@@ -681,7 +688,7 @@ export async function playChoreography(options) {
     const state = choreographyManager.update(deltaTime, { amplitude, velocity });
 
     // Render frame
-    renderManager.render(state.objects, amplitude, elapsed, osd);
+    renderManager.render(state.objects, amplitude, elapsed, osd, null, osd ? getOsdMeta() : null);
 
     // Pace next frame
     const renderMs = Date.now() - now;

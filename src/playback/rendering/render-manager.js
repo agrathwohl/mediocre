@@ -35,7 +35,7 @@ import { BackgroundManager } from '../../utils/background-manager.js';
 export const DEFAULT_RENDER_CONFIG = {
   usePatterns: true,
   showStatusBar: false,
-  statusBarHeight: 4,
+  statusBarHeight: 1,
   doubleBuffer: true
 };
 
@@ -130,7 +130,7 @@ export class RenderManager {
    * @param {boolean} [showOSD=false] - Whether to show status bar
    * @param {Object} [backgroundRender] - Background render info
    */
-  render(objects, amplitude, elapsed, showOSD = false, backgroundRender = null) {
+  render(objects, amplitude, elapsed, showOSD = false, backgroundRender = null, osdMeta = null) {
     // Update dimensions
     this.updateDimensions();
     
@@ -152,6 +152,7 @@ export class RenderManager {
     this.clearBuffers(bgColor);
     
     // Render objects
+    const maxHeight = showOSD ? Math.max(1, this.height - this.config.statusBarHeight) : this.height;
     if (objects && objects.length > 0) {
       this.objectRenderer.renderObjects(
         objects,
@@ -160,13 +161,12 @@ export class RenderManager {
         amplitude,
         elapsed,
         this.width,
-        showOSD ? this.height - this.config.statusBarHeight : this.height
+        maxHeight
       );
     }
     
     // Build output anchored at terminal home (0,0) with synchronized update framing (zero tear in Ghostty)
     let output = ANSI_CODES.syncStart + ANSI_CODES.home + bgColor;
-    const maxHeight = showOSD ? this.height - this.config.statusBarHeight : this.height;
     
     for (let y = 0; y < maxHeight; y++) {
       let line = "";
@@ -204,10 +204,14 @@ export class RenderManager {
       if (y < maxHeight - 1) output += "\n";
     }
     
-    // Add status bar if enabled
+    // Pin single-line HUD strictly to the bottom row (zero trailing newline -> zero terminal scroll!)
     if (showOSD) {
-      output += ANSI_CODES.reset + "\n";
-      output += this.statusRenderer.renderStatusBar(amplitude, elapsed, { width: this.width });
+      output += ANSI_CODES.reset + `\x1B[${this.height};1H`;
+      output += this.statusRenderer.renderStatusBar(amplitude, elapsed, {
+        width: this.width,
+        objectCount: objects ? objects.length : 0,
+        ...(osdMeta || {}),
+      });
     } else {
       output += ANSI_CODES.reset;
     }

@@ -20,7 +20,7 @@ import { addMidiExpression } from '../workers/midi-expression.js';
 import { writeFailure } from '../shared/utils.js';
 import { enhanceDrums } from '../workers/drum-specialist.js';
 import { validateAbcNotation } from '../../utils/claude.js';
-import { analyzeAbcMidi, formatMidiReport } from '../../utils/midi-verifier.js';
+import { analyzeAbcMidi, formatMidiReport, verifyCueTiming } from '../../utils/midi-verifier.js';
 import fs from 'fs/promises';
 import path from 'path';
 import { buildSessionData } from '../../control/session-persistence.js';
@@ -146,6 +146,7 @@ export async function orchestratorAgent(options) {
     abc2midiWarnings = [],  // Timing warnings from last iteration's validation
     abc2midiErrors = [],    // Hard errors from last iteration's validation
     userInstructions = '',
+    cueContext = null,
   } = options;
 
   // Check if we've hit max iterations
@@ -190,8 +191,12 @@ ${priorSession.iterations.map(iter =>
     ? `\n## ⚠️ HARD REQUIREMENTS — ABSOLUTE NON-NEGOTIABLE\nThese user requirements MUST be preserved in every iteration. Any directive you issue MUST explicitly remind the composition agent to maintain these requirements:\n${userInstructions}\nBefore declaring "done", verify the composition fully complies with every requirement above.\n`
     : '';
 
+  const cueContextBlock = cueContext
+    ? `\n## ⏱️ TIMELINE CUE TIMING LOCK (${cueContext.cueName || cueContext.cueId || 'cue'})\n- Target compiled MIDI duration: **${Number(cueContext.targetDurationSec).toFixed(2)}s ± ${Number(cueContext.toleranceSec ?? 1.0).toFixed(2)}s** (profile: ${cueContext.profile || 'underscore'}).\n- Do NOT expand this cue toward concert length (120s+); exact picture timing overrides concert-length guidelines.\n- NEVER instruct midi-expression or composition to add %%ENSEMBLE voice >0 or %%PNEUMA humanize/drift/rubato — inter-track alignment must stay >= 96%.\n- NEVER ask composition to add music to segments marked TACET.\n${cueContext.timelineManifest ? `\n${cueContext.timelineManifest}\n` : ''}`
+    : '';
+
   const prompt = `You are the orchestrator for a music composition post-processing pipeline.
-${complaintBlock}${instructionsBlock}${ADVENTUROUSNESS_MANDATE}
+${complaintBlock}${instructionsBlock}${cueContextBlock}${ADVENTUROUSNESS_MANDATE}
 ## YOUR ROLE
 You synthesize QA feedback, musical history context, and work history to decide what to do next.
 You can invoke:
@@ -354,6 +359,7 @@ ${iteration >= maxIterations - 1 ? `
       currentAbc,
       abc2midiErrors,
       qaFeedback: qaFeedback ?? qaResult?.recommendations ?? null,
+      cueTimingCheck: cueContext ? verifyCueTiming(midiMetrics, cueContext) : null,
     });
 
   } catch (error) {
@@ -367,7 +373,7 @@ ${iteration >= maxIterations - 1 ? `
  * hard abc2midi errors nor high-priority duration issues can be bypassed
  * (including when the LLM attempts to declare action: "done").
  */
-export function applyOrchestratorGates(decision, { currentAbc, abc2midiErrors = [], qaFeedback = null }) {
+export function applyOrchestratorGates(decision, { currentAbc, abc2midiErrors = [], qaFeedback = null, cueTimingCheck = null }) {
   const result = { ...decision };
 
   // Programmatic error gate — if abc2midi hard errors persist, force composition agent
@@ -379,6 +385,16 @@ export function applyOrchestratorGates(decision, { currentAbc, abc2midiErrors = 
     result.directive = `Fix ${abc2midiErrors.length} abc2midi hard error(s) that are causing corrupted/truncated MIDI output. Errors: ${abc2midiErrors.slice(0, 10).join('; ')}`;
     result.segments = segmentsForErrors(currentAbc, abc2midiErrors);
     result.expectedImprovement = 'Eliminate abc2midi errors so MIDI output is valid and complete';
+  }
+
+  // Programmatic timeline cue-timing gate — enforce exact picture duration & zero inter-track drift
+  if (cueTimingCheck && !cueTimingCheck.passed && (result.action !== 'invoke' || result.agent !== 'composition')) {
+    console.log(`⏱️  Cue timing gate override: forcing composition agent (${cueTimingCheck.issues.join('; ')})`);
+    result.action = 'invoke';
+    result.agent = 'composition';
+    result.directive = `Fix cue timing lock failure: ${cueTimingCheck.issues.join('. ')}. Keep exact planned bar counts and tempo (Q:) and remove any %%ENSEMBLE voice >0 or %%PNEUMA timing-drift directives.`;
+    result.segments = [];
+    result.expectedImprovement = `Lock compiled MIDI duration to ${cueTimingCheck.targetDurationSec}s with >= 96% inter-track alignment`;
   }
 
   // Programmatic composition completeness gate — if QA has outstanding high-priority
@@ -424,6 +440,7 @@ export async function orchestratorAgentEnhance(options) {
     abc2midiWarnings = [],
     abc2midiErrors = [],
     userInstructions = '',
+    cueContext = null,
   } = options;
 
   if (iteration >= maxIterations) {
@@ -570,6 +587,7 @@ This is the first iteration. Read the composition with read_abc_file first, then
       currentAbc,
       abc2midiErrors,
       qaFeedback: qaFeedback ?? qaResult?.recommendations ?? null,
+      cueTimingCheck: cueContext ? verifyCueTiming(midiMetrics, cueContext) : null,
     });
 
   } catch (error) {
@@ -696,6 +714,7 @@ export async function orchestratePostProcessing(options) {
     enhance = false,
     objectMode = true,
     userInstructions = '',
+    cueContext = null,
   } = options;
 
   let maxIterations = configMaxIterations;
@@ -773,6 +792,7 @@ export async function orchestratePostProcessing(options) {
         abc2midiWarnings: lastAbc2midiWarnings,
         abc2midiErrors: lastAbc2midiErrors,
         userInstructions,
+        cueContext,
       });
 
       // Clear userComplaint after it's been consumed by the orchestrator
@@ -830,6 +850,8 @@ export async function orchestratePostProcessing(options) {
             objectMode,
             userInstructions,
             customSystemPrompt,
+            lockBars: Boolean(cueContext),
+            segmentBriefs: cueContext?.segmentBriefs || null,
           });
         } else if (decision.agent === 'ornamentation') {
           newAbc = await addOrnamentation({
@@ -901,6 +923,7 @@ export async function orchestratePostProcessing(options) {
         drumPrescription,
         userInstructions,
         customSystemPrompt,
+        cueContext,
       });
 
       // Calculate average score
@@ -995,8 +1018,10 @@ export async function orchestratePostProcessing(options) {
   }
 
   // ── POST-LOOP: Drum Specialist Pass ──
+  // Skip automatic drum-specialist overhaul on underscore timeline cues where sparse
+  // dialogue-aware brushes/percussion are intentionally restrained under narration.
   let drumSpecialistResult = null;
-  if (drumPrescription && (exitReason === 'done' || exitReason === 'max_iterations')) {
+  if (drumPrescription && cueContext?.profile !== 'underscore' && (exitReason === 'done' || exitReason === 'max_iterations')) {
     try {
       console.log('\n🥁 Running drum specialist pass...');
 
@@ -1014,6 +1039,7 @@ export async function orchestratePostProcessing(options) {
           drumPrescription,
           userInstructions,
           customSystemPrompt,
+          cueContext,
         });
       }
 
@@ -1036,6 +1062,7 @@ export async function orchestratePostProcessing(options) {
         drumPrescription,
         userInstructions,
         customSystemPrompt,
+        cueContext,
       });
 
       const baselineScores = Object.values(baselineQaResult.scores);

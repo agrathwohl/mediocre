@@ -26,6 +26,7 @@ import { generateAsciiArt, listAsciiArt, exportAsciiArt } from './commands/gener
 import { generateChoreographyNew } from './commands/generate-choreography-new.js';
 import { generateOnsets } from './commands/generate-onsets.js';
 import { playChoreography } from './commands/play-choreography.js';
+import { scoreTimeline } from './commands/score-timeline.js';
 import { enhanceComposition } from './commands/enhance-composition.js';
 import { complainCommand } from './commands/complain.js';
 import { generateTimidityConfig } from './commands/generate-timidity-config.js';
@@ -733,6 +734,65 @@ program
   });
 
 program
+  .command('score-timeline')
+  .description('Compose a time-locked score directly from a timeline.json, choreography.v1.1.json, or spotting-sheet.json')
+  .argument('<timelineFile>', 'Path to timeline.json, choreography.v1.1.json, or spotting-sheet.json')
+  .option('-g, --genre <value>', 'Music genre or hybrid genre (format: classical_x_modern)')
+  .option('-C, --classical <genre>', 'Classical/traditional genre component')
+  .option('-M, --modern <genre>', 'Modern genre component')
+  .option('-s, --style <value>', 'Style descriptor', 'cinematic')
+  .option('--instruments <list>', 'Comma-separated required instruments')
+  .option('--title <title>', 'Override score title')
+  .option('--profile <profile>', 'Scoring profile: underscore (narration-aware) or concert (auto-detected if omitted)')
+  .option('--mode <mode>', 'Output mode: continuous (default, one connected segmented ABC) or per-cue')
+  .option('--spotting-only', 'Generate spotting-sheet.json and spotting-sheet.md without composing music yet', false)
+  .option('--ai-spot', 'Use LLM spotting planner to group scenes into dramatic cues and tacet spans', false)
+  .option('--include-bonus', 'Include optional bonus section from timeline.json', false)
+  .option('--bpm <number>', 'Preferred default BPM for deterministic bar-grid solving')
+  .option('--cues <list>', 'Comma-separated cue numbers or IDs to score/re-roll in per-cue mode (e.g. 1,4,5)')
+  .option('--brief <file>', 'Path to markdown/text file with musical brief, motifs, or harmonic locks')
+  .option('--instructions <text>', 'Inline musical brief / hard compositional constraints')
+  .option('--max-iterations <n>', 'Max QA/orchestrator iterations over the score (0 = foundation only)', '1')
+  .option('--resume', 'Resume an interrupted continuous score from its _partial.abc checkpoint', false)
+  .option('--no-object', 'Use text output mode instead of structured object mode')
+  .option('--no-midi', 'Skip abc2midi conversion')
+  .option('--render-wav', 'Opt-in: render MIDI to WAV after ABC/MIDI completes (off by default)', false)
+  .option('--soundfont <sf2>', 'Optional specific .sf2 soundfont file when --render-wav is passed')
+  .option('-o, --output <directory>', 'Output directory', './output/scored-timeline')
+  .action(async (timelineFile, options) => {
+    try {
+      await scoreTimeline({
+        source: timelineFile,
+        genre: options.genre,
+        classical: options.classical,
+        modern: options.modern,
+        style: options.style,
+        instruments: options.instruments,
+        title: options.title,
+        profile: options.profile,
+        mode: options.mode,
+        spottingOnly: options.spottingOnly,
+        aiSpot: options.aiSpot,
+        includeBonus: options.includeBonus,
+        defaultBpm: options.bpm ? Number(options.bpm) : undefined,
+        cues: options.cues,
+        briefFile: options.brief,
+        instructions: options.instructions,
+        maxIterations: parseInt(options.maxIterations, 10),
+        resume: options.resume,
+        objectMode: options.object !== false,
+        midi: options.midi !== false,
+        renderWav: options.renderWav,
+        soundfont: options.soundfont,
+        output: options.output,
+      });
+    } catch (error) {
+      console.error('Error scoring timeline:', error.message);
+      process.exit(1);
+    }
+  });
+
+program
   .command('timidity-config')
   .description('Generate TiMidity config for an existing ABC file')
   .argument('<abcFile>', 'Path to ABC notation file')
@@ -927,6 +987,9 @@ program
   .option('-a, --abc <file>', 'ABC file to generate ASCII art for')
   .option('-c, --count <number>', 'Number of ASCII art shapes to generate', '8')
   .option('-s, --style <value>', 'Style hint for ASCII art generation')
+  .option('-b, --bible <file>', 'Path to a story/art/choreography Bible markdown file to guide shape design')
+  .option('--desc <file>', 'Alias for --bible: path to a description or Bible markdown file')
+  .option('--also-register <files...>', 'Additional ABC file paths (or basenames) to register the same unified shape library under')
   .option('-l, --list', 'List all ABC notations with saved ASCII art')
   .option('-e, --export <basename>', 'Export ASCII art for a specific ABC basename')
   .action(async (options) => {

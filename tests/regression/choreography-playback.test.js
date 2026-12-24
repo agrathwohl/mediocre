@@ -225,6 +225,42 @@ describe('Choreography playback & multi-agent generator regression fixes', () =>
     expect(written.endsWith(ANSI_CODES.syncEnd)).toBe(true);
   });
 
+  test('OSD renders as a single zero-wrap bottom-anchored row at every terminal width', () => {
+    const prevCols = process.stdout.columns;
+    const prevRows = process.stdout.rows;
+    const origWrite = process.stdout.write;
+    try {
+      for (const cols of [32, 48, 80, 112, 140, 180]) {
+        process.stdout.columns = cols;
+        process.stdout.rows = 40;
+        const rm = new RenderManager();
+        let written = '';
+        process.stdout.write = (chunk) => { written += String(chunk); return true; };
+        rm.render([], 0.65, 74.2, true, null, {
+          title: 'La Follia del Robot (Concerto Discotronico)',
+          duration: 137.14,
+          cueLabel: 'Bar 41 Blackout',
+        });
+        const bar = rm.statusRenderer.renderStatusBar(0.65, 74.2, {
+          width: cols,
+          title: 'La Follia del Robot (Concerto Discotronico)',
+          duration: 137.14,
+          cueLabel: 'Bar 41 Blackout',
+        });
+        const plain = bar.replace(/\x1B\[[0-9;?]*[A-Za-z]/g, '');
+        expect(bar).not.toContain('\n');
+        expect(plain).not.toContain('ENHANCED AUDIO VISUALIZATION');
+        expect(plain.length).toBe(cols);
+        expect(written).toContain('\x1B[40;1H');
+        expect(written.endsWith(ANSI_CODES.syncEnd)).toBe(true);
+      }
+    } finally {
+      process.stdout.write = origWrite;
+      process.stdout.columns = prevCols;
+      process.stdout.rows = prevRows;
+    }
+  });
+
   test('multi-agent generator removes prescriptive KEEP EVERY OBJECT MOVING rule and passes active windows to Agent 4b', () => {
     const src = fs.readFileSync('src/commands/generate-choreography-multi-agent.js', 'utf8');
     expect(src).not.toContain('KEEP EVERY OBJECT MOVING');

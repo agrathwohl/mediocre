@@ -172,6 +172,7 @@ export async function reviewCompositionWithAgent(options) {
     drumPrescription = null,
     userInstructions = '',
     customSystemPrompt = null,
+    cueContext = null,
   } = options;
 
   if (!abcFilePath && !abcNotation) {
@@ -206,6 +207,19 @@ Call validate_abc with the abcNotation above to check for technical errors first
 
   if (customSystemPrompt) {
     prompt += `\n\n## ADDITIONAL DIRECTIVE CONTEXT\nThe composition was generated with the following extended directive set. These directives are VALID and should be evaluated for quality of usage, not flagged as errors:\n${customSystemPrompt}`;
+  }
+
+  if (cueContext) {
+    const tol = cueContext.toleranceSec ?? 0.75;
+    const isUnderscore = cueContext.profile === 'underscore';
+    prompt += `\n\n## TIMELINE CUE SCORING CONTRACT (OVERRIDES DEFAULT 120s CONCERT DURATION FLOOR)
+This composition is a time-locked picture/timeline cue: "${cueContext.cueName || 'Cue'}" (${cueContext.cueId || ''}).
+- EXACT TARGET DURATION: ${Number(cueContext.targetDurationSec).toFixed(2)}s (tolerance: ±${tol}s).
+  - Do NOT apply the 120-second concert-piece floor. Score duration 9-10/10 when midiMetrics.durationSeconds is within ±${tol}s of ${Number(cueContext.targetDurationSec).toFixed(2)}s.
+  - If midiMetrics.durationSeconds deviates by more than ±${tol}s, flag a HIGH-priority 'duration' recommendation giving the exact adjustment needed.
+- STRICT SYNC: trackAlignmentRatio MUST be >= 0.96. Flag any cumulative %%ENSEMBLE voice >0 / %%PNEUMA humanize drift as a CRITICAL technical issue.
+- AUTHORITATIVE TIMESTAMPS: Judge all hit-point alignments, speech windows, and TACET spans against the AUTHORITATIVE COMPILED TIMELINE below (not approximate prose timestamps in the brief). Segments marked TACET MUST contain rests only — never recommend adding music to TACET segments.
+${isUnderscore ? `- UNDERSCORE PROFILE: This cue plays underneath spoken narration/picture. Reward transparent chamber voicing, clear midrange vocal headroom during dialogue windows, gentle dynamic breathing (!pp!–!mf!), and accurate landing of hit points. Penalize relentless wall-of-sound !ff!/!fff! over active speech.` : `- CONCERT TIMELINE PROFILE: Evaluate musical boldness alongside exact visual hit-point landing and cue duration lock.`}${cueContext.timelineManifest ? `\n\n${cueContext.timelineManifest}` : ''}`;
   }
 
   try {

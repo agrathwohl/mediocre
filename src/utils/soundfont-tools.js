@@ -6,8 +6,13 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Cache the soundfont index to avoid repeated file reads
-let cachedIndex = null;
+// Cache the soundfont index keyed by engine mode (FluidSynth vs TiMidity size cap)
+const cachedIndexByMode = new Map();
+
+export function isFluidSynthCatalogMode() {
+  return process.env.USE_FLUIDSYNTH === 'true'
+    || (process.env.MIDI_ENGINE || '').toLowerCase() === 'fluidsynth';
+}
 
 const SOUNDFONT_INDEX_PATH = process.env.MEDIOCRE_SOUNDFONT_INDEX || '/home/gwohl/code/mediocre/soundfonts/soundfont_index.json';
 const SOUNDFONT_DIR = process.env.MEDIOCRE_SOUNDFONT_DIR || '/home/gwohl/code/mediocre/soundfonts/500-soundfonts-full-gm-sets';
@@ -131,26 +136,92 @@ const MIDI_PROGRAM_CATEGORIES = {
  * Load the soundfont index from disk
  * @returns {Object} The soundfont index
  */
-export async function loadSoundFontIndex() {
-  if (cachedIndex) {
-    return cachedIndex;
+export async function loadSoundFontIndex(options = {}) {
+  const includeLarge = options.includeLarge ?? isFluidSynthCatalogMode();
+  const cacheKey = includeLarge ? 'fluidsynth' : 'timidity';
+  if (cachedIndexByMode.has(cacheKey)) {
+    return cachedIndexByMode.get(cacheKey);
   }
 
   try {
     const indexContent = await fs.readFile(SOUNDFONT_INDEX_PATH, 'utf8');
     const raw = JSON.parse(indexContent);
-    // Strip soundfonts > 200 MB — TiMidity OOM-segfaults when total loaded
-    // data is too high; individual files over this threshold are primary culprits.
-    const MAX_SIZE = 200 * 1024 * 1024;
-    raw.soundfonts = raw.soundfonts.filter(sf => sf.size <= MAX_SIZE);
-    cachedIndex = raw;
-    return cachedIndex;
+    // TiMidity OOM-segfaults on very large SF2s (>200 MB); FluidSynth handles them cleanly.
+    // Always exclude verified segfault-crashing BANNED_SOUNDFONTS regardless of engine.
+    const MAX_TIMIDITY_SIZE = 200 * 1024 * 1024;
+    raw.soundfonts = raw.soundfonts.filter(sf => {
+      if (BANNED_SOUNDFONTS.includes(sf.filename)) return false;
+      return includeLarge ? true : sf.size <= MAX_TIMIDITY_SIZE;
+    });
+    cachedIndexByMode.set(cacheKey, raw);
+    return raw;
   } catch (error) {
     if (error.code === 'ENOENT') {
       throw new Error(`Soundfont index not found at ${SOUNDFONT_INDEX_PATH}`);
     }
     throw error;
   }
+}
+
+/**
+ * Summarize metadata and exact preset coverage for a list of candidate soundfonts
+ * so LLM selectors know file sizes, FULL-GM vs SPARSE coverage, and actual preset names.
+ *
+ * @param {string[]} filenames
+ * @param {number[]} [targetPrograms=[]] - Bank-0 MIDI program numbers used in the score
+ * @returns {Promise<Array<Object>>}
+ */
+export async function describeSoundfontCandidates(filenames, targetPrograms = []) {
+  const index = await loadSoundFontIndex();
+  const byName = new Map(index.soundfonts.map(sf => [sf.filename, sf]));
+  const uniqTargets = [...new Set(targetPrograms.filter(p => Number.isInteger(p) && p >= 0 && p <= 127))];
+
+  return filenames.map(filename => {
+    const sf = byName.get(filename);
+    if (!sf) {
+      return { filename, sizeMB: 0, presetCount: 0, bank0Count: 0, isFullGM: false, hasDrums: false, targetPresets: {}, metaName: '', comment: '' };
+    }
+    const bank0 = new Map();
+    let hasDrums = false;
+    for (const p of sf.presets || []) {
+      if (p.bank === 0 && !bank0.has(p.program)) bank0.set(p.program, p.name);
+      if (p.bank === 128) hasDrums = true;
+    }
+    const targetPresets = {};
+    for (const prog of uniqTargets) {
+      if (bank0.has(prog)) targetPresets[prog] = bank0.get(prog);
+    }
+    const bank0Count = bank0.size;
+    return {
+      filename,
+      sizeMB: Number((sf.size / (1024 * 1024)).toFixed(1)),
+      presetCount: sf.presetCount || (sf.presets?.length ?? 0),
+      bank0Count,
+      isFullGM: bank0Count >= 90,
+      hasDrums,
+      targetPresets,
+      metaName: (sf.metadata?.name || '').trim().slice(0, 80),
+      comment: (sf.metadata?.comment || '').replace(/\s+/g, ' ').trim().slice(0, 140),
+    };
+  });
+}
+
+/**
+ * Simulate FluidSynth / TiMidity last-wins resolution for a chosen soundfont stack.
+ * Returns { melodic: Map<program, {soundfont, presetName}>, drums: string|null }.
+ */
+export async function resolveStackByProgram(soundfonts, targetPrograms = []) {
+  const metas = await describeSoundfontCandidates(soundfonts, targetPrograms);
+  const melodic = {};
+  let drums = null;
+  // Last soundfont in list wins any bank/program it defines
+  for (const m of metas) {
+    for (const [prog, pname] of Object.entries(m.targetPresets)) {
+      melodic[prog] = { soundfont: m.filename, presetName: pname };
+    }
+    if (m.hasDrums) drums = m.filename;
+  }
+  return { melodic, drums };
 }
 
 /**

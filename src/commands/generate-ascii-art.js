@@ -15,7 +15,8 @@ import asciiArtManager from '../utils/ascii-art-manager.js';
  * @param {string} options.style - Style hint for ASCII art (optional)
  */
 export async function generateAsciiArt(options) {
-  const { abc, count = 8, style = '' } = options;
+  const { abc, count = 8, style = '', bible = '', desc = '', alsoRegister = [] } = options;
+  const biblePath = bible || desc;
 
   if (!abc) {
     console.error(chalk.red('Error: --abc parameter is required'));
@@ -31,12 +32,24 @@ export async function generateAsciiArt(options) {
     process.exit(1);
   }
 
+  // Optionally read story/art Bible markdown
+  let bibleContent = '';
+  if (biblePath) {
+    try {
+      bibleContent = await fs.readFile(biblePath, 'utf8');
+      console.log(chalk.cyan(`📖 Loaded Story & Art Bible from ${biblePath} (${bibleContent.length} chars)`));
+    } catch (error) {
+      console.error(chalk.red(`Error reading Bible file ${biblePath}: ${error.message}`));
+      process.exit(1);
+    }
+  }
+
   const abcBasename = path.basename(abc, path.extname(abc));
 
   console.log(chalk.cyan(`\n🎨 Generating ${count} ASCII art shapes for ${abcBasename}...\n`));
 
   // Build prompt for AI
-  const prompt = buildAsciiArtPrompt(abcContent, count, style);
+  const prompt = buildAsciiArtPrompt(abcContent, count, style, bibleContent);
 
   try {
     const myAnthropic = getAnthropic();
@@ -68,14 +81,24 @@ export async function generateAsciiArt(options) {
     // Add to library
     const metadata = {
       abcFile: abc,
+      bibleFile: biblePath || undefined,
       generatedAt: new Date().toISOString(),
       style: style || 'default',
       shapeCount: shapes.length
     };
 
     await asciiArtManager.addArtForAbc(abcBasename, shapes, metadata);
-
     console.log(chalk.green(`\n✅ ASCII art saved to library for ${abcBasename}`));
+
+    if (Array.isArray(alsoRegister) && alsoRegister.length > 0) {
+      for (const extra of alsoRegister) {
+        const extraBase = path.basename(extra, path.extname(extra));
+        if (extraBase && extraBase !== abcBasename) {
+          await asciiArtManager.addArtForAbc(extraBase, shapes, { ...metadata, sharedFrom: abcBasename, abcFile: extra });
+          console.log(chalk.green(`✅ Also registered unified ASCII art library for ${extraBase}`));
+        }
+      }
+    }
     console.log(chalk.cyan(`\nTo list saved art: mediocre generate-ascii-art --list`));
     console.log(chalk.cyan(`To export art: mediocre generate-ascii-art --export ${abcBasename}\n`));
 
@@ -159,16 +182,33 @@ export async function exportAsciiArt(abcBasename) {
  * @param {string} style - Style hint
  * @returns {string} Prompt for AI
  */
-function buildAsciiArtPrompt(abcContent, count, style) {
+function summarizeAbcForBiblePrompt(abcContent) {
+  if (abcContent.length <= 24000) return abcContent;
+  const lines = abcContent.split('\n');
+  const headerAndDirectives = [];
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (i < 80 || /^[XTMKLQCVwW]:|^%%MIDI|^%/.test(l)) {
+      headerAndDirectives.push(l);
+    }
+  }
+  const summary = headerAndDirectives.join('\n').slice(0, 14000);
+  return `${summary}\n\n% [Note bars condensed for focus; full narrative, voice roles, and visual blueprint are in the Story & Art Bible below]`;
+}
+
+function buildAsciiArtPrompt(abcContent, count, style, bibleContent = '') {
   const styleHint = style ? `\nStyle preference: ${style}` : '';
+  const scoreBlock = bibleContent ? summarizeAbcForBiblePrompt(abcContent) : abcContent;
+  const bibleSection = bibleContent
+    ? `\n\n=== UNIFIED STORY, ART & CHOREOGRAPHY BIBLE (PRIMARY CREATIVE AUTHORITY) ===\nFollow this Bible closely: draw directly from its unified narrative world, motifs, visual vocabulary, color/texture mood, and ASCII Art Library Blueprint so every shape fits seamlessly into the full multi-movement work.\n\n${bibleContent}\n=== END BIBLE ===\n`
+    : '';
 
   return `You are an ASCII art generator for music visualizations. Generate ${count} distinct ASCII art shapes that could be used to visualize this musical composition during playback.
 
 ABC Notation:
 \`\`\`
-${abcContent}
-\`\`\`
-${styleHint}
+${scoreBlock}
+\`\`\`${bibleSection}${styleHint}
 
 Generate ${count} ASCII art shapes with varying intensities (small, medium, high, max) that could represent different elements of this music. Each shape must be distinct, detailed and visually interesting.
 

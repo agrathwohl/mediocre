@@ -284,16 +284,53 @@ CRITICAL REQUIREMENTS:
 Return ONLY the JSON object as a string.`;
 }
 
-function buildLifecyclePrompt(metadata, templates, description, onsetData, backgroundResult, libretto = null) {
-  const templateList = Object.keys(templates.objects || {}).join(', ');
+function formatOnsetSummary(onsetData, duration) {
+  if (!onsetData) return '';
+  const raw = Array.isArray(onsetData) ? onsetData : (onsetData.onsets || []);
+  const onsets = raw.map(v => typeof v === 'number' ? Number(v.toFixed(2)) : Number(parseFloat(v).toFixed(2))).filter(Number.isFinite);
+  if (onsets.length === 0) return '';
 
-  let onsetInfo = '';
-  if (onsetData) {
-    const onsets = Array.isArray(onsetData) ? onsetData : (onsetData.onsets || []);
-    if (onsets.length > 0) {
-      onsetInfo = `\n\nONSET TIMES:\n${JSON.stringify(onsets.slice(0, 50), null, 2)}`;
+  // Evenly sample up to 240 real onset timestamps spanning the entire track (instead of truncating to first 50!)
+  // Plus always include isolated transients after gaps >= 2.0s (e.g., console kills & coda hammer-blows).
+  const maxSamples = 240;
+  let sampled;
+  if (onsets.length <= maxSamples) {
+    sampled = onsets;
+  } else {
+    const picked = new Set();
+    for (let i = 0; i < maxSamples; i++) {
+      const idx = Math.min(onsets.length - 1, Math.round((i * (onsets.length - 1)) / (maxSamples - 1)));
+      picked.add(onsets[idx]);
     }
+    for (let i = 1; i < onsets.length; i++) {
+      if (onsets[i] - onsets[i - 1] >= 2.0) {
+        picked.add(onsets[i - 1]);
+        picked.add(onsets[i]);
+      }
+    }
+    sampled = Array.from(picked).sort((a, b) => a - b);
   }
+
+  // Also summarize onset density per 15s window so agents feel exact energy arcs & voids
+  const dur = Math.max(1, duration || onsets[onsets.length - 1] || 1);
+  const binSec = dur > 360 ? 20 : 10;
+  const bins = [];
+  for (let t = 0; t < dur; t += binSec) {
+    const end = Math.min(dur, t + binSec);
+    const cnt = onsets.filter(o => o >= t && o < end).length;
+    bins.push(`${t}-${Math.round(end)}s:${cnt}`);
+  }
+
+  return `\n\nAUDIO ONSETS (extracted from 24-bit/48kHz stereo render — ${onsets.length} total onsets over ${Math.round(dur)}s):\n- Density profile (onsets per ${binSec}s window): ${bins.join(', ')}\n- Key onset timestamps spanning full work (${sampled.length} real onsets, seconds):\n${JSON.stringify(sampled)}`;
+}
+
+function buildLifecyclePrompt(metadata, templates, description, onsetData, backgroundResult, libretto = null) {
+  const templateEntries = Object.entries(templates.objects || {});
+  const templateList = templateEntries.length > 0
+    ? templateEntries.map(([name, t]) => `- ${name}: ${t.description || 'ASCII shape'}`).join('\n')
+    : '(none)';
+
+  const onsetInfo = formatOnsetSummary(onsetData, metadata.duration);
 
   let backgroundInfo = '';
   if (backgroundResult && backgroundResult.backgroundEvents) {
@@ -310,7 +347,8 @@ METADATA:
 - BPM: ${metadata.bpm}
 - Title: ${metadata.name}
 
-AVAILABLE TEMPLATES: ${templateList}
+AVAILABLE TEMPLATES (use these exact IDs; match each template to its narrative role from the Bible/Libretto):
+${templateList}
 
 DESCRIPTION: ${description}${formatLibrettoContext(libretto)}${onsetInfo}${backgroundInfo}
 
@@ -401,13 +439,7 @@ function buildOperationsPrompt(metadata, spawnedObjects, description, onsetData,
     templateCatalog = `\n\nAVAILABLE TEMPLATES FOR morphTo (use exact template IDs to morph one ASCII shape into another):\n${entries}`;
   }
 
-  let onsetInfo = '';
-  if (onsetData) {
-    const onsets = Array.isArray(onsetData) ? onsetData : (onsetData.onsets || []);
-    if (onsets.length > 0) {
-      onsetInfo = `\n\nONSET TIMES:\n${JSON.stringify(onsets.slice(0, 50), null, 2)}`;
-    }
-  }
+  const onsetInfo = formatOnsetSummary(onsetData, metadata.duration);
 
   let backgroundInfo = '';
   if (backgroundResult && backgroundResult.backgroundEvents) {
@@ -781,7 +813,7 @@ export async function generateChoreographyMultiAgent(prompt, metadata, descripti
 
       const { textStream: librettoStream } = streamText({
         model,
-        prompt: buildLibrettoPrompt(metadata.name, metadata.duration, description, asciiShapes),
+        prompt: buildLibrettoPrompt(metadata.name || metadata.title, metadata.duration, description, asciiShapes),
         temperature: 0.8,
         maxTokens: 2000
       });
@@ -813,7 +845,7 @@ export async function generateChoreographyMultiAgent(prompt, metadata, descripti
     const { partialOutputStream: metadataStream } = streamText({
       model,
       output: Output.object({ schema: buildMetadataSchema() }),
-      prompt: buildMetadataPrompt(metadata.name, metadata.duration, metadata.bpm, description, librettoText),
+      prompt: buildMetadataPrompt(metadata.name || metadata.title, metadata.duration, metadata.bpm || metadata.tempo, description, librettoText),
       temperature: 0.7,
       maxTokens: 4000
     });

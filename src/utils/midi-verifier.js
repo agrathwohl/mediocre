@@ -131,7 +131,17 @@ export function parseMidiBuffer(data) {
     pos = end;
   }
 
-  // Integrate tempo map for exact playback duration in seconds
+  const activeTrackTicks = trackTicks.filter((_, idx) => idx > 0 && trackNoteCounts[idx] > 0);
+  const emptyTracks = trackNoteCounts.slice(1).filter((c) => c === 0).length;
+  const maxActiveTick = activeTrackTicks.length > 0 ? Math.max(...activeTrackTicks) : 0;
+  const minActiveTick = activeTrackTicks.length > 0 ? Math.min(...activeTrackTicks) : 0;
+  const trackAlignmentRatio = activeTrackTicks.length >= 2 && maxActiveTick > 0
+    ? minActiveTick / maxActiveTick
+    : 1;
+
+  // Integrate tempo map up to the real musical track end tick (ignoring phantom
+  // Track 0 End-of-Track padding that abc2midi emits after mid-score [Q:] changes).
+  const effectiveMaxTick = activeTrackTicks.length > 0 ? maxActiveTick : maxTick;
   tempos.sort((a, b) => a[0] - b[0]);
   const dedupTempos = [];
   for (const [t, us] of tempos) {
@@ -147,12 +157,12 @@ export function parseMidiBuffer(data) {
   let prevUs = dedupTempos[0][1];
   for (let i = 1; i < dedupTempos.length; i++) {
     const [t, us] = dedupTempos[i];
-    if (t > maxTick) break;
+    if (t > effectiveMaxTick) break;
     durationSeconds += ((t - prevTick) / ppqn) * (prevUs / 1e6);
     prevTick = t;
     prevUs = us;
   }
-  durationSeconds += ((maxTick - prevTick) / ppqn) * (prevUs / 1e6);
+  durationSeconds += ((effectiveMaxTick - prevTick) / ppqn) * (prevUs / 1e6);
 
   const nonDrum = notes.filter((n) => n[2] !== 9);
   const drum = notes.filter((n) => n[2] === 9);
@@ -166,13 +176,6 @@ export function parseMidiBuffer(data) {
   const pitches = nonDrum.map((n) => n[3]);
   const outOfPianoRangeNotes = pitches.filter((p) => p < 21 || p > 108).length;
   const subAudibleNotes = pitches.filter((p) => p < 21).length;
-  const activeTrackTicks = trackTicks.filter((_, idx) => idx > 0 && trackNoteCounts[idx] > 0);
-  const emptyTracks = trackNoteCounts.slice(1).filter((c) => c === 0).length;
-  const maxActiveTick = activeTrackTicks.length > 0 ? Math.max(...activeTrackTicks) : 0;
-  const minActiveTick = activeTrackTicks.length > 0 ? Math.min(...activeTrackTicks) : 0;
-  const trackAlignmentRatio = activeTrackTicks.length >= 2 && maxActiveTick > 0
-    ? minActiveTick / maxActiveTick
-    : 1;
 
   const uniqueDurations = new Set(
     notes.filter((n) => n[1] > n[0]).map((n) => Math.round(((n[1] - n[0]) * 8) / ppqn))
@@ -310,4 +313,64 @@ export function formatMidiReport(m) {
     lines.push('Anomalies detected: none');
   }
   return lines.join('\n');
+}
+
+/**
+ * Deterministically verify compiled MIDI metrics against a timeline cue's
+ * wall-clock target duration and strict inter-track synchronization requirement.
+ *
+ * @param {Object|null} midiMetrics - Result of analyzeAbcMidi()
+ * @param {Object} cueSpec
+ * @param {number} cueSpec.targetDurationSec - Exact picture span duration (seconds)
+ * @param {number} [cueSpec.toleranceSec=0.75] - Allowed |actual - target| drift (seconds)
+ * @param {number} [cueSpec.minTrackAlignment=0.96] - Min trackAlignmentRatio (catches Pneuma drift)
+ * @returns {{ passed: boolean, durationSeconds: number|null, targetDurationSec: number, durationDeltaSec: number|null, trackAlignmentRatio: number|null, issues: string[] }}
+ */
+export function verifyCueTiming(midiMetrics, cueSpec) {
+  const targetDurationSec = Number(cueSpec?.targetDurationSec || 0);
+  const toleranceSec = cueSpec?.toleranceSec ?? 0.75;
+  const minTrackAlignment = cueSpec?.minTrackAlignment ?? 0.96;
+  const issues = [];
+
+  if (!midiMetrics || !midiMetrics.compiled) {
+    issues.push(`MIDI failed to compile: ${midiMetrics?.error || 'unknown error'}`);
+    return {
+      passed: false,
+      durationSeconds: null,
+      targetDurationSec,
+      durationDeltaSec: null,
+      trackAlignmentRatio: null,
+      issues,
+    };
+  }
+
+  const durationSeconds = Number(midiMetrics.durationSeconds || 0);
+  const durationDeltaSec = Number((durationSeconds - targetDurationSec).toFixed(3));
+  const trackAlignmentRatio = Number(midiMetrics.trackAlignmentRatio ?? 1);
+
+  if (midiMetrics.noteCount === 0) {
+    issues.push('Compiled MIDI has 0 notes');
+  }
+
+  if (targetDurationSec > 0 && Math.abs(durationDeltaSec) > toleranceSec) {
+    const dir = durationDeltaSec > 0 ? 'too long' : 'too short';
+    issues.push(
+      `Cue duration ${durationSeconds.toFixed(2)}s is ${Math.abs(durationDeltaSec).toFixed(2)}s ${dir} vs target ${targetDurationSec.toFixed(2)}s (±${toleranceSec}s allowed)`
+    );
+  }
+
+  if (midiMetrics.activeTracks >= 2 && trackAlignmentRatio < minTrackAlignment) {
+    issues.push(
+      `Inter-track drift detected: trackAlignmentRatio=${(trackAlignmentRatio * 100).toFixed(1)}% (< ${(minTrackAlignment * 100).toFixed(0)}%). Remove cumulative %%ENSEMBLE voice >0 / %%PNEUMA humanize directives or mismatched bar counts.`
+    );
+  }
+
+  return {
+    passed: issues.length === 0,
+    durationSeconds,
+    targetDurationSec,
+    durationDeltaSec,
+    trackAlignmentRatio,
+    issues,
+  };
 }

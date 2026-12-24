@@ -105,6 +105,9 @@ export function createGhosttyController(pid, events) {
       if (idx >= 0) write(stateText(events[idx]));
       else write('# idle\n');
     },
+    getActiveLabel() {
+      return activeIndex >= 0 && events[activeIndex] ? (events[activeIndex].label || null) : null;
+    },
     stop() {
       activeIndex = -1;
       next = 0;
