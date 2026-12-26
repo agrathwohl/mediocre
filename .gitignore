@@ -27,3 +27,8 @@ abcs/
 
 
 claudedocs/
+
+# Local SC3 patches, generated test dirs, and studio samples (NEVER commit)
+test-*/
+studio_samples/
+*.scd
