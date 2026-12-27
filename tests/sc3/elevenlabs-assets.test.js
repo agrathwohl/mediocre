@@ -10,6 +10,7 @@ import {
 } from '../../src/sc3/elevenlabs-assets.js';
 import { verifySc3RenderWavs } from '../../src/sc3/wav-verifier.js';
 import { generateSc3PatchSource } from '../../src/sc3/sc3-patch-generator.js';
+import { buildDeterministicMixPlan } from '../../src/sc3/voice-mapper.js';
 
 function makePcm24Wav(filePath, { channels = 1, sampleRate = 48000, durationSec = 0.25, amplitude = 0.4 } = {}) {
   const totalFrames = Math.floor(sampleRate * durationSec);
@@ -248,5 +249,26 @@ describe('Unified 3-Endpoint ElevenLabs Studio Asset Engine', () => {
     expect(src).toContain('elOwnedVoices');
     expect(src).toContain('startOffsetSec, 0.0');
     expect(src).toContain('-0.34, 0.34');
+  });
+
+  test('buildDeterministicMixPlan maps GM 114 Steel Drums, GM 115 Woodblocks, and GM 116 Taiko accurately (never piano_grand or cello_sus)', () => {
+    const plan = buildDeterministicMixPlan(
+      {
+        title: 'Partch Boredoms',
+        durationSec: 120,
+        barTimes: [],
+        segments: [],
+        hardGates: [],
+        voices: [
+          { vi: 0, id: 'steel', abcV: 'steel', name: 'Steel Drums', program: 114, isDrum: false, minMidi: 60, maxMidi: 84, avgMidi: 72, events: 100 },
+          { vi: 1, id: 'woodblocks', abcV: 'woodblocks', name: 'Woodblocks', program: 115, isDrum: false, minMidi: 60, maxMidi: 80, avgMidi: 70, events: 100 },
+          { vi: 2, id: 'taiko', abcV: 'taiko', name: 'Taiko Drums', program: 116, isDrum: false, minMidi: 36, maxMidi: 50, avgMidi: 43, events: 100 },
+        ],
+      },
+      { genre: 'Futurism-Harry Partch_x_Boredoms', classicalGenre: 'Harry Partch', modernGenre: 'Boredoms', section6Text: '' }
+    );
+    expect(plan.voices[0].bank).not.toBe('piano_grand');
+    expect(plan.voices[1].bank).toMatch(/woodblock|claves/);
+    expect(plan.voices[2].bank).toMatch(/taiko|perc_bdrum|timpani/);
   });
 });

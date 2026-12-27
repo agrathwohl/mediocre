@@ -651,7 +651,31 @@ export function mapVoiceToSc3(voiceStat, ctx, catalogBanks = null) {
     return { ...base, archetype: 'pluckedMallet', bank: pickExisting(isElec ? 'emily_guitar' : 'acoustic_guitar'), trim: 1.12, fxSend: 0.38, hpf: 72 };
   }
   if (/\b(slap[\s_-]?bass|electric[\s_-]?bass|bass[\s_-]?guitar|fretless)\b/.test(label) || (prog !== null && prog >= 33 && prog <= 37)) {
-    return { ...base, archetype: 'pluckedMallet', bank: pickExisting(prog === 36 || prog === 37 ? 'slap_bass' : 'ebass_pizz', 'ebass_arco'), trim: 1.18, fxSend: 0.16, hpf: 36, lpf: 4200 };
+    return { ...base, archetype: 'pluckedMallet', bank: pickExisting(prog === 36 || prog === 37 ? 'slap_bass' : 'ebass_pizz', 'ebass_arco'), trim: 1.65, fxSend: 0.14, hpf: 32, lpf: 6800 };
+  }
+
+  // GM Pitched Percussion (GM 112..118) — NEVER fall through to piano_grand or cello_sus!
+  if (/\b(steel[\s_-]?drums?|steel[\s_-]?pan|steelpan)\b/.test(label) || prog === 114) {
+    return { ...base, archetype: 'pluckedMallet', bank: pickExisting('vibe_hard', 'nepalese_bowl', 'marimba_vcsl'), trim: 1.18, fxSend: 0.36, hpf: 140, lpf: 13500, rel: 0.38 };
+  }
+  if (/\b(wood[\s_-]?blocks?|woodblocks?|claves|slit[\s_-]?drum)\b/.test(label) || prog === 115) {
+    const isLo = /\b(lo|low|2)\b/.test(label);
+    return { ...base, archetype: 'pluckedMallet', bank: pickExisting(isLo ? 'woodblock_lo' : 'woodblock_hi', 'woodblock_vcsl', 'claves'), trim: 2.25, fxSend: 0.28, hpf: 220, lpf: 14500, rel: 0.22 };
+  }
+  if (/\b(taiko|odaiko|shime[\s_-]?daiko)\b/.test(label) || prog === 116) {
+    return { ...base, archetype: 'pluckedMallet', bank: pickExisting('taiko_drum', 'perc_bdrum', 'timpani_sso'), trim: 1.65, fxSend: 0.20, hpf: 32, lpf: 6500, rel: 0.45 };
+  }
+  if (/\b(melodic[\s_-]?tom|toms?)\b/.test(label) || prog === 117) {
+    return { ...base, archetype: 'pluckedMallet', bank: pickExisting('rust_tom', 'perc_tom_lo', 'taiko_drum'), trim: 1.40, fxSend: 0.24, hpf: 42, lpf: 7500, rel: 0.36 };
+  }
+  if (/\b(synth[\s_-]?drum|808|perc[\s_-]?burst)\b/.test(label) || prog === 118) {
+    return { ...base, archetype: 'tunedKick', bank: pickExisting('taiko_drum', 'kick_elec'), trim: 1.30, fxSend: 0.24, hpf: 30, lpf: 7800 };
+  }
+  if (/\b(agogo|cowbell)\b/.test(label) || prog === 113) {
+    return { ...base, archetype: 'pluckedMallet', bank: pickExisting('cowbell', 'anvil', 'nepalese_bowl'), trim: 1.18, fxSend: 0.32, hpf: 300, rel: 0.30 };
+  }
+  if (/\b(tinkle[\s_-]?bell|singing[\s_-]?bowl|nepalese[\s_-]?bowl)\b/.test(label) || prog === 112) {
+    return { ...base, archetype: 'pluckedMallet', bank: pickExisting('nepalese_bowl', 'glockenspiel'), trim: 1.08, fxSend: 0.48, hpf: 240, rel: 0.65 };
   }
 
   // Choir / Vocals
