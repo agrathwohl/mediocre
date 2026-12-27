@@ -38,7 +38,7 @@ int main(int, char** v) {
         auto e = std::make_unique<Engine>(sr, bufs.data()); std::vector<float> l(48000 * 12), r = l; auto go = [&](int n) { std::vector<float> q((size_t)n), w((size_t)n); e->process(nullptr, nullptr, q.data(), w.data(), n); return rmsOf(q, 0, (size_t)n); };
         e->midi(0, 0x90, 48, 100); go(48000); const double on = go(24000); const int h1 = e->held(); e->midi(0, 0x80, 48, 0); go(4800); const int h2 = e->held(); double end = -1; for (int i = 0; i < 200 && end < 0; ++i) { go(4800); if (!e->sounding()) end = (i + 2) * .1; }
         for (double q = 0; q < bound::tail; q += .1) go(4800);   // let the room ring out
-        const double off = go(4800); snprintf(t, sizeof t, "note-off: %d held then %d, level %.3f then %.1e, voice free after %.1f s", h1, h2, on, off, end); check(h1 == 1 && h2 == 0 && end > 0 && off < 1e-4, t);
+        const double off = go(4800); snprintf(t, sizeof t, "note-off: %d held then %d, level %.3f then %.1e, voice free after %.1f s", h1, h2, on, off, end); if (!h1) snprintf(t, sizeof t, "a short sound: it ends by itself before note-off, then level %.1e", off); check(h2 == 0 && end > 0 && off < 1e-4, t);
         e->midi(0, 0xb0, 64, 127); e->midi(0, 0x90, 50, 90); go(4800); e->midi(0, 0x80, 50, 0); go(4800); const int p1 = e->held(); e->midi(0, 0xb0, 64, 0); go(4800); check(p1 == 1 && e->held() == 0, "the pedal holds a released key, and lets go when it comes up");
         for (int i = 0; i < 100; ++i) go(4800);
         int most = 0, all = 0; for (int i = 0; i < 60; ++i) { e->midi(0, 0x90, (uint8_t)(30 + i), 100); go(200); most = std::max(most, e->held()); all = std::max(all, e->sounding()); }

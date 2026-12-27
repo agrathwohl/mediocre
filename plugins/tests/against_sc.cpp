@@ -12,7 +12,7 @@ int main(int c, char** v) {
     using V = bound::Voice; const bool voice = !std::is_same_v<V, NoSynth>, wrap = !std::is_same_v<bound::Gate, NoSynth>; const char* name = v[2]; int worst = -999;
     for (double sr : {44100., 48000., 96000.}) for (int key : {40, 52, 67}) {
         if (!voice && key != 40) continue;
-        ScEngine e(sr, 1234); auto load = [&](const char* n) { auto d = slurp(dir + "/build/" + n + ".scsyndef"); e.addDef(d.data(), (int)d.size()); };
+        ScEngine e(sr, 1234); auto load = [&](const char* n) { auto d = slurp(!strcmp(n, "voiceGate") ? dir + "/../../compiler/voiceGate.scsyndef" : dir + "/build/" + n + ".scsyndef"); if (d.empty()) { printf("cannot read %s\n", n); exit(1); } e.addDef(d.data(), (int)d.size()); };
         for (int i = 0; i < (int)w.size(); ++i) e.setSample(i, w[(size_t)i].x.data(), (int)w[(size_t)i].x.size() / 2, 2, w[(size_t)i].sr);
         float a[V::numParams]; if constexpr (!std::is_same_v<V, NoSynth>) memcpy(a, bound::voiceArgs, sizeof a); const auto& n = bound::note; auto put = [&](int i, float x) { if (i >= 0) a[i] = x; };
         put(n.midinote, (float)key); put(n.freq, rt::midicps((float)key)); put(n.amp, .5f); put(n.vel, .7f); put(n.sustain, bound::setup.hold); put(n.gate, 1); if (!w.empty()) { put(n.buf, 1); put(n.root, bound::zones[1].root); put(n.gain, 1); }

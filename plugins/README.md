@@ -20,6 +20,10 @@ cmake --build build
 - The knobs in `plugin.json` are a draft. Edit names and ranges by hand; a second run keeps your edits and replaces only the name, tagline and reason.
 - `sclang` is needed only to compile a patch. The build needs CMake 3.22, a C++20 compiler and Python 3. It downloads JUCE 9.0.7 unless you give `-DJUCE_PATH=`.
 
+## What the compiler covers
+
+All 21 SynthDefs of this repository's own generator, 70 of the 72 in the Mahler x Stott patches, and 509 of 717 in SuperCollider's help files and examples. Anything else stops with one line that names the missing block. Missing: `DFM1`, FFT, demand UGens, mouse, `Pitch`, `Osc`, disk and record buffers, more than two outputs.
+
 ## What is where
 
 | Folder | What |
@@ -37,12 +41,15 @@ cmake --build build
 
 | File | Checks |
 |---|---|
+| `blocks_test.sh` | 212 sound blocks and operators against SuperCollider |
 | `engine_test.sh` | no memory allocation while playing, note-off, voice stealing, pedal, block sizes, sample rates |
 | `against_sc.cpp` | the same notes through SuperCollider and through the C++, sample by sample |
 | `clap_test.cpp` | the finished CLAP files, as a host opens them, with allocations counted |
 | `carla_test.py`, `reaper_test.lua` | loading and playing in Carla and Reaper |
 | `face_test.cpp` | the window |
 | `generate.test.mjs` | the generator: `node --test plugins/tests/generate.test.mjs` |
+
+pluginval 10 itself crashes in about 1 run of 8 on Linux, just after it opens a plugin. An empty JUCE plugin does the same: pluginval was built with an older JUCE that has this fault. Run it again.
 
 ## Licence
 

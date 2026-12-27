@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <type_traits>
 #include <vector>
 namespace rt {
 constexpr int N = 64;
@@ -18,7 +19,7 @@ struct Host {
     const Buf* bufs = nullptr; int nbufs = 0; int32_t block = 0;
 };
 struct Ctx {                                   // per-synth-voice context
-    double sr = 48000, kr = 750; const Host* h = nullptr; uint32_t s1, s2, s3; bool done = false;
+    double sr = 48000, kr = 750; const Host* h = nullptr; uint32_t s1, s2, s3; bool done = false, fin = false;
     float *L = nullptr, *R = nullptr;
     void seed(int32_t in) {
         uint32_t v = (uint32_t)in;
@@ -35,7 +36,7 @@ struct Ctx {                                   // per-synth-voice context
     }
     float uni() { return (float)(bits() >> 9) * (1.f / 8388608.f); }                 // 0..1
     float bi() { return (float)(bits() >> 9) * (2.f / 8388608.f) - 1.f; }            // -1..1
-    void act(int a) { if (a >= 2) done = true; }
+    void act(int a) { fin = true; if (a >= 2) done = true; }
     float kin(float bus) const { int b = (int)bus; return h->kbus && b >= 0 && b < h->nk ? h->kbus[b] : 0.f; }
     void kout(float bus, int c, float v) {
         int b = (int)bus + c; if (!h->kbus || b < 0 || b >= h->nk) return;
@@ -240,5 +241,150 @@ template <int I> struct Delay : Line_ { float ds, dt; static float cl(double sr,
     void next(double sr, const float* in, float t, float* o) { float sl = 0; if (t != dt) { sl = (cl(sr, t, mask + 1) - ds) * (1.f / N); dt = t; } float* q = m.data();
         for (int i = 0; i < N; ++i) { ds += sl; int k = (int)ds; float f = ds - k; q[w & mask] = in[i]; uint32_t r = w - k;
             o[i] = I == 4 ? hermite(f, q[(r + 1) & mask], q[r & mask], q[(r - 1) & mask], q[(r - 2) & mask]) : q[r & mask]; ++w; } } };
+// ---- the blocks below take any input as audio (a pointer) or as one value per block; n is 64 for an audio output, 1 for a control output ----
+inline float at(const float* p, int i) { return p[i]; } inline float at(float v, int) { return v; }
+inline float modulo(float x, float m) { return wrap(x, 0.f, m); }
+inline float ceilTo(float x, float q) { return q == 0.f ? x : std::ceil(x / q) * q; }
+inline float hypotx(float a, float b) { a = std::fabs(a); b = std::fabs(b); return a + b - .41421356f * mn(a, b); }
+inline float soft(float x) { float a = std::fabs(x); return a <= .5f ? x : (a - .25f) / x; }
+inline float scurve(float x) { x = clip(x, 0.f, 1.f); return x * x * (3.f - 2.f * x); }
+inline float fold2(float x, float b);
+inline float fold(float x, float lo, float hi) { return fold2(x - (lo + hi) * .5f, (hi - lo) * .5f) + (lo + hi) * .5f; }
+inline float inside(float x, float lo, float hi) { return x >= lo && x <= hi ? 1.f : 0.f; }
+inline double loud(double f) { double r = f * f, a = 424.31867740601 + r, b = 148698928.24309 + r; return 1 - std::sqrt(3.5041384e16 * r * r * r * r / (a * a * (11589.0930520225 + r) * (544440.6704605729 + r) * b * b)); }      // A-weighting curve
+inline float ampa(float f, float root, float lo, float hi) { double m = -0.1575371167435, s = (hi - lo) / (loud(root) - m); return (float)(loud(f) * s + (lo - s * m)); }
+template <class T> constexpr bool aud = std::is_pointer_v<T>;
+inline float slope(int n) { return n == 1 ? 1.f : 1.f / N; }
+inline float coin(Ctx& x) { return x.bits() >> 31 ? -1.f : 1.f; }
+inline float whole(Ctx& x, float lo, float hi) { int l = (int)lo; return (float)((int)std::floor(((int)hi - l + 1) * (x.bits() * (1.0 / 4294967296.0))) + l); }
+inline float exprnd(Ctx& x, float lo, float hi) { return std::pow(hi / lo, x.uni()) * lo; }
+inline float linrand(Ctx& x, float lo, float hi, float n) { float a = x.uni(), b = x.uni(); return ((int)n <= 0 ? mn(a, b) : mx(a, b)) * (hi - lo) + lo; }
+inline float nrand(Ctx& x, float lo, float hi, float n) { float s = 0; for (int i = 0; i < (int)n; ++i) s += x.uni(); return s / (int)n * (hi - lo) + lo; }
+inline float frac(uint32_t ph) { uint32_t u = 0x3F800000u | (0x007FFF80u & (ph << 7)); float f; memcpy(&f, &u, 4); return f; }          // 1..2
+inline float look(const float* t, uint32_t mask, uint32_t ph) { t += 2 * ((ph >> 16) & mask); return t[0] + t[1] * frac(ph); }
+struct Wave { uint32_t ph; float last;                          // table oscillator whose frequency or phase is audio
+    template <class F, class P> void ctor(Ctx& x, double sr, const float* t, int size, F f, P p, float* o) { last = at(p, 0); double r = size * 65536.0 / 6.283185307179586; ph = aud<F> || aud<P> ? 0 : (uint32_t)(int32_t)(last * r); o[0] = look(t, size - 1, ph + (aud<F> || aud<P> ? (int32_t)((float)r * last) : 0)); }
+    template <class F, class P> void next(Ctx&, double sr, const float* t, int size, F f, P p, float* o, int n) { double inc = size * 65536.0 / sr, rad = size * 65536.0 / 6.283185307179586; const uint32_t m = size - 1; uint32_t q = ph;
+        if constexpr (!aud<F> && !aud<P>) { uint32_t st = (uint32_t)((int32_t)(inc * f) + (int32_t)((p - last) * slope(n) * rad)); last = p; for (int i = 0; i < n; ++i, q += st) o[i] = look(t, m, q); }
+        else { const float ci = (float)inc, cr = (float)rad; float g = last, d = aud<P> ? 0.f : (at(p, 0) - last) * slope(n);
+            for (int i = 0; i < n; ++i) { float v; if constexpr (aud<P>) v = p[i]; else { v = g; g += d; } o[i] = look(t, m, q + (uint32_t)(int32_t)(cr * v)); if constexpr (aud<F>) q += (uint32_t)(int32_t)(ci * f[i]); else q += (uint32_t)(int32_t)(inc * f); }
+            last = at(p, 0); }
+        ph = q; } };
+struct SineFB { uint32_t ph; float v, fb; void ctor(Ctx& x, double sr, float f, float b, float* o) { ph = 0; v = 0; fb = (float)(b * (8192 * 65536.0 / 6.283185307179586)); next(x, sr, f, b, o, 1); ph = 0; }
+    void next(Ctx&, double sr, float f, float b, float* o, int n) { float g = (float)(b * (8192 * 65536.0 / 6.283185307179586)), d = (g - fb) * slope(n), h = fb; int32_t st = (int32_t)(8192 * 65536.0 / sr * f);
+        for (int i = 0; i < n; ++i, ph += st, h += d) o[i] = v = look(tab.w, 8191, ph + (uint32_t)(int32_t)(h * v)); fb = g; } };
+struct Inv { float c[8194]; Inv() { for (int i = 0; i < 8193; ++i) c[i] = (float)(1.0 / std::sin(i * 6.283185307179586 / 8192)); for (int i = 0; i <= 8; ++i) c[i] = c[8192 - i] = c[4096 - i] = c[4096 + i] = 1e20f; } };
+inline const Inv inv;
+inline float lin(const float* t, uint32_t ph) { const float* a = t + ((ph >> 16) & 8191); return a[0] + (frac(ph) - 1.f) * (a[1] - a[0]); }
+struct Buzz { uint32_t ph; int st, H; float f, sc; };           // N harmonics as a ratio of two sines; a change of N fades over one block
+inline float buzz(uint32_t ph, int H, float sc, int H0, float sc0, float xf) {
+    const float* c = inv.c + ((ph >> 16) & 8191); float d; bool bad = c[0] == 1e20f || c[1] == 1e20f;
+    if (bad) { d = lin(tab.s, ph); if (std::fabs(d) < .0005f) return 1.f; } else d = c[0] + (c[1] - c[0]) * (frac(ph) - 1.f);
+    auto part = [&](int h, float s) { float t = lin(tab.s, ph * (2u * h + 1u)); return ((bad ? t / d : t * d) - 1.f) * s; };
+    if (!H0) return part(H, sc); float a = part(H0, sc0); return a + xf * (part(H, sc) - a); }
+struct Blit { uint32_t ph; int H, want; float f, sc; int H0; float sc0; int32_t st;
+    void start(double sr, float fr, int w) { f = fr; want = w; int m = (int)((sr * .5) / fr); H = w < m ? w : m; if (w != 1 << 30 ? H < 1 : !H) H = 1; sc = (float)(.5 / H); ph = 0; }
+    void step(double sr, float fr, int w) { float g = fr; H0 = 0; if (fr != f || w != want) { int m = (int)((sr * .5) / fr), h = w < m ? w : m; bool cut = m < w; if (cut ? !h : h < 1) h = 1;
+            if (cut && (w != 1 << 30 || h != H)) g = mx(f, fr); if (h != H) { H0 = H; sc0 = sc; } H = h; sc = (float)(.5 / h); f = fr; want = w; }
+        st = (int32_t)(8192 * 65536.0 * .5 / sr * g); } };
+struct Saw : Blit { float y; void ctor(Ctx& x, double sr, float fr, float* o) { start(sr, fr, 1 << 30); y = -.46f; next(x, sr, fr, o, 1); ph = 0; y = -.46f; }
+    void next(Ctx&, double sr, float fr, float* o, int n) { step(sr, fr, 1 << 30); for (int i = 0; i < n; ++i, ph += st) o[i] = y = buzz(ph, H, sc, H0, sc0, i * (1.f / N)) + .999f * y; } };
+struct Pulse : Blit { float y; int32_t off; void ctor(Ctx&, double sr, float fr, float, float* o) { start(sr, fr, 1 << 30); y = 0; off = 0; *o = 0; }
+    void next(Ctx&, double sr, float fr, float duty, float* o, int n) { step(sr, fr, 1 << 30); int32_t to = (int32_t)(duty * 268435456.f), d = (int32_t)((to - off) * (double)(1.f / N)), q = off; off = to;
+        for (int i = 0; i < n; ++i, ph += st, q += d) { float t = i * (1.f / N); o[i] = y = buzz(ph, H, sc, H0, sc0, t) - buzz(ph + q, H, sc, H0, sc0, t) + .999f * y; } } };
+struct Blip : Blit { void ctor(Ctx& x, double sr, float fr, float hr, float* o) { start(sr, fr, (int)hr); next(x, sr, fr, hr, o, 1); ph = 0; }
+    void next(Ctx&, double sr, float fr, float hr, float* o, int n) { step(sr, fr, (int)hr); for (int i = 0; i < n; ++i, ph += st) o[i] = buzz(ph, H, sc, H0, sc0, i * (1.f / N)); } };
+struct Formant { int32_t a, b, c; void ctor(Ctx& x, double sr, float f, float g, float w, float* o) { a = b = c = 0; next(x, sr, f, g, w, o, 1); a = b = c = 0; }
+    void next(Ctx&, double sr, float f, float g, float w, float* o, int n) { const float k = (float)(8192 * 65536.0 / sr); int32_t A = (int32_t)(k * f), B = (int32_t)(k * g), C = (int32_t)(k * w), D = A > C ? A : C; constexpr int32_t one = 1 << 29;
+        for (int i = 0; i < n; ++i) { if (c < one) { o[i] = (tab.s[((c + 0x18000000) >> 16) & 8191] + 1.f) * tab.s[(b >> 16) & 8191]; c += D; } else o[i] = 0; a += A; b = (int32_t)((uint32_t)b + B);
+            if (a > one) { a -= one; b = (int32_t)((uint32_t)a * (uint32_t)B) / A; c = (int32_t)((uint32_t)a * (uint32_t)C) / A; } } } };
+struct FastSine { double b, u, w; float f; void ctor(Ctx&, double sr, float fr, float p, float* o) { f = fr; float t = (float)(fr * (6.283185307179586 / sr)); b = 2. * std::cos(t); u = std::sin(p - t); w = std::sin(p - 2 * t); *o = (float)(b * u - w); }
+    void next(Ctx&, double sr, float fr, float, float* o, int n) { if (fr != f) { f = fr; b = 2 * std::cos(fr * (6.283185307179586 / sr)); } for (int i = 0; i < n; ++i) { double y = b * u - w; o[i] = (float)y; w = u; u = y; } } };
+struct Impulse { double p, inc, off; static float hit(double d, double& p) { if (d < 0) { if (p > 0) return 0; p += 1; if (p <= 0) p -= std::ceil(p); } else { if (p < 1) return 0; p -= 1; if (p >= 1) p -= std::floor(p); } return 1; }
+    template <class F, class P> void ctor(Ctx& x, double sr, F f, P ph, float* o) { off = at(ph, 0); inc = at(f, 0) * (float)(1 / sr); p = wrapd(off, 0, 1); if (p == 0 && inc >= 0) p = 1; double q = p; o[0] = hit(inc, q); }
+    template <class F, class P> void next(Ctx&, double sr, F f, P ph, float* o, int n) { const float m = (float)(1 / sr); double to = at(f, n - 1) * m, d = (to - inc) * slope(n), od = (at(ph, 0) - off) * slope(n);
+        for (int i = 0; i < n; ++i) { float z = hit(inc, p); if constexpr (aud<P>) { p += ph[i] - off; off = ph[i]; hit(inc, p); } else if (od != 0) { p += od; hit(inc, p); } if constexpr (aud<F>) inc = f[i] * m; else inc += d; o[i] = z; p += inc; }
+        inc = to; off = at(ph, n - 1); } };
+template <class S> struct Low : S { double p; float m;           // plain (not band-limited) shapes over one running phase
+    template <class F> void ctor(Ctx& x, double sr, F f, float ph, float* o) { m = (float)(S::span / sr); p = ph + S::from; next(x, sr, at(f, 0), ph, o, 1); }
+    template <class F> void next(Ctx&, double, F f, float, float* o, int n) { for (int i = 0; i < n; ++i) { o[i] = S::go(p); float d = at(f, i) * m; p += d; S::end(p, d); } } };
+struct SawS { static constexpr double span = 2, from = 0; static float go(double& p) { return (float)p; } static void end(double& p, float d) { if (d >= 0) { if (p >= 1) p -= 2; } else if (p <= -1) p += 2; } };
+struct TriS { static constexpr double span = 4, from = 0; static float go(double& p) { return (float)(p > 1 ? 2 - p : p); } static void end(double& p, float) { if (p >= 3) p -= 4; } };
+struct ParS { static constexpr double span = 4, from = 0; static float go(double& p) { bool up = p < 1; if (p >= 3) { p -= 4; up = true; } float z = (float)(up ? p : p - 2); return up ? 1.f - z * z : z * z - 1.f; } static void end(double&, float) {} };
+struct CubS { static constexpr double span = 2, from = .5; static float go(double& p) { bool up = p < 1; if (p >= 2) { p -= 2; up = true; } float z = (float)(up ? p : 2 - p); return z * z * (6.f - 4.f * z) - 1.f; } static void end(double&, float) {} };
+using LFSaw = Low<SawS>; using LFTri = Low<TriS>; using LFPar = Low<ParS>; using LFCub = Low<CubS>;
+struct LFPulse { double p; float w; template <class F> void ctor(Ctx& x, double sr, F f, float ph, float wd, float* o) { p = ph; w = wd; next(x, sr, at(f, 0), ph, wd, o, 1); }
+    template <class F> void next(Ctx&, double sr, F f, float, float wd, float* o, int n) { const float m = (float)(1 / sr); for (int i = 0; i < n; ++i) { if (p >= 1) { p -= 1; w = wd; o[i] = w <= .5f ? 1.f : 0.f; } else o[i] = p < w ? 1.f : 0.f; p += at(f, i) * m; } } };
+struct VarSaw { double p; float w, a, b; void set(float wd) { w = clip(wd, .001f, .999f); a = 2.f / w; b = 2.f / (1.f - w); } template <class F> void ctor(Ctx&, double, F, float ph, float wd, float* o) { p = ph; set(wd); *o = 0; }
+    template <class F> void next(Ctx&, double sr, F f, float, float wd, float* o, int n) { const float m = (float)(1 / sr); for (int i = 0; i < n; ++i) { if (p >= 1) { p -= 1; set(wd); } float z = (float)(p < w ? p * a : (1 - p) * b); p += at(f, i) * m; o[i] = z - 1.f; } } };
+struct SyncSaw { double a, b; template <class F, class G> void ctor(Ctx& x, double sr, F f, G g, float* o) { a = b = 0; next(x, sr, at(f, 0), at(g, 0), o, 1); }
+    template <class F, class G> void next(Ctx&, double sr, F f, G g, float* o, int n) { const float m = (float)(2 / sr); for (int i = 0; i < n; ++i) { float u = at(f, i) * m, v = at(g, i) * m; o[i] = (float)b; b += v; if (b >= 1) b -= 2; a += u; if (a >= 1) { a -= 2; b = (a + 1) * v / u - 1; } } } };
+struct White { void ctor(Ctx& x, double, float* o) { *o = x.bi(); } void next(Ctx& x, double, float* o, int n) { for (int i = 0; i < n; ++i) o[i] = x.bi(); } };
+struct ClipN { void ctor(Ctx& x, double, float* o) { *o = coin(x); } void next(Ctx& x, double, float* o, int n) { for (int i = 0; i < n; ++i) o[i] = coin(x); } };
+struct Gray { int32_t c; void ctor(Ctx& x, double r, float* o) { c = 0; next(x, r, o, 1); } void next(Ctx& x, double, float* o, int n) { for (int i = 0; i < n; ++i) { c ^= (int32_t)(1u << (x.bits() & 31)); o[i] = c * 4.65661287308e-10f; } } };
+struct Brown { float z; void ctor(Ctx& x, double, float* o) { *o = z = x.bi(); }
+    void next(Ctx& x, double, float* o, int n) { for (int i = 0; i < n; ++i) { z += (float)(x.bits() >> 9) * (1.f / 33554432.f) - .125f; if (z > 1.f) z = 2.f - z; else if (z < -1.f) z = -2.f - z; o[i] = z; } } };
+struct Crackle { double a, b; void ctor(Ctx& x, double r, float p, float* o) { a = x.bits() * (1.0 / 4294967296.0); b = 0; next(x, r, p, o, 1); }
+    void next(Ctx&, double, float p, float* o, int n) { float u = (float)a, w = (float)b; for (int i = 0; i < n; ++i) { float y = std::fabs(u * p - w - .05f); o[i] = y; w = u; u = y; } a = u; b = w; } };
+template <int B> struct DustN { void ctor(Ctx& x, double sr, float d, float* o) { next(x, sr, d, o, 1); }           // B: 0 one-sided, 1 both signs
+    void next(Ctx& x, double sr, float d, float* o, int n) { float t = (float)(d * (1 / sr)), s = t > 0 ? (1.f + B) / t : 0.f; for (int i = 0; i < n; ++i) { float z = x.uni(); o[i] = z < t ? z * s - B : 0.f; } } };
+struct Noise1 { int c; float v, s; void ctor(Ctx& x, double sr, float f, float* o) { c = 0; s = 0; v = x.bi(); next(x, sr, f, o, 1); }
+    void next(Ctx& x, double sr, float f, float* o, int n) { for (int i = 0; i < n; ++i) { if (c <= 0) { c = (int)(sr / mx(f, .001f)); if (c < 1) c = 1; s = (x.bi() - v) / c; } o[i] = v; v += s; --c; } } };
+struct NoiseC { int c; float v; void ctor(Ctx& x, double sr, float f, float* o) { c = 0; v = 0; next(x, sr, f, o, 1); }
+    void next(Ctx& x, double sr, float f, float* o, int n) { for (int i = 0; i < n; ++i) { if (c <= 0) { c = (int)(sr / mx(f, .001f)); if (c < 1) c = 1; v = coin(x); } o[i] = v; --c; } } };
+// ---- envelopes and lines at audio rate ----
+struct EnvA : EnvK { void ctor(Ctx& x, const float* e, float* o) { double k = x.kr; x.kr = x.sr; EnvK::ctor(x, e, o); x.kr = k; }
+    template <class G> void next(Ctx& x, float* e, G g, float* o) { double k = x.kr; x.kr = x.sr; for (int i = 0; i < N; ++i) { e[0] = at(g, i); EnvK::next(x, e, o + i); } x.kr = k; } };
+struct LineA : LineK { void next(Ctx& x, int act, float* o) { for (int i = 0; i < N; ++i) LineK::next(x, act, o + i); } };
+struct XLine { double v, g; float e; int c; void ctor(Ctx&, double sr, float a, float b, float dur, int, float* o) { c = (int)(dur * sr + .5f); e = b; if (c == 0) { *o = b; v = b; g = 0; } else { *o = a; g = std::pow((double)b / a, 1.0 / c); v = a * g; } }
+    void next(Ctx& x, double, float, float, float, int act, float* o, int n) { for (int i = 0; i < n; ++i) { o[i] = (float)v; if (c) { v *= g; if (--c == 0) { v = e; x.act(act); } } } } };
+struct Linen { double v, s; int c, st; float pg; void ctor(Ctx& x, double r, float g, float a, float l, float d, int act, float* o) { v = 0; st = g <= -1.f ? 1 : 4; pg = 0; next(x, r, g, a, l, d, act, o, 1); }
+    void go(double to, float t, double r) { c = (int)(t * r); if (c < 1) c = 1; s = (to - v) / c; }
+    void next(Ctx& x, double r, float g, float a, float l, float d, int act, float* o, int) { if (pg <= 0 && g > 0) { st = 0; go(l, a, r); } pg = g; *o = st > 2 ? 0.f : (float)v;
+        if (st == 1) { if (g <= 0) { st = 2; go(0, g <= -1.f ? -g - 1.f : d, r); } } else if (st == 3) { st = 4; x.act(act); } else if (st != 4) { v += s; if (--c == 0) ++st; } } };
+// ---- triggers ----
+template <bool Level> struct TrigT { float p, v; long c; template <class T> void ctor(Ctx& x, double sr, T t, float d, float* o) { p = v = 0; c = 0; next(x, sr, at(t, 0), d, o, 1); }
+    template <class T> void next(Ctx&, double sr, T t, float d, float* o, int n) { for (int i = 0; i < n; ++i) { float u = at(t, i); if (c > 0) o[i] = --c ? v : 0.f; else if (u > 0 && p <= 0) { c = (long)(d * (float)sr + .5f); if (c < 1) c = 1; o[i] = v = Level ? u : 1.f; } else o[i] = 0; p = u; } } };
+using Trig = TrigT<true>; using Trig1 = TrigT<false>;
+struct TDelay { float p; long c; template <class T> void ctor(Ctx& x, double sr, T t, float d, float* o) { p = 0; c = 0; next(x, sr, at(t, 0), d, o, 1); }
+    template <class T> void next(Ctx&, double sr, T t, float d, float* o, int n) { for (int i = 0; i < n; ++i) { float u = at(t, i); o[i] = 0; if (c > 1) --c; else if (c == 1) { c = 0; o[i] = 1; } else if (p <= 0 && u > 0) { c = (long)(d * sr + .5f); if (c < 1) c = 1; } p = u; } } };
+struct Latch { float p, v; template <class A, class T> void ctor(Ctx&, double, A a, T t, float* o) { p = v = 0; *o = at(t, 0) > 0 ? at(a, 0) : 0.f; }
+    template <class A, class T> void next(Ctx&, double, A a, T t, float* o, int n) { for (int i = 0; i < n; ++i) { float u = at(t, i); if (p <= 0 && u > 0) v = at(a, i); o[i] = v; p = u; } } };
+struct Gate { float v; template <class A, class T> void ctor(Ctx& x, double r, A a, T t, float* o) { v = 0; next(x, r, at(a, 0), at(t, 0), o, 1); }
+    template <class A, class T> void next(Ctx&, double, A a, T t, float* o, int n) { for (int i = 0; i < n; ++i) { if (at(t, i) > 0) v = at(a, i); o[i] = v; } } };
+struct Schmidt { float v; template <class A> void ctor(Ctx& x, double r, A a, float lo, float hi, float* o) { v = 0; next(x, r, at(a, 0), lo, hi, o, 1); }
+    template <class A> void next(Ctx&, double, A a, float lo, float hi, float* o, int n) { for (int i = 0; i < n; ++i) { float z = at(a, i); if (v == 1) { if (z < lo) v = 0; } else if (z > hi) v = 1; o[i] = v; } } };
+template <int K> struct Count { float p, q, v;  // K: 0 PulseCount, 1 SetResetFF, 2 Stepper, 3 ToggleFF; inputs trig, reset, lo, hi, step, start
+    static float wr(int v, int lo, int hi) { int r = hi - lo + 1; if (r < 1) return (float)lo; v = (v - lo) % r; return (float)((v < 0 ? v + r : v) + lo); }
+    template <class T, class R> void ctor(Ctx& x, double r, T t, R s, float lo, float hi, float st, float s0, float* o) { p = q = 0; v = K == 2 ? (float)(int)s0 : 0.f; if (K == 3) { *o = 0; return; } next(x, r, at(t, 0), at(s, 0), lo, hi, st, s0, o, 1); }
+    template <class T, class R> void next(Ctx&, double, T t, R s, float lo, float hi, float st, float s0, float* o, int n) { for (int i = 0; i < n; ++i) { float u = at(t, i), z = at(s, i); bool on = p <= 0 && u > 0;
+        if (K < 3 && q <= 0 && z > 0) v = K == 2 ? wr((int)s0, (int)lo, (int)hi) : 0.f;
+        else if (on) { if (K == 0) v += 1; else if (K == 1) v = 1; else if (K == 2) v = wr((int)v + (int)st, (int)lo, (int)hi); else v = 1 - v; }
+        o[i] = v; p = u; q = z; } } };
+struct Divide { float p; long c; template <class T> void ctor(Ctx& x, double r, T t, float d, float s, float* o) { p = 0; c = (long)std::floor(s + .5); next(x, r, at(t, 0), d, s, o, 1); }
+    template <class T> void next(Ctx&, double, T t, float d, float, float* o, int n) { for (int i = 0; i < n; ++i) { float u = at(t, i); o[i] = 0; if (p <= 0 && u > 0 && ++c >= (long)d) { c = 0; o[i] = 1; } p = u; } } };
+template <bool Hz> struct Cross { float f, p, v; long c; template <class A> void ctor(Ctx&, double, A a, float* o) { f = v = 0; c = 0; p = at(a, 0); *o = 0; }       // time between upward crossings, or its inverse
+    template <class A> void next(Ctx&, double sr, A a, float* o, int n) { for (int i = 0; i < n; ++i) { ++c; float u = at(a, i); if (p <= 0 && u > 0 && (!Hz || c > 4)) { float g = -p / (u - p), t = g + c - f; v = (float)(Hz ? sr / t : t * (1 / sr)); f = g; c = 0; } o[i] = v; p = u; } } };
+struct Sweep { double v; float p; template <class T, class R> void ctor(Ctx&, double, T t, R, float* o) { p = at(t, 0); v = 0; *o = 0; }
+    template <class T, class R> void next(Ctx&, double sr, T t, R r, float* o, int n) { const double d = 1 / sr; for (int i = 0; i < n; ++i) { float u = at(t, i); double s = at(r, i) * d; bool on = p <= 0 && u > 0; if (on) v = -p / (u - p) * s; if (!on || !aud<T>) v += s; o[i] = (float)v; p = u; } } };
+struct PhaseA { double v; float p; template <class T, class R> void ctor(Ctx&, double, T t, R, float a, float, float, float* o) { p = at(t, 0); *o = a; v = a; }
+    template <class T, class R> void next(Ctx&, double, T t, R r, float a, float b, float rs, float* o, int n) { for (int i = 0; i < n; ++i) { float u = at(t, i); double s = at(r, i); if (p <= 0 && u > 0) v = rs + (1.f - p / (u - p)) * s; o[i] = (float)v; v = wrapd(v + s, a, b); p = u; } } };
+template <int K> struct TRnd { float p, v; static float pick(Ctx& x, float a, float b) { return K == 0 ? x.uni() * (b - a) + a : K == 1 ? exprnd(x, a, b) : whole(x, a, b); }
+    template <class A, class B, class T> void ctor(Ctx& x, double, A a, B b, T t, float* o) { *o = v = pick(x, at(a, 0), at(b, 0)); p = at(t, 0); }
+    template <class A, class B, class T> void next(Ctx& x, double, A a, B b, T t, float* o, int n) { float u = 0; for (int i = 0; i < n; ++i) { u = at(t, i); if (u > 0 && p <= 0) v = pick(x, at(a, i), at(b, i)); o[i] = v; if (K == 0) p = u; } p = u; } };   // the last two look only at the previous block's end
+struct CoinGate { float p; template <class T> void ctor(Ctx&, double, float, T t, float* o) { p = at(t, 0); *o = 0; }
+    template <class T> void next(Ctx& x, double, float pr, T t, float* o, int n) { for (int i = 0; i < n; ++i) { float u = at(t, i); o[i] = u > 0 && p <= 0 && x.uni() < pr ? u : 0.f; p = u; } } };
+template <int K> struct Hold { float p, v; static float in(float x) { return K ? x : std::fabs(x); }       // K: 0 Peak, 1 RunningMax, -1 RunningMin
+    template <class A, class T> void ctor(Ctx&, double, A a, T, float* o) { p = 0; *o = v = at(a, 0); }
+    template <class A, class T> void next(Ctx&, double, A a, T t, float* o, int n) { int m = !K && aud<A> ? N : n; float z = 0; for (int i = 0; i < m; ++i) { z = in(at(a, i)); v = K < 0 ? mn(z, v) : mx(z, v); o[n == 1 ? 0 : i] = v; if constexpr (aud<T>) { if (p <= 0 && t[i] > 0) v = z; p = t[i]; } }
+        if constexpr (!aud<T>) { if (p <= 0 && t > 0) v = z; p = t; } } };
+struct Follow { float v, d; template <class A> void ctor(Ctx&, double, A a, float dc, float* o) { d = dc; *o = v = at(a, 0); }
+    template <class A> void next(Ctx&, double, A a, float dc, float* o, int n) { float s = (dc - d) * slope(n), k = dc; for (int i = 0; i < n; ++i) { float z = std::fabs(at(a, i)); if (z >= v) v = z; else { v = (1.f - std::fabs(k)) * z + k * v; k += s; } o[i] = v; } d = k; } };
+struct Changed { float a, b; bool r; template <class A, class B> void ctor(Ctx& x, double q, A u, B v, float* o) { a = b = 0; r = true; next(x, q, at(u, 0), at(v, 0), o, 1); }
+    template <class A, class B> void next(Ctx&, double, A u, B v, float* o, int n) { for (int i = 0; i < n; ++i) { float x = at(u, i), y = at(v, i), d = std::fabs(x - a) - std::fabs(y - b); if (d != 0) r = d < 0; o[i] = r ? y : x; a = x; b = y; } } };
+struct T2A { float p; void ctor(float t, float* o) { p = 0; *o = 0; next(t, 0, o, 1); } void next(float t, float at, float* o, int n = N) { memset(o, 0, sizeof(float) * n); if (p <= 0 && t > 0 && (int)at < n) o[(int)at] = t; p = t; } };
+inline float peakOf(const float* a) { float m = 0; for (int i = 0; i < N; ++i) if (a[i] > m) m = a[i]; return m; }
+struct Quiet { int c; void ctor() { c = -1; } template <class A> void next(Ctx& x, double sr, A a, float th, float t, int act, float* o, int n) { int e = (int)(sr * t); for (int i = 0; i < n; ++i) { o[i] = 0; if (std::fabs(at(a, i)) > th) c = 0; else if (c >= 0 && ++c >= e) { x.act(act); o[i] = 1; } } } };
+struct Once { float p; void ctor() { p = 0; } void next(Ctx& x, float t) { if (t > 0 && p <= 0) x.done = true; p = t; } };
 #include "rt_fx.h"
 }

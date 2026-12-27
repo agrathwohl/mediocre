@@ -20,7 +20,7 @@ public:
         for (size_t i = 0; i < bound::knobs.size(); ++i) knob[i] = bound::knobs[i].def;
         applyKnobs();
         pool.reset(new Slot[poolSize]);
-        for (int i = 0; i < poolSize; ++i) { start(pool[i], 60, .5f); pool[i].on = false; }      // makes every delay line now, so a later note finds its memory ready
+        for (int i = 0; i < poolSize; ++i) for (int key : {0, 127, 60}) { start(pool[i], key, .5f); pool[i].on = false; }   // makes every delay line now, at its longest, so a later note finds its memory ready
         eachFx([&](auto& s, int i) { s.init(sr, bound::setup.seed + 7919 * (i + 1), bound::chainArgs[(size_t)i], host); });
         seed = bound::setup.seed; age = 0;
     }

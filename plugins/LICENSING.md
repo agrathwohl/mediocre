@@ -52,7 +52,7 @@ Faust licences are from [faustlibraries](https://github.com/grame-cncm/faustlibr
 | `PitchShift` (!) | none | Overlapping grains | Dattorro, "Effect Design, Part 2", JAES 45(10), 1997. The help page gives window and overlap | `ef.transpose_windowed`, MIT (Hann windows) | Audibly different |
 | `LocalIn/Out`, buses, arithmetic, `tanh`, `Sanitize` | all (LocalIn/Out: none) | Plumbing | School maths, `std::sin`, `std::tanh`. (!) Order and mixing of buses | not needed | Same |
 
-**Also needs a rewrite: `compile.py`.** It writes its own text into every plugin, and that text follows SuperCollider rules (when values glide, how voices start). The operator numbers can be found cleanly by compiling one tiny SynthDef per operator. For `bind.py`, `Engine.h` and `Bind.h`, write down whether their author read SuperCollider source; if so, they join the rewrite. The `.scsyndef` files are output from your own SynthDefs; GPL-3 section 2 covers output only if its content is itself a covered work.
+**Also needs a rewrite: `compile.py`.** It writes its own text into every plugin, and that text follows SuperCollider rules (when values glide, how voices start). The operator numbers can be found cleanly by compiling one tiny SynthDef per operator. `bind.py`, `Engine.h` and `Bind.h` hold no SuperCollider code, but they were written in the same session as `rt.h`, with the SuperCollider source open. To be safe, they join the rewrite too: about 200 lines. The `.scsyndef` files are output from your own SynthDefs; GPL-3 section 2 covers output only if its content is itself a covered work.
 
 ## 3. Clean-room procedure
 
