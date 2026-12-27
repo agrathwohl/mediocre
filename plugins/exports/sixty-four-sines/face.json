@@ -1,0 +1,212 @@
+{
+ "work": "Symphony of a Thousand Subwoofers",
+ "movement": "III. The Long Ascent",
+ "source": "docs/mahler-stott/assets/mvt3.json",
+ "scenes": [
+  {
+   "morph": 0,
+   "label": "Interlude 2: Ghost sinks, horn through tape, Array 1 wakes",
+   "background": "drowned-interlude",
+   "text": "text-tape-wobble",
+   "bg": "#0a1a16",
+   "fg": "#9ab8aa",
+   "cursor": "#356e5c",
+   "palette": {
+    "8": "#e6cc20",
+    "9": "#ffe6a0"
+   }
+  },
+  {
+   "morph": 0.3,
+   "label": "Build II-a: the climb restarts, Fate Motto reversed",
+   "background": "array-eye",
+   "text": "text-rise",
+   "bg": "#2e3038",
+   "fg": "#d8d0c0",
+   "cursor": "#a8843c",
+   "palette": {
+    "8": "#404d60",
+    "9": "#ffe6a0"
+   }
+  },
+  {
+   "morph": 0.6,
+   "label": "Build II-d: ten horns bells up",
+   "background": "array-eye",
+   "text": "text-rise",
+   "bg": "#6a5630",
+   "fg": "#fff6e0",
+   "cursor": "#ffe6a0",
+   "palette": {
+    "8": "#e0e0e0",
+    "9": "#ffe6a0"
+   }
+  },
+  {
+   "morph": 0.8,
+   "label": "Array 8 lights: the ring is closed",
+   "background": "array-eye",
+   "text": "text-rise",
+   "bg": "#7a6438",
+   "fg": "#fffaf0",
+   "cursor": "#fff0d0",
+   "palette": {
+    "8": "#ffffff",
+    "9": "#fff6d8"
+   }
+  },
+  {
+   "morph": 1,
+   "label": "THE THOUSAND: hammer 1",
+   "background": "array-eye",
+   "text": "text-ducked",
+   "bg": "#ffffff",
+   "fg": "#050505",
+   "cursor": "#404040",
+   "palette": {
+    "8": "#ffffff",
+    "9": "#ffffff"
+   }
+  }
+ ],
+ "shaders": {
+  "drowned-interlude": "float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}\nvec3 arrays(vec2 uv,float ar,float n,vec3 c){vec3 o=vec3(0.0);for(int i=0;i<8;i++){if(float(i)<n){float a=6.2832*float(i)/8.0+3.927;vec2 p=0.5+vec2(0.44,0.42)*vec2(cos(a),sin(a));float d=length((uv-p)*vec2(ar,1.0));o+=c*(smoothstep(0.012,0.006,d)+exp(-d*28.0)*0.35);}}return o;}\nvoid mainImage(out vec4 fragColor,in vec2 fragCoord){\n vec2 uv=fragCoord/iResolution.xy;\n vec4 term=texture(iChannel0,uv);\n vec3 P=iPalette[8];\n float sink=P.r,sag=P.g,n=floor(P.b*8.0+0.5),t=iTime;\n vec3 base=iBackgroundColor,lit=iCursorColor;\n float ar=iResolution.x/iResolution.y;\n vec2 q=vec2((uv.x-0.5)*ar,uv.y);\n vec3 col=base*(0.6+0.6*uv.y);\n vec2 p=q*4.0+vec2(0.0,t*0.04);\n for(int i=0;i<3;i++){p+=0.55*vec2(sin(p.y*1.2+t*0.23),cos(p.x*1.1-t*0.19));}\n float c=pow(0.5+0.5*sin(p.x)*sin(p.y),5.0);\n col+=lit*c*0.35*uv.y*uv.y;\n float ray=pow(0.5+0.5*sin(q.x*7.0+uv.y*2.5+0.6*sin(t*0.07)),10.0);\n col+=lit*ray*0.18*smoothstep(0.2,1.0,uv.y);\n vec2 g=vec2(uv.x*34.0,uv.y*20.0+t*(0.08+0.25*sag));\n vec2 id=floor(g);vec2 f=fract(g)-0.5;\n col+=lit*0.25*step(0.95,h21(id))*smoothstep(0.12,0.0,length(f));\n float cy=0.82-0.45*sink;\n float wx=0.5+0.06*sin(t*0.21)+0.015*sin(uv.y*14.0+t*0.9);\n float w=exp(-abs(uv.x-wx)*ar*90.0)*smoothstep(0.22,0.0,abs(uv.y-cy));\n col+=mix(lit,vec3(0.8,0.9,0.88),0.5)*w*0.3*(1.0-0.5*sink);\n float br=0.5+0.5*sin(6.2832*t/14.0);\n float band=smoothstep(0.3+0.08*br,0.0,uv.y);\n col=mix(col,base*0.35,band*0.7);\n col+=arrays(uv,ar,n,iPalette[9]);\n col+=(h21(fragCoord+fract(t*7.0)*91.0)-0.5)*0.04;\n float m=clamp(length(term.rgb-iBackgroundColor)*2.0,0.0,1.0);\n fragColor=vec4(mix(clamp(col,0.0,1.0),term.rgb,m),1.0);\n}\n",
+  "text-tape-wobble": "void mainImage(out vec4 fragColor,in vec2 fragCoord){\n vec2 uv=fragCoord/iResolution.xy;\n vec2 px=1.0/iResolution.xy;\n float a=0.5+iPalette[8].g;\n float t=iTime;\n float off=(sin(t*0.6+uv.y*2.0)*2.0+sin(t*13.0+uv.y*90.0)*0.5)*a*px.x;\n float sag=(0.5+0.5*sin(t*0.37))*a*1.5*px.y;\n vec4 A=texture(iChannel0,uv+vec2(off,sag));\n vec4 B=texture(iChannel0,uv+vec2(off+1.5*px.x,sag+3.0*px.y));\n float ma=clamp(length(A.rgb-iBackgroundColor)*2.0,0.0,1.0);\n float mb=clamp(length(B.rgb-iBackgroundColor)*2.0,0.0,1.0);\n vec3 c=mix(iBackgroundColor,A.rgb,ma);\n c=mix(c,mix(iBackgroundColor,B.rgb,0.35),mb*(1.0-ma));\n fragColor=vec4(c,1.0);\n}\n",
+  "array-eye": "float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}\nfloat arch(vec2 q,float w){float dx=abs(q.x);if(q.y<0.62)return 0.0;if(q.y<0.84)return step(dx,w);return step(length(vec2(dx,q.y-0.84)),w);}\nvec3 arrays(vec2 uv,float ar,float n,vec3 c){vec3 o=vec3(0.0);for(int i=0;i<8;i++){if(float(i)<n){float a=6.2832*float(i)/8.0+3.927;vec2 p=0.5+vec2(0.44,0.42)*vec2(cos(a),sin(a));float d=length((uv-p)*vec2(ar,1.0));o+=c*(smoothstep(0.012,0.006,d)+exp(-d*28.0)*0.35);}}return o;}\nvoid mainImage(out vec4 fragColor,in vec2 fragCoord){\n vec2 uv=fragCoord/iResolution.xy;\n vec4 term=texture(iChannel0,uv);\n vec3 P=iPalette[8];\n float lv=P.r,sp=P.g,n=floor(P.b*8.0+0.5),t=iTime;\n float k=n/8.0;\n vec3 base=iBackgroundColor,lit=iCursorColor;\n float ar=iResolution.x/iResolution.y;\n vec2 q=vec2((uv.x-0.5)*ar,uv.y);\n float fill=mix(0.1,0.98,lv);\n float below=smoothstep(fill+0.1,fill-0.15,uv.y);\n vec3 col=base*(0.5+0.5*uv.y);\n col=mix(col,mix(base,lit,0.3),below*(0.25+0.4*lv));\n float pil=0.0;\n for(int i=1;i<=4;i++){float x=float(i)*0.32;pil=max(pil,smoothstep(0.045,0.025,abs(abs(q.x)-x)));}\n pil*=step(uv.y,0.9);\n col=mix(col,mix(base*0.6,lit,0.15+0.7*below*(0.3+lv)),pil*0.6);\n vec2 c=vec2(0.0,0.76);\n float d=length(q-c);\n float r=abs(fract(d*5.0+t*(0.12+0.5*sp))-0.5);\n float ring=smoothstep(0.42,0.5,r)*exp(-d*1.2)*k*k;\n col=col+(lit-col)*ring*0.6;\n float ex=q.x/0.6;\n float lid=max(1.0-ex*ex,0.0);\n float e=abs(abs(uv.y-0.76)-0.25*lid);\n float eye=smoothstep(0.006,0.0,e)*step(abs(ex),1.0)*k;\n col=mix(col,lit,eye*0.8);\n float inner=arch(q,0.11);\n float rim=arch(q,0.135)-inner;\n col+=lit*exp(-d*5.0)*(0.15+0.6*lv)*(1.0-inner)*0.5;\n col=mix(col,lit*(0.4+0.6*lv),rim);\n col=mix(col,base*0.25,inner);\n float per=mix(14.0,8.0,lv);\n float br=0.5+0.5*sin(6.2832*t/per);\n float band=smoothstep(0.06+0.09*br,0.0,uv.y);\n col=mix(col,mix(base,lit,0.3)*1.1,band*0.55);\n col+=arrays(uv,ar,n,iPalette[9]);\n col+=(h21(fragCoord+fract(t*7.0)*91.0)-0.5)*0.04;\n float m=clamp(length(term.rgb-iBackgroundColor)*2.0,0.0,1.0);\n fragColor=vec4(mix(clamp(col,0.0,1.0),term.rgb,m),1.0);\n}\n",
+  "text-rise": "void mainImage(out vec4 fragColor,in vec2 fragCoord){\n vec2 uv=fragCoord/iResolution.xy;\n vec2 px=1.0/iResolution.xy;\n float lv=iPalette[8].r,sp=iPalette[8].g;\n float w=sin(uv.y*50.0-iTime*(0.8+3.0*sp))*px.x*(0.4+1.2*lv);\n vec4 term=texture(iChannel0,uv+vec2(w,-lv*2.0*px.y));\n float m=clamp(length(term.rgb-iBackgroundColor)*2.0,0.0,1.0);\n float sh=0.92+0.08*sin(uv.x*40.0+uv.y*25.0-iTime*(1.0+2.0*sp));\n vec3 c=mix(term.rgb,min(term.rgb+iCursorColor*0.5,vec3(1.0)),lv*0.6)*mix(1.0,sh,lv);\n fragColor=vec4(mix(term.rgb,c,m),1.0);\n}\n",
+  "text-ducked": "void mainImage(out vec4 fragColor,in vec2 fragCoord){\n vec2 uv=fragCoord/iResolution.xy;\n vec2 px=1.0/iResolution.xy;\n float j=sin(iTime*47.0)*px.x;\n vec4 term=texture(iChannel0,uv+vec2(j,0.0));\n float m=clamp(length(term.rgb-iBackgroundColor)*2.0,0.0,1.0);\n vec3 c=mix(term.rgb,iBackgroundColor,0.5);\n fragColor=vec4(mix(term.rgb,c,m),1.0);\n}\n"
+ },
+ "art": [
+  {
+   "name": "Array 1 waking",
+   "shape": [
+    "·    ·   ",
+    " ·        · ",
+    " ·        · ",
+    "  ░◉    ·   ",
+    "  ▒░"
+   ],
+   "color": "#ffffff",
+   "motion": "still",
+   "morph": [
+    0,
+    0.3
+   ]
+  },
+  {
+   "name": "The Sub-Chorus cluster of 64 sines",
+   "shape": [
+    "●    ●    ●    ●    ●    ●    ●    ●  ",
+    "  ╲    ╲    │    │    │    │    ╱    ╱  ",
+    "              ▁▂▃▄▅▆▇▇▆▅▄▃              ",
+    "        ░░▒▒▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▒▒░░        ",
+    "        ░▒▓█∿ ∿ ∿ ∿ ∿ ∿ ∿ ∿ █▓▒░        ",
+    "    ░▒▓█ ∿  ∿  ∿  ∿  ∿  ∿  ∿  ∿ █▓▒░    ",
+    "    ░▒▓█∿  ∿  ∿  ∿  ∿  ∿  ∿  ∿  █▓▒░    ",
+    " ░▒▓  ∿   ∿   ∿   ∿   ∿   ∿   ∿   ∿ ▓▒░ ",
+    " ░▒▓ ∿   ∿   ∿   ∿   ∿   ∿   ∿   ∿  ▓▒░ ",
+    "    ░▒▓█  ∿  ∿  ∿  ∿  ∿  ∿  ∿  ∿█▓▒░    ",
+    "    ░▒▓█ ∿  ∿  ∿  ∿  ∿  ∿  ∿  ∿ █▓▒░    ",
+    "        ░▒▓█ ∿ ∿ ∿ ∿ ∿ ∿ ∿ ∿█▓▒░        ",
+    "        ░░▒▒▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▒▒░░        ",
+    "              ▀▀▀▀▀▀▀▀▀▀▀▀              ",
+    "░▒▓█▓▒░▒▓█▓▒░▒▓█▓▒░▒▓█▓▒░▒▓█▓▒░▒▓█▓▒░▒▓█"
+   ],
+   "color": "#e0b860",
+   "motion": "breathe",
+   "morph": [
+    0,
+    1
+   ]
+  },
+  {
+   "name": "The eight Surround Arrays igniting one by one around the hall",
+   "shape": [
+    "╲│╱            ",
+    "      ▓▓     ███     ▓█     ",
+    "      6       8      7      ",
+    "                            ",
+    " ▓▓ 5                 4 ▒▓  ",
+    "            ░░░░            ",
+    "           ░ ·· ░           ",
+    "            ░░░░            ",
+    "                       ▒▒   ",
+    "                       3    ",
+    "     ░░ 1          2 ░░     ",
+    "════════════════════════════"
+   ],
+   "color": "#fff0d0",
+   "motion": "drift",
+   "morph": [
+    0.2,
+    0.8
+   ]
+  },
+  {
+   "name": "The smear, two keys beating at once",
+   "shape": [
+    "╲   ╱╲   ╱╲   ╱╲  ",
+    " ╲ ╱  ╲ ╱  ╲ ╱  ╲ ",
+    "  ╳    ╳    ╳    ╳",
+    " ╱ ╲  ╱ ╲  ╱ ╲  ╱ ",
+    "╱   ╲╱   ╲╱   ╲╱  ",
+    "▁▂▃▅▇▅▃▂▁▂▃▅▇▅▃▂▁▂"
+   ],
+   "color": "#c0e8ff",
+   "motion": "drift",
+   "morph": [
+    0.4,
+    1
+   ]
+  },
+  {
+   "name": "THE THOUSAND, white and ducked",
+   "shape": [
+    "●                     ",
+    "     ●        ░░░░░░░░░░░░░░░        ●     ",
+    "          ░░░░▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒░░░░          ",
+    "       ░░░▒▒▒▒▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▒▒▒▒░░░       ",
+    "     ░░▒▒▒▓▓▓▓███████████████▓▓▓▓▒▒▒░░     ",
+    "    ░▒▒▓▓▓███▀▀             ▀▀███▓▓▓▒▒░    ",
+    "   ░▒▓▓██▀  ▸    ·   ·   ·    ◂  ▀██▓▓▒░   ",
+    "  ░▒▓██▌  ▸                     ◂  ▐██▓▒░  ",
+    "● ▒▓██▌ ▸                         ◂ ▐██▓▒ ●",
+    "  ▒▓██▌ ▸            ○            ◂ ▐██▓▒  ",
+    "  ▒▓██▌ ▸                         ◂ ▐██▓▒  ",
+    "  ░▒▓██▌  ▸                     ◂  ▐██▓▒░  ",
+    "   ░▒▓▓██▄  ▸    ·   ·   ·    ◂  ▄██▓▓▒░   ",
+    "    ░▒▒▓▓▓███▄▄             ▄▄███▓▓▓▒▒░    ",
+    "     ░░▒▒▒▓▓▓▓███████████████▓▓▓▓▒▒▒░░     ",
+    "       ░░░▒▒▒▒▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▒▒▒▒░░░       ",
+    "          ░░░░▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒░░░░          ",
+    "     ●        ░░░░░░░░░░░░░░░        ●     ",
+    "                     ●                     ",
+    "   ▁▂▅█▅▂▁  ▁▂▅█▅▂▁  ▁▂▅█▅▂▁  ▁▂▅█▅▂▁"
+   ],
+   "color": "#ffffff",
+   "motion": "breathe",
+   "morph": [
+    0.75,
+    1
+   ]
+  },
+  {
+   "name": "THE HAMMER",
+   "shape": [
+    "· ╭──────╮ ·    ",
+    "  ╭───╯ ╲ ┃ ╱╰───╮  ",
+    " ╭╯ ── ▄█████▄ ──╰╮ ",
+    " │ ━━ █████████ ━━│ ",
+    " ╰╮ ── ▀█████▀ ──╭╯ ",
+    "  ╰───╮ ╱ ┃ ╲╭───╯  ",
+    "    · ╰──────╯ ·"
+   ],
+   "color": "#fff0d0",
+   "motion": "strike",
+   "morph": [
+    0.85,
+    1
+   ]
+  }
+ ]
+}

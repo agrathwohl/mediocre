@@ -1,0 +1,239 @@
+{
+ "work": "Symphony of a Thousand Subwoofers",
+ "movement": "I. Funeral March, Pulled Under",
+ "source": "docs/mahler-stott/assets/mvt1.json",
+ "scenes": [
+  {
+   "morph": 0,
+   "label": "A1 - The Dry Room: Head-Motif alone, the Tread once per bar, the Hiss at 12 kHz, the Sub barely there",
+   "background": "dry-room",
+   "text": "text-dry",
+   "bg": "#0a0a0b",
+   "fg": "#d8d4c8",
+   "cursor": "#d8d4c8",
+   "palette": {
+    "10": "#d8d4c8",
+    "11": "#3a2a20",
+    "12": "#602000",
+    "13": "#000000",
+    "14": "#000000"
+   }
+  },
+  {
+   "morph": 0.3,
+   "label": "B1 - tutti coarsened, cutoff 4 kHz, funeral chorale columns in ember",
+   "background": "ember-pillars",
+   "text": "text-bloom",
+   "bg": "#0d0806",
+   "fg": "#f0e0d0",
+   "cursor": "#ff5a1e",
+   "palette": {
+    "10": "#b0702c",
+    "11": "#ff5a1e",
+    "12": "#20a040",
+    "13": "#000000",
+    "14": "#300000"
+   }
+  },
+  {
+   "morph": 0.55,
+   "label": "TRIO 1 - Wunderhorn in D-flat, cutoff 1.5 kHz, warm lantern behind the filter",
+   "background": "trio-caustics",
+   "text": "text-underwater",
+   "bg": "#0a2a30",
+   "fg": "#d8f4f4",
+   "cursor": "#7fd0d8",
+   "palette": {
+    "10": "#7fd0d8",
+    "11": "#e0a050",
+    "12": "#a0c040",
+    "13": "#000000",
+    "14": "#000000"
+   }
+  },
+  {
+   "morph": 0.8,
+   "label": "A-PRIME 1 - the march returns muffled behind the Wall, cutoff 600 Hz, the Sub the LOUDEST VOICE",
+   "background": "wall-brickwork",
+   "text": "text-muffle",
+   "bg": "#120808",
+   "fg": "#c8b8b0",
+   "cursor": "#8a3a2a",
+   "palette": {
+    "10": "#4a1a1a",
+    "11": "#8a3a2a",
+    "12": "#80c000",
+    "13": "#000000",
+    "14": "#600000"
+   }
+  },
+  {
+   "morph": 1,
+   "label": "CODA 1 - the orchestra behind the Wall, cutoff 180 Hz, silhouettes over brickwork, pressure along the floor",
+   "background": "wall-brickwork",
+   "text": "text-muffle",
+   "bg": "#0e0606",
+   "fg": "#a89890",
+   "cursor": "#6a2a20",
+   "palette": {
+    "10": "#4a1a1a",
+    "11": "#6a2a20",
+    "12": "#e0ff80",
+    "13": "#000000",
+    "14": "#d00000"
+   }
+  }
+ ],
+ "shaders": {
+  "dry-room": "float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}\nvoid mainImage(out vec4 fragColor, in vec2 fragCoord){\n vec2 uv=fragCoord/iResolution.xy;\n vec4 term=texture(iChannel0,uv);\n float m=clamp(length(term.rgb-iBackgroundColor)*2.0,0.0,1.0);\n vec3 grainC=iPalette[10]; vec3 subC=iPalette[11];\n vec3 k=iPalette[12]; float boom=iPalette[13].r;\n vec3 col=iBackgroundColor;\n float t=floor(iTime*12.0);\n float n=h21(floor(fragCoord/2.0)+t*17.13)-0.5;\n float dust=step(0.992,h21(floor(fragCoord/3.0)+floor(iTime*2.0)*7.7));\n float band=0.5+0.5*sin(fragCoord.y*0.21+iTime*0.4);\n col+=grainC*(n*0.35+dust*0.6+band*0.05)*k.r*0.5;\n float breath=0.5+0.5*sin(iTime*0.3927);\n float hgt=0.05+0.09*breath;\n float sx=uv.x*2.0-1.0;\n col+=subC*exp(-pow(uv.y/hgt,2.0))*(1.0-0.7*sx*sx)*k.g;\n float line=(1.0-smoothstep(0.5,1.5,abs(fragCoord.y-0.22*iResolution.y)))*step(abs(sx),0.62);\n col=mix(col,grainC,line*k.b);\n vec2 p=(fragCoord-vec2(0.5*iResolution.x,0.22*iResolution.y))/iResolution.y;\n float r=length(p);\n float core=1.0-smoothstep(0.05,0.075,r);\n float ring=1.0-smoothstep(0.0,0.006,abs(r-0.2));\n float wash=exp(-r*3.5);\n col=mix(col,vec3(1.0),clamp(boom*(core+0.7*ring+0.5*wash),0.0,1.0));\n col=clamp(col,0.0,1.0);\n fragColor=vec4(mix(col,term.rgb,m),1.0);\n}\n",
+  "text-dry": "float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}\nvoid mainImage(out vec4 fragColor, in vec2 fragCoord){\n vec2 uv=fragCoord/iResolution.xy;\n vec4 c=texture(iChannel0,uv);\n float m=clamp(length(c.rgb-iBackgroundColor)*2.0,0.0,1.0);\n float g=h21(floor(fragCoord)+floor(iTime*10.0)*3.1)-0.5;\n vec3 o=c.rgb*(1.0+g*0.06);\n fragColor=vec4(mix(c.rgb,o,m),1.0);\n}\n",
+  "ember-pillars": "float h11(float x){return fract(sin(x*127.1)*43758.5453);}\nfloat h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}\nfloat vn(vec2 p){vec2 i=floor(p);vec2 f=fract(p);f=f*f*(3.0-2.0*f);\n float a=h21(i),b=h21(i+vec2(1.0,0.0)),c=h21(i+vec2(0.0,1.0)),d=h21(i+vec2(1.0,1.0));\n return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);}\nvoid mainImage(out vec4 fragColor, in vec2 fragCoord){\n vec2 uv=fragCoord/iResolution.xy;\n vec4 term=texture(iChannel0,uv);\n float m=clamp(length(term.rgb-iBackgroundColor)*2.0,0.0,1.0);\n vec3 emb=iPalette[10]; vec3 hot=iPalette[11]; vec3 k=iPalette[12];\n float x=uv.x*7.0; float id=floor(x); float fx=fract(x)-0.5;\n float w=0.16+0.12*h11(id);\n float colm=1.0-smoothstep(w-0.05,w,abs(fx));\n float top=k.g*(0.5+0.5*h11(id+3.0));\n float vert=1.0-smoothstep(top-0.3,top,uv.y);\n float fl=vn(vec2(id*5.0+fx*3.0,uv.y*5.0-iTime*0.6));\n float heat=colm*vert*(0.45+0.55*fl)*(1.1-uv.y*0.7);\n vec3 c=mix(emb,hot,smoothstep(0.25,0.75,heat));\n c=mix(c,vec3(1.0),smoothstep(0.55,1.0,heat)*k.r);\n vec3 col=iBackgroundColor+c*heat*0.75;\n col+=emb*exp(-abs(fx)*5.0)*vert*0.12;\n col+=emb*exp(-uv.y*7.0)*0.25*(0.6+0.4*vn(vec2(uv.x*6.0,iTime*0.2)));\n col*=1.0-smoothstep(0.6,1.0,uv.y)*k.b;\n col+=(h21(floor(fragCoord/2.0)+floor(iTime*12.0))-0.5)*0.04;\n col=clamp(col,0.0,1.0);\n fragColor=vec4(mix(col,term.rgb,m),1.0);\n}\n",
+  "text-bloom": "void mainImage(out vec4 fragColor, in vec2 fragCoord){\n vec2 uv=fragCoord/iResolution.xy; vec2 px=1.0/iResolution.xy;\n float heat=iPalette[14].r;\n vec4 c=texture(iChannel0,uv);\n float m=clamp(length(c.rgb-iBackgroundColor)*2.0,0.0,1.0);\n vec3 acc=vec3(0.0);\n for(int i=0;i<8;i++){\n  float a=float(i)*0.7853982+0.39;\n  vec2 o=vec2(cos(a),sin(a))*(2.5+2.0*heat)*px;\n  vec3 s=texture(iChannel0,uv+o).rgb;\n  float sm=clamp(length(s-iBackgroundColor)*2.0,0.0,1.0);\n  acc+=sm*mix(s,iPalette[11],0.5);\n }\n acc/=8.0;\n vec3 halo=iBackgroundColor+acc*(0.35+0.35*heat);\n vec3 txt=mix(c.rgb,vec3(1.0),0.3*heat)+acc*0.1;\n fragColor=vec4(mix(halo,txt,m),1.0);\n}\n",
+  "trio-caustics": "float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}\nvoid mainImage(out vec4 fragColor, in vec2 fragCoord){\n vec2 uv=fragCoord/iResolution.xy;\n vec4 term=texture(iChannel0,uv);\n float m=clamp(length(term.rgb-iBackgroundColor)*2.0,0.0,1.0);\n vec3 aqua=iPalette[10]; vec3 lan=iPalette[11]; vec3 k=iPalette[12];\n float asp=iResolution.x/iResolution.y;\n vec2 q=vec2(uv.x*asp,uv.y)*5.0;\n float t=iTime*0.25;\n for(int i=0;i<3;i++){float fi=float(i); q+=vec2(sin(q.y*1.7+t+fi),cos(q.x*1.3-t*1.2+fi*2.0))*0.55;}\n float ca=1.0-smoothstep(0.0,0.35,abs(sin(q.x)*sin(q.y)));\n float light=pow(clamp(mix(1.0,uv.y,k.b),0.0,1.0),1.5);\n float shaft=pow(0.5+0.5*sin(uv.x*asp*9.0+uv.y*2.5+sin(iTime*0.13)*2.0),6.0)*smoothstep(0.2,1.0,uv.y);\n vec3 col=iBackgroundColor;\n col+=aqua*(ca*0.35*k.r*light+shaft*0.12*light+light*0.06);\n vec2 lp=vec2(0.5*asp,0.45+0.03*sin(iTime*0.2));\n float ld=length(vec2(uv.x*asp,uv.y)-lp);\n col+=lan*exp(-ld*4.0)*k.g*0.6;\n vec2 mg=vec2(uv.x*asp*24.0,uv.y*24.0+iTime*0.4);\n vec2 mi=floor(mg); vec2 mf=fract(mg)-0.5;\n float mo=step(0.93,h21(mi))*(1.0-smoothstep(0.05,0.12,length(mf)));\n col+=aqua*mo*0.25*light;\n col*=0.55+0.45*smoothstep(0.0,0.5,uv.y);\n col=clamp(col,0.0,1.0);\n fragColor=vec4(mix(col,term.rgb,m),1.0);\n}\n",
+  "text-underwater": "void mainImage(out vec4 fragColor, in vec2 fragCoord){\n vec2 uv=fragCoord/iResolution.xy;\n float t=iTime;\n vec2 off=vec2(sin(uv.y*18.0+t*0.9)*0.0016+sin(uv.y*41.0-t*1.3)*0.0006, sin(uv.x*14.0+t*0.7)*0.0012);\n vec4 c=texture(iChannel0,uv+off);\n float m=clamp(length(c.rgb-iBackgroundColor)*2.0,0.0,1.0);\n vec3 tint=c.rgb*vec3(0.85,1.0,1.05)+iPalette[10]*0.08;\n float sh=0.92+0.08*sin(uv.x*60.0+uv.y*40.0+t*1.5);\n fragColor=vec4(mix(c.rgb,tint*sh,m),1.0);\n}\n",
+  "wall-brickwork": "float h11(float x){return fract(sin(x*127.1)*43758.5453);}\nfloat h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}\nvoid mainImage(out vec4 fragColor, in vec2 fragCoord){\n vec2 uv=fragCoord/iResolution.xy;\n vec4 term=texture(iChannel0,uv);\n float m=clamp(length(term.rgb-iBackgroundColor)*2.0,0.0,1.0);\n vec3 mar=iPalette[10]; vec3 back=iPalette[11]; vec3 k=iPalette[12];\n float asp=iResolution.x/iResolution.y;\n float th=k.r;\n float id=floor(uv.x*9.0);\n float fx=fract(uv.x*9.0)-0.5+0.03*sin(iTime*0.25+id*1.7);\n float w=0.22+0.12*h11(id);\n float h=0.3+0.25*h11(id+7.0);\n float top=h+0.05*(1.0-(fx/w)*(fx/w));\n float e=mix(0.01,0.08,th);\n float d=max((abs(fx)-w)*asp/9.0,uv.y-top);\n float sil=1.0-smoothstep(-e,e,d);\n float glow=exp(-abs(uv.y-0.55)*3.0);\n vec3 behind=back*glow*(1.0-sil*0.85);\n float bh=mix(0.05,0.08,th);\n vec2 bp=vec2(uv.x*asp,uv.y)/vec2(bh*2.2,bh);\n float row=floor(bp.y); bp.x+=mod(row,2.0)*0.5;\n vec2 f=fract(bp); vec2 bi=floor(bp);\n float gap=mix(0.10,0.035,th);\n float brick=step(gap,f.y)*step(f.y,1.0-gap)*step(gap*0.45,f.x)*step(f.x,1.0-gap*0.45);\n float trans=1.0-th*0.8;\n vec3 bc=mar*(0.55+0.45*h21(bi))*(0.4+0.6*trans*glow+0.3*glow)*(1.0-sil*0.6*(0.4+0.6*trans));\n bc+=(h21(floor(fragCoord/2.0))-0.5)*0.02;\n vec3 col=iBackgroundColor+mix(behind*(0.6+0.4*trans),bc,brick);\n float breath=0.5+0.5*sin(iTime*0.3927);\n col+=mix(mar,back,0.5)*1.4*exp(-uv.y/(0.04+0.06*breath))*k.g;\n float side=exp(-min(uv.x,1.0-uv.x)*12.0)*(1.0-smoothstep(0.1,0.55,uv.y));\n col+=back*side*k.b*(0.6+0.4*(1.0-breath));\n col=clamp(col,0.0,1.0);\n fragColor=vec4(mix(col,term.rgb,m),1.0);\n}\n",
+  "text-muffle": "void mainImage(out vec4 fragColor, in vec2 fragCoord){\n vec2 uv=fragCoord/iResolution.xy; vec2 px=1.0/iResolution.xy;\n float amt=iPalette[14].r;\n vec4 c0=texture(iChannel0,uv);\n vec3 acc=vec3(0.0);\n for(int i=-2;i<=2;i++){for(int j=-1;j<=1;j++){\n  acc+=texture(iChannel0,uv+vec2(float(i)*1.3,float(j)*1.3)*px*(0.6+amt)).rgb;}}\n vec3 blur=acc/15.0;\n vec3 o=mix(c0.rgb,blur,0.35+0.35*amt);\n o=mix(o,iBackgroundColor,0.2*amt);\n vec3 g=texture(iChannel0,uv+vec2(0.0,(3.0+5.0*amt)*px.y)).rgb;\n float gm=clamp(length(g-iBackgroundColor)*2.0,0.0,1.0);\n float m=clamp(length(c0.rgb-iBackgroundColor)*2.0,0.0,1.0);\n o+=(g-iBackgroundColor)*gm*(1.0-m)*0.22*amt;\n fragColor=vec4(o,1.0);\n}\n"
+ },
+ "art": [
+  {
+   "name": "THE TREAD, dry",
+   "shape": [
+    "▄██████▄",
+    "▐████████▌",
+    "▐██▓▓▓▓██▌",
+    "▐████████▌",
+    " ▀▀▀▀▀▀▀▀"
+   ],
+   "color": "#d8d4c8",
+   "motion": "strike",
+   "morph": [
+    0,
+    0.4
+   ]
+  },
+  {
+   "name": "THE HISS",
+   "shape": [
+    "░·∙░ ·∙ ░·  ∙░· ∙░",
+    " ∙░· ░ ∙·░ ·∙ ░∙·",
+    "░ ·∙░·∙ ░ ∙·░ ·∙ ░",
+    " ·░∙ ·░∙· ░·∙ ░·∙",
+    "∙░ ·∙░ ·∙░· ∙░ ·∙░",
+    " ░∙· ░·∙ ·░ ∙·░ ∙·",
+    "░·∙ ░∙· ░·∙ ░ ·∙░"
+   ],
+   "color": "#d8d4c8",
+   "motion": "drift",
+   "morph": [
+    0,
+    1
+   ]
+  },
+  {
+   "name": "The plate reverb tail, lengthening",
+   "shape": [
+    "╓────────────────────────────╖",
+    "║█▓▒░·                       ║",
+    "║█▓▓▒▒░░··                   ║",
+    "║█▓▓▓▒▒▒░░░···               ║",
+    "║█▓▓▓▓▒▒▒▒░░░░····           ║",
+    "║█▓▓▓▓▓▒▒▒▒▒░░░░░·····       ║",
+    "║█▓▓▓▓▓▓▒▒▒▒▒▒░░░░░░░······  ║",
+    "║█▓▓▓▓▓▓▓▒▒▒▒▒▒▒░░░░░░░░░····║",
+    "║█▓▓▓▓▓▓▓▓▒▒▒▒▒▒▒▒░░░░░░░░░░░·",
+    "╙────────────────────────────╜"
+   ],
+   "color": "#d8d4c8",
+   "motion": "breathe",
+   "morph": [
+    0.2,
+    0.8
+   ]
+  },
+  {
+   "name": "Wow and flutter, a sagging ribbon",
+   "shape": [
+    "════╗                        ╔════",
+    "░▒▓▓╚╗                     ╔═╝▓▓▒░",
+    "  ░▒▓╚═╗                ╔═╝▓▒░",
+    "     ░▒╚═╗   ╭──╮     ╔═╝▒░",
+    "        ░╚═╗╱░▒▒░╲  ╔═╝░",
+    "           ╚╝ ·  · ╲╔╝",
+    "              ·     ╚╗ ·",
+    "                ·    ╚═══════════",
+    "              ·        ░▒▓▒░ ·",
+    "                  ·       ·"
+   ],
+   "color": "#d8d4c8",
+   "motion": "sag",
+   "morph": [
+    0.2,
+    1
+   ]
+  },
+  {
+   "name": "THE WALL, thickening as the cutoff falls",
+   "shape": [
+    "┌─────┬─────┬─────┬─────┬─────┬─────┐",
+    "│░ ░ ░│ ░ ░ │░ ░ ░│ ░ ░ │░ ░ ░│ ░ ░ │",
+    "├──┬──┴──┬──┴──┬──┴──┬──┴──┬──┴──┬──┤",
+    "│░░│░░░░░│░░░░░│░░░░░│░░░░░│░░░░░│░░│",
+    "├──┴──┬──┴──┬──┴──┬──┴──┬──┴──┬──┴──┤",
+    "│▒░▒░▒│░▒░▒░│▒░▒░▒│░▒░▒░│▒░▒░▒│░▒░▒░│",
+    "├──┬──┴──┬──┴──┬──┴──┬──┴──┬──┴──┬──┤",
+    "│▒▒│▒▒▒▒▒│▒▒▒▒▒│▒▒▒▒▒│▒▒▒▒▒│▒▒▒▒▒│▒▒│",
+    "├──┴──┬──┴──┬──┴──┬──┴──┬──┴──┬──┴──┤",
+    "│▓▒▓▒▓│▒▓▒▓▒│▓▒▓▒▓│▒▓▒▓▒│▓▒▓▒▓│▒▓▒▓▒│",
+    "├──┬──┴──┬──┴──┬──┴──┬──┴──┬──┴──┬──┤",
+    "│▓▓│▓▓▓▓▓│▓▓▓▓▓│▓▓▓▓▓│▓▓▓▓▓│▓▓▓▓▓│▓▓│",
+    "├──┴──┬──┴──┬──┴──┬──┴──┬──┴──┬──┴──┤",
+    "│█▓█▓█│▓█▓█▓│█▓█▓█│▓█▓█▓│█▓█▓█│▓█▓█▓│",
+    "├─────┴─────┴─────┴─────┴─────┴─────┤",
+    "│███████████████████████████████████│",
+    "└───────────────────────────────────┘"
+   ],
+   "color": "#f0e0d0",
+   "motion": "sink",
+   "morph": [
+    0.4,
+    1
+   ]
+  },
+  {
+   "name": "THE TREAD, behind the wall",
+   "shape": [
+    "░░▒▒▒▒▒▒▒▒░░",
+    " ░▒▓▓▓▓▓▓▓▓▓▓▒░",
+    "░▒▓▓████████▓▓▒░",
+    "░▒▓██████████▓▒░",
+    "░▒▓▓████████▓▓▒░",
+    " ░▒▓▓▓▓▓▓▓▓▓▓▒░",
+    "  ░░▒▒▒▒▒▒▒▒░░"
+   ],
+   "color": "#f0e0d0",
+   "motion": "strike",
+   "morph": [
+    0.4,
+    1
+   ]
+  },
+  {
+   "name": "THE FATE MOTTO, drowned",
+   "shape": [
+    "≈ ∼ ≈ ∼ ≈ ∼ ≈ ∼ ≈ ∼",
+    " ∼ ≈ ∼ ≈ ∼ ≈ ∼ ≈ ∼ ≈",
+    "░▒▓▒░ ░▒▓▒░ ░▒▓▓▓▓▓▒░",
+    "▒▓█▓▒ ▒▓█▓▒ ▒▓█████▓▒",
+    "░▒▓▒░ ░▒▓▒░ ░▒▓▓▓▓▓▒░",
+    " ∼ ≈ ∼ ≈ ∼ ≈ ∼ ≈ ∼ ≈",
+    "≈ ∼ ≈ ∼ ≈ ∼ ≈ ∼ ≈ ∼"
+   ],
+   "color": "#f0e0d0",
+   "motion": "sink",
+   "morph": [
+    0.5,
+    0.9
+   ]
+  }
+ ]
+}

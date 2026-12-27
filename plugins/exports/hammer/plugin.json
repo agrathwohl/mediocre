@@ -1,0 +1,75 @@
+{
+ "morph": {
+  "bus": "hammerSc"
+ },
+ "code": "Hamr",
+ "from": "Mahler x Stott, movement 3, The Thousand",
+ "kind": "fx",
+ "voice": "hammerBlow",
+ "wrap": false,
+ "fx": [
+  "hammerDuck"
+ ],
+ "tail": 12,
+ "knobs": [
+  {
+   "id": "every",
+   "name": "Blow every",
+   "min": 0,
+   "max": 8,
+   "def": 2,
+   "step": 1,
+   "unit": "bars"
+  },
+  {
+   "id": "depth",
+   "name": "Swallow",
+   "arg": "depthBus",
+   "min": 0,
+   "max": 1,
+   "def": 1
+  },
+  {
+   "id": "back",
+   "name": "Comes back",
+   "arg": "backBus",
+   "min": 0.1,
+   "max": 12,
+   "def": 3.95,
+   "skew": 0.5,
+   "unit": "s"
+  },
+  {
+   "id": "weight",
+   "name": "Weight",
+   "arg": "weightBus",
+   "min": 0,
+   "max": 1,
+   "def": 0.8
+  },
+  {
+   "id": "tune",
+   "name": "Tune",
+   "arg": "tuneBus",
+   "min": 20,
+   "max": 80,
+   "def": 29,
+   "skew": 0.6,
+   "unit": "Hz"
+  },
+  {
+   "id": "swell",
+   "name": "Swell",
+   "arg": "swellBus",
+   "min": 0,
+   "max": 1,
+   "def": 0
+  }
+ ],
+ "name": "Verschlungen",
+ "voices": 6,
+ "amp": 1,
+ "strike": "every",
+ "tagline": "A tuned sub hammer lands on every blow and swallows your track whole, then lets it climb back over the seconds you set.",
+ "why": "The movement's heading reads \"Steigernd bis zum Äussersten, dann verschlungen\": it climbs as far as it can go, then it is swallowed. \"Verschlungen\" means swallowed. At the Thousand, the whole orchestra plays fff and is pushed down to almost nothing under each hammer blow. The plugin does this to your audio: one falling sub blow hits, an optional twelve-second swell of 64 detuned sines rises, and the signal is swallowed, then slowly comes back."
+}
