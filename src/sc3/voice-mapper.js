@@ -651,7 +651,7 @@ export function mapVoiceToSc3(voiceStat, ctx, catalogBanks = null) {
     return { ...base, archetype: 'pluckedMallet', bank: pickExisting(isElec ? 'emily_guitar' : 'acoustic_guitar'), trim: 1.12, fxSend: 0.38, hpf: 72 };
   }
   if (/\b(slap[\s_-]?bass|electric[\s_-]?bass|bass[\s_-]?guitar|fretless)\b/.test(label) || (prog !== null && prog >= 33 && prog <= 37)) {
-    return { ...base, archetype: 'pluckedMallet', bank: pickExisting(prog === 36 || prog === 37 ? 'slap_bass' : 'ebass_pizz', 'ebass_arco'), trim: 1.65, fxSend: 0.14, hpf: 32, lpf: 6800 };
+    return { ...base, archetype: 'pluckedMallet', bank: pickExisting(prog === 36 || prog === 37 ? 'slap_bass' : 'ebass_pizz', 'ebass_arco'), trim: 1.65, pan: 0.0, fxSend: 0.14, hpf: 32, lpf: 6800 };
   }
 
   // GM Pitched Percussion (GM 112..118) — NEVER fall through to piano_grand or cello_sus!
@@ -687,7 +687,7 @@ export function mapVoiceToSc3(voiceStat, ctx, catalogBanks = null) {
       avgM >= 67 ? pickExisting('choir_female', 'choir_satb')
       : avgM <= 54 ? pickExisting('choir_male', 'choir_satb')
       : pickExisting('choir_satb', 'solo_vocal');
-    return { ...base, archetype: 'acousticSus', bank, trim: 1.14, fxSend: 0.56, hpf: 85, lpf: 9800, atk: 0.045, rel: 0.35 };
+    return { ...base, archetype: 'acousticSus', bank, trim: 1.14, pan: 0.0, fxSend: 0.56, hpf: 85, lpf: 9800, atk: 0.045, rel: 0.35 };
   }
 
   // Synths (GM 80..103)

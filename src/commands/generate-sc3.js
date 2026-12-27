@@ -87,8 +87,8 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
   // 2. Locate companion .md / _description.json & extract THIS piece's Section 6 notes
   const companionCtx = await findCompanionContext(absAbc);
 
-  // 3. Build SC3 studio mix plan (agent when enabled & not deterministic, else deterministic)
-  const shouldUseAgent = !options.deterministic && (options.useAgent ?? isAgentEnabled('sc3'));
+  // 3. Build SC3 studio mix plan (AI SC3 designer agent BY DEFAULT unless --deterministic is set; auto-falls back to deterministic on any LLM error)
+  const shouldUseAgent = !options.deterministic && (options.useAgent ?? true);
   let mixPlan = shouldUseAgent
     ? await designSc3MixWithAgent({ parsedData, companionCtx, manifestPath })
     : buildDeterministicMixPlan(parsedData, companionCtx, manifestPath);
