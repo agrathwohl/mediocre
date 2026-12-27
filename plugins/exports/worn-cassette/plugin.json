@@ -1,0 +1,65 @@
+{
+ "morph": {
+  "knob": "hiss",
+  "grow": 9
+ },
+ "code": "Wcas",
+ "from": "Mahler x Stott, movement 3, ghost soprano",
+ "kind": "synth",
+ "voice": "m3RealGhostSop",
+ "wrap": true,
+ "fx": [],
+ "hold": 9,
+ "tail": 3,
+ "amp": 1,
+ "knobs": [
+  {
+   "id": "hiss",
+   "name": "Wear",
+   "arg": "hissBus",
+   "min": 0,
+   "max": 1,
+   "def": 0.6
+  },
+  {
+   "id": "sag",
+   "name": "Sag",
+   "arg": "sagBus",
+   "min": -60,
+   "max": 0,
+   "def": -30,
+   "unit": "cents"
+  },
+  {
+   "id": "rel",
+   "name": "Release",
+   "arg": "relBus",
+   "min": 0.02,
+   "max": 6,
+   "def": 0.8,
+   "skew": 0.4,
+   "unit": "s"
+  }
+ ],
+ "samples": [
+  {
+   "file": "cello_A2.wav",
+   "root": 45.1
+  },
+  {
+   "file": "cello_C3.wav",
+   "root": 48.38
+  },
+  {
+   "file": "cello_Eb3.wav",
+   "root": 51.24
+  },
+  {
+   "file": "cello_G3.wav",
+   "root": 55.42
+  }
+ ],
+ "name": "Sigh That Sinks",
+ "tagline": "A tape voice, here made from cello recordings, whose every held note slides flat as it sustains, through worn-cassette wobble, dropouts and grit.",
+ "why": "The soprano first comes in marked \"sigh-that-sinks\": a short falling phrase on tape whose last note sags 30 cents flat. The plugin does the same thing on every held key: the pitch starts true, then sinks for as long as you hold it, and the Wear knob buries it deeper in cassette wobble, dropouts and grit."
+}

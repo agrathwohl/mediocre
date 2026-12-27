@@ -1,0 +1,76 @@
+{
+ "morph": {
+  "knob": "depth"
+ },
+ "code": "Drwn",
+ "from": "Mahler x Stott, movement 1, the Wall",
+ "kind": "fx",
+ "fx": [
+  "kickEar",
+  "m1DrowningWall",
+  "m1GrowingHall"
+ ],
+ "tail": 15,
+ "knobs": [
+  {
+   "id": "depth",
+   "name": "Depth",
+   "min": 0,
+   "max": 1,
+   "def": 0.5,
+   "args": [
+    {
+     "arg": "wallCutBus",
+     "from": 18500,
+     "to": 180,
+     "exp": true
+    },
+    {
+     "arg": "revRt60Bus",
+     "from": 2,
+     "to": 13
+    }
+   ]
+  },
+  {
+   "id": "tape",
+   "name": "Tape",
+   "arg": "wallWowBus",
+   "min": 0,
+   "max": 1,
+   "def": 0.4
+  },
+  {
+   "id": "press",
+   "name": "Pressure",
+   "arg": "wallResBus",
+   "min": 0.05,
+   "max": 0.45,
+   "def": 0.2
+  },
+  {
+   "id": "heave",
+   "name": "Heave",
+   "arg": "heaveBus",
+   "min": 0,
+   "max": 1,
+   "def": 0.5
+  },
+  {
+   "id": "plate",
+   "name": "Plate",
+   "arg": "revMixBus",
+   "min": 0,
+   "max": 1,
+   "def": 0.2
+  }
+ ],
+ "name": "Behind the Wall",
+ "fixed": {
+  "dynGainBus": 1,
+  "wallBypassBus": 0
+ },
+ "tagline": "Pushes any sound behind a closing low-pass wall, with tape wobble, a ducking pump from your kick and a growing plate tail.",
+ "why": "In the coda the whole orchestra plays at full force, but you hear \"The Orchestra Behind the Wall (cutoff 180 Hz)\": silhouettes, plus pressure coming along the floor. Turn up Depth and the plugin does the same to your track. The level and weight stay, the top end shuts off, and the tape wobble and kick pump keep the sound moving like something heard through bricks.",
+ "latency": 0.005
+}

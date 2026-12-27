@@ -1,0 +1,110 @@
+{
+ "morph": {
+  "knob": "melt",
+  "grow": "time"
+ },
+ "code": "C2tp",
+ "from": "Mahler x Stott, movement 2, the last strain",
+ "kind": "synth",
+ "voice": "celloToTape",
+ "wrap": false,
+ "fx": [
+  "roomAndCeiling"
+ ],
+ "tail": 8,
+ "knobs": [
+  {
+   "id": "melt",
+   "name": "Melt",
+   "arg": "meltBus",
+   "min": 0,
+   "max": 1,
+   "def": 1
+  },
+  {
+   "id": "time",
+   "name": "Takes",
+   "arg": "timeBus",
+   "min": 0.2,
+   "max": 30,
+   "def": 6,
+   "skew": 0.4,
+   "unit": "s"
+  },
+  {
+   "id": "sag",
+   "name": "Sag",
+   "arg": "sagBus",
+   "min": -1200,
+   "max": 0,
+   "def": -130,
+   "skew": 2.5,
+   "unit": "cents"
+  },
+  {
+   "id": "wow",
+   "name": "Wow",
+   "arg": "wowBus",
+   "min": 0,
+   "max": 2,
+   "def": 1
+  },
+  {
+   "id": "holes",
+   "name": "Holes",
+   "arg": "holeBus",
+   "min": 0,
+   "max": 1,
+   "def": 0.3
+  },
+  {
+   "id": "hiss",
+   "name": "Hiss",
+   "arg": "hissBus",
+   "min": 0,
+   "max": 1,
+   "def": 0.35
+  },
+  {
+   "id": "stop",
+   "name": "Reels stop",
+   "arg": "stopBus",
+   "min": 0.05,
+   "max": 4,
+   "def": 1.1,
+   "skew": 0.5,
+   "unit": "s"
+  },
+  {
+   "id": "room",
+   "name": "Room",
+   "arg": "roomBus",
+   "min": 0,
+   "max": 1,
+   "def": 0.25
+  }
+ ],
+ "samples": [
+  {
+   "file": "cello_A2.wav",
+   "root": 45.1
+  },
+  {
+   "file": "cello_C3.wav",
+   "root": 48.38
+  },
+  {
+   "file": "cello_Eb3.wav",
+   "root": 51.24
+  },
+  {
+   "file": "cello_G3.wav",
+   "root": 55.42
+  }
+ ],
+ "name": "Dragged to Death",
+ "voices": 12,
+ "tagline": "A held cello note slowly turns into worn tape: it goes flat, wobbles, drops out and saturates, and when you let go the reels stop.",
+ "why": "In the movement's last strain the tape copy of the dance is \"Last Strain (tape F), Dragged to Death\": it gets slower, lower and darker until the reels stop. Each held note does the same thing over the Takes time. It starts as a clean cello, then sags in pitch, picks up wow, dropouts and hiss, loses its top end, and when you release the key it slows to a halt like a dying transport.",
+ "latency": 0.01
+}

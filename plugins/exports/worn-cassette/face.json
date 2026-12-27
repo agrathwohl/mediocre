@@ -1,0 +1,158 @@
+{
+ "work": "Symphony of a Thousand Subwoofers",
+ "movement": "III. The Long Ascent",
+ "source": "docs/mahler-stott/assets/mvt3.json",
+ "scenes": [
+  {
+   "morph": 0,
+   "label": "Build II-b: pipe and Sub merge, Ghost floats free",
+   "background": "array-eye",
+   "text": "text-rise",
+   "bg": "#3a3020",
+   "fg": "#f0e4c8",
+   "cursor": "#c89a3c",
+   "palette": {
+    "8": "#8080a0",
+    "9": "#ffe6a0"
+   }
+  },
+  {
+   "morph": 0.45,
+   "label": "Interlude 1: tape lurches down, Ghost drowns",
+   "background": "drowned-interlude",
+   "text": "text-tape-wobble",
+   "bg": "#0a1a16",
+   "fg": "#8fb0a4",
+   "cursor": "#2f6a58",
+   "palette": {
+    "8": "#809900",
+    "9": "#ffe6a0"
+   }
+  },
+  {
+   "morph": 0.8,
+   "label": "CODA: the Cassette, third and last",
+   "background": "cassette-reels",
+   "text": "text-tape-wobble",
+   "bg": "#0c0c0c",
+   "fg": "#a8a8a8",
+   "cursor": "#707070",
+   "palette": {
+    "8": "#cc9966"
+   }
+  },
+  {
+   "morph": 1,
+   "label": "the motor slows, the tape runs out, the Hiss thins",
+   "background": "cassette-reels",
+   "text": "text-tape-wobble",
+   "bg": "#0a0a0a",
+   "fg": "#808080",
+   "cursor": "#707070",
+   "palette": {
+    "8": "#4d1a00"
+   }
+  }
+ ],
+ "shaders": {
+  "array-eye": "float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}\nfloat arch(vec2 q,float w){float dx=abs(q.x);if(q.y<0.62)return 0.0;if(q.y<0.84)return step(dx,w);return step(length(vec2(dx,q.y-0.84)),w);}\nvec3 arrays(vec2 uv,float ar,float n,vec3 c){vec3 o=vec3(0.0);for(int i=0;i<8;i++){if(float(i)<n){float a=6.2832*float(i)/8.0+3.927;vec2 p=0.5+vec2(0.44,0.42)*vec2(cos(a),sin(a));float d=length((uv-p)*vec2(ar,1.0));o+=c*(smoothstep(0.012,0.006,d)+exp(-d*28.0)*0.35);}}return o;}\nvoid mainImage(out vec4 fragColor,in vec2 fragCoord){\n vec2 uv=fragCoord/iResolution.xy;\n vec4 term=texture(iChannel0,uv);\n vec3 P=iPalette[8];\n float lv=P.r,sp=P.g,n=floor(P.b*8.0+0.5),t=iTime;\n float k=n/8.0;\n vec3 base=iBackgroundColor,lit=iCursorColor;\n float ar=iResolution.x/iResolution.y;\n vec2 q=vec2((uv.x-0.5)*ar,uv.y);\n float fill=mix(0.1,0.98,lv);\n float below=smoothstep(fill+0.1,fill-0.15,uv.y);\n vec3 col=base*(0.5+0.5*uv.y);\n col=mix(col,mix(base,lit,0.3),below*(0.25+0.4*lv));\n float pil=0.0;\n for(int i=1;i<=4;i++){float x=float(i)*0.32;pil=max(pil,smoothstep(0.045,0.025,abs(abs(q.x)-x)));}\n pil*=step(uv.y,0.9);\n col=mix(col,mix(base*0.6,lit,0.15+0.7*below*(0.3+lv)),pil*0.6);\n vec2 c=vec2(0.0,0.76);\n float d=length(q-c);\n float r=abs(fract(d*5.0+t*(0.12+0.5*sp))-0.5);\n float ring=smoothstep(0.42,0.5,r)*exp(-d*1.2)*k*k;\n col=col+(lit-col)*ring*0.6;\n float ex=q.x/0.6;\n float lid=max(1.0-ex*ex,0.0);\n float e=abs(abs(uv.y-0.76)-0.25*lid);\n float eye=smoothstep(0.006,0.0,e)*step(abs(ex),1.0)*k;\n col=mix(col,lit,eye*0.8);\n float inner=arch(q,0.11);\n float rim=arch(q,0.135)-inner;\n col+=lit*exp(-d*5.0)*(0.15+0.6*lv)*(1.0-inner)*0.5;\n col=mix(col,lit*(0.4+0.6*lv),rim);\n col=mix(col,base*0.25,inner);\n float per=mix(14.0,8.0,lv);\n float br=0.5+0.5*sin(6.2832*t/per);\n float band=smoothstep(0.06+0.09*br,0.0,uv.y);\n col=mix(col,mix(base,lit,0.3)*1.1,band*0.55);\n col+=arrays(uv,ar,n,iPalette[9]);\n col+=(h21(fragCoord+fract(t*7.0)*91.0)-0.5)*0.04;\n float m=clamp(length(term.rgb-iBackgroundColor)*2.0,0.0,1.0);\n fragColor=vec4(mix(clamp(col,0.0,1.0),term.rgb,m),1.0);\n}\n",
+  "text-rise": "void mainImage(out vec4 fragColor,in vec2 fragCoord){\n vec2 uv=fragCoord/iResolution.xy;\n vec2 px=1.0/iResolution.xy;\n float lv=iPalette[8].r,sp=iPalette[8].g;\n float w=sin(uv.y*50.0-iTime*(0.8+3.0*sp))*px.x*(0.4+1.2*lv);\n vec4 term=texture(iChannel0,uv+vec2(w,-lv*2.0*px.y));\n float m=clamp(length(term.rgb-iBackgroundColor)*2.0,0.0,1.0);\n float sh=0.92+0.08*sin(uv.x*40.0+uv.y*25.0-iTime*(1.0+2.0*sp));\n vec3 c=mix(term.rgb,min(term.rgb+iCursorColor*0.5,vec3(1.0)),lv*0.6)*mix(1.0,sh,lv);\n fragColor=vec4(mix(term.rgb,c,m),1.0);\n}\n",
+  "drowned-interlude": "float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}\nvec3 arrays(vec2 uv,float ar,float n,vec3 c){vec3 o=vec3(0.0);for(int i=0;i<8;i++){if(float(i)<n){float a=6.2832*float(i)/8.0+3.927;vec2 p=0.5+vec2(0.44,0.42)*vec2(cos(a),sin(a));float d=length((uv-p)*vec2(ar,1.0));o+=c*(smoothstep(0.012,0.006,d)+exp(-d*28.0)*0.35);}}return o;}\nvoid mainImage(out vec4 fragColor,in vec2 fragCoord){\n vec2 uv=fragCoord/iResolution.xy;\n vec4 term=texture(iChannel0,uv);\n vec3 P=iPalette[8];\n float sink=P.r,sag=P.g,n=floor(P.b*8.0+0.5),t=iTime;\n vec3 base=iBackgroundColor,lit=iCursorColor;\n float ar=iResolution.x/iResolution.y;\n vec2 q=vec2((uv.x-0.5)*ar,uv.y);\n vec3 col=base*(0.6+0.6*uv.y);\n vec2 p=q*4.0+vec2(0.0,t*0.04);\n for(int i=0;i<3;i++){p+=0.55*vec2(sin(p.y*1.2+t*0.23),cos(p.x*1.1-t*0.19));}\n float c=pow(0.5+0.5*sin(p.x)*sin(p.y),5.0);\n col+=lit*c*0.35*uv.y*uv.y;\n float ray=pow(0.5+0.5*sin(q.x*7.0+uv.y*2.5+0.6*sin(t*0.07)),10.0);\n col+=lit*ray*0.18*smoothstep(0.2,1.0,uv.y);\n vec2 g=vec2(uv.x*34.0,uv.y*20.0+t*(0.08+0.25*sag));\n vec2 id=floor(g);vec2 f=fract(g)-0.5;\n col+=lit*0.25*step(0.95,h21(id))*smoothstep(0.12,0.0,length(f));\n float cy=0.82-0.45*sink;\n float wx=0.5+0.06*sin(t*0.21)+0.015*sin(uv.y*14.0+t*0.9);\n float w=exp(-abs(uv.x-wx)*ar*90.0)*smoothstep(0.22,0.0,abs(uv.y-cy));\n col+=mix(lit,vec3(0.8,0.9,0.88),0.5)*w*0.3*(1.0-0.5*sink);\n float br=0.5+0.5*sin(6.2832*t/14.0);\n float band=smoothstep(0.3+0.08*br,0.0,uv.y);\n col=mix(col,base*0.35,band*0.7);\n col+=arrays(uv,ar,n,iPalette[9]);\n col+=(h21(fragCoord+fract(t*7.0)*91.0)-0.5)*0.04;\n float m=clamp(length(term.rgb-iBackgroundColor)*2.0,0.0,1.0);\n fragColor=vec4(mix(clamp(col,0.0,1.0),term.rgb,m),1.0);\n}\n",
+  "text-tape-wobble": "void mainImage(out vec4 fragColor,in vec2 fragCoord){\n vec2 uv=fragCoord/iResolution.xy;\n vec2 px=1.0/iResolution.xy;\n float a=0.5+iPalette[8].g;\n float t=iTime;\n float off=(sin(t*0.6+uv.y*2.0)*2.0+sin(t*13.0+uv.y*90.0)*0.5)*a*px.x;\n float sag=(0.5+0.5*sin(t*0.37))*a*1.5*px.y;\n vec4 A=texture(iChannel0,uv+vec2(off,sag));\n vec4 B=texture(iChannel0,uv+vec2(off+1.5*px.x,sag+3.0*px.y));\n float ma=clamp(length(A.rgb-iBackgroundColor)*2.0,0.0,1.0);\n float mb=clamp(length(B.rgb-iBackgroundColor)*2.0,0.0,1.0);\n vec3 c=mix(iBackgroundColor,A.rgb,ma);\n c=mix(c,mix(iBackgroundColor,B.rgb,0.35),mb*(1.0-ma));\n fragColor=vec4(c,1.0);\n}\n",
+  "cassette-reels": "float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}\nfloat seg(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/dot(ba,ba),0.0,1.0);return length(pa-ba*h);}\nvec2 reel(vec2 p,float ang,float spool){\n float d=length(p);\n float rim=smoothstep(0.006,0.0,abs(d-0.2));\n float hub=smoothstep(0.005,0.0,abs(d-0.055));\n float a=atan(p.y,p.x)+ang;\n float spk=smoothstep(0.005,0.0,d*abs(sin(a*3.0)))*step(0.02,d)*step(d,0.19);\n float tape=step(d,spool)*step(0.06,d);\n return vec2(max(rim,max(hub,spk)),tape);\n}\nvoid mainImage(out vec4 fragColor,in vec2 fragCoord){\n vec2 uv=fragCoord/iResolution.xy;\n vec4 term=texture(iChannel0,uv);\n vec3 P=iPalette[8];\n float hiss=P.r,sp=P.g,rem=P.b,t=iTime;\n vec3 base=iBackgroundColor,lit=iCursorColor;\n float ar=iResolution.x/iResolution.y;\n vec2 q=vec2((uv.x-0.5)*ar,uv.y);\n vec3 col=base;\n vec2 b=abs(q-vec2(0.0,0.5))-vec2(0.62,0.3);\n float sd=length(max(b,0.0))+min(max(b.x,b.y),0.0)-0.03;\n col=mix(col,lit,smoothstep(0.004,0.0,abs(sd))*0.7);\n float ang=-(t*sp*2.0+0.25*sp*sin(t*1.3));\n float sL=mix(0.065,0.19,rem);\n float sR=mix(0.19,0.065,rem);\n vec2 L=reel(q-vec2(-0.3,0.55),ang,sL);\n vec2 R=reel(q-vec2(0.3,0.55),ang,sR);\n vec3 oxide=mix(lit,vec3(0.35,0.27,0.2),0.5)*0.6;\n col=mix(col,oxide,max(L.y,R.y)*0.8);\n col=mix(col,lit,max(L.x,R.x));\n float pd=min(seg(q,vec2(-0.3,0.55-sL),vec2(-0.44,0.26)),min(seg(q,vec2(-0.44,0.26),vec2(0.44,0.26)),seg(q,vec2(0.44,0.26),vec2(0.3,0.55-sR))));\n col=mix(col,oxide*1.4,smoothstep(0.004,0.0,pd)*step(0.005,rem));\n vec2 cp=q-vec2(0.12,0.235);\n float cap=smoothstep(0.004,0.0,abs(length(cp)-0.02));\n col=mix(col,lit,cap);\n col=mix(col,lit*0.8,step(abs(q.x),0.04)*step(abs(uv.y-0.235),0.015)*0.6);\n col+=(h21(fragCoord+fract(t*9.0)*77.0)-0.5)*0.14*hiss;\n float m=clamp(length(term.rgb-iBackgroundColor)*2.0,0.0,1.0);\n fragColor=vec4(mix(clamp(col,0.0,1.0),term.rgb,m),1.0);\n}\n"
+ },
+ "art": [
+  {
+   "name": "THE GHOST SOPRANO sighing and sinking",
+   "shape": [
+    "·  ╷   ",
+    "     ┆ ░ ",
+    "   ░ ┆   ",
+    "     ╎░  ",
+    "    ░╲   ",
+    "      ╲░"
+   ],
+   "color": "#d8d4c8",
+   "motion": "sag",
+   "morph": [
+    0,
+    0.6
+   ]
+  },
+  {
+   "name": "THE GHOST SOPRANO drowning",
+   "shape": [
+    "╷         ",
+    "      ┆ ░       ",
+    "     ░┆         ",
+    "      ╎ ░       ",
+    "  ░  ░╎    ░    ",
+    " ░▒░▒░┊░▒░░▒░░  ",
+    "▒▓▒▓▓▒▓▓▓▒▓▓▓▒▓▒",
+    "▓██▓███████▓███▓",
+    "████████████████"
+   ],
+   "color": "#9ab8aa",
+   "motion": "sink",
+   "morph": [
+    0.35,
+    0.8
+   ]
+  },
+  {
+   "name": "THE HISS at 400 Hz",
+   "shape": [
+    "▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁",
+    " ·  ░ · ·  ░ ·  · ",
+    "░ · · ░  · ░ · ░ ·",
+    " ░·░ · ░░ · ░·░ · ",
+    "░░·░░·░▒░·░░·░▒░░░",
+    "▒░▒░▒▒░▒▒░▒░▒▒░▒░▒",
+    "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔"
+   ],
+   "color": "#c8ccd4",
+   "motion": "breathe",
+   "morph": [
+    0.3,
+    1
+   ]
+  },
+  {
+   "name": "THE CASSETTE, third and last, with the sag",
+   "shape": [
+    "╭──────────────────╮",
+    "│ ╭───╮      ╭───╮ │",
+    "│ │ ◉ │      │ ◌ │ │",
+    "│ ╰─┬─╯      ╰─┬─╯ │",
+    "│   ╰╮        ╭╯   │",
+    "│    ╰─╮    ╭─╯    │",
+    "│      ╰────╯      │",
+    "╰──────────────────╯",
+    "  -25   -40   -50"
+   ],
+   "color": "#d8d4c8",
+   "motion": "sag",
+   "morph": [
+    0.55,
+    1
+   ]
+  },
+  {
+   "name": "THE TAPE running out",
+   "shape": [
+    "·      ·    ",
+    " ╭────╮   ░   ·    ",
+    " │ ○  ├▓▓▒▒░░ ░  · ",
+    " │  ○ ├▓▒▒░ ░   ·  ",
+    " ╰────╯ ░  ·     · ",
+    " ▔▔▔▔▔▔  ▁   ▁    ▁"
+   ],
+   "color": "#707070",
+   "motion": "drift",
+   "morph": [
+    0.85,
+    1
+   ]
+  }
+ ]
+}

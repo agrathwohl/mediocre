@@ -1,0 +1,47 @@
+{
+ "morph": {
+  "knob": "det",
+  "grow": 4
+ },
+ "code": "S64s",
+ "from": "Mahler x Stott, movement 3, the sub choir",
+ "kind": "synth",
+ "voice": "m3SurroundSubChorus",
+ "wrap": true,
+ "fx": [],
+ "hold": 300,
+ "tail": 3,
+ "amp": 0.9,
+ "knobs": [
+  {
+   "id": "det",
+   "name": "Spread",
+   "arg": "detuneBus",
+   "min": 4,
+   "max": 28,
+   "def": 14,
+   "unit": "cents"
+  },
+  {
+   "id": "gain",
+   "name": "Level",
+   "arg": "gainBus",
+   "min": 0,
+   "max": 1.5,
+   "def": 1
+  },
+  {
+   "id": "rel",
+   "name": "Release",
+   "arg": "relBus",
+   "min": 0.02,
+   "max": 8,
+   "def": 1.2,
+   "skew": 0.4,
+   "unit": "s"
+  }
+ ],
+ "name": "The Thousand",
+ "tagline": "Every key you press becomes 64 detuned sine waves, a clean, wide sub that beats slowly against itself, with no distortion.",
+ "why": "At the peak of the movement the score reads \"THE THOUSAND - 64 detuned sines, all 8 arrays surround the hall\", and the whole room fills with deep, slowly beating pressure. The plugin builds every note the same way: 64 sine waves spread across a few cents, which you feel in your chest more than hear as a tone."
+}

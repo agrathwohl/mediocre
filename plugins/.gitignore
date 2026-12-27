@@ -1,0 +1,5 @@
+# made by the build, or recordings and patches that must stay out of a public repository
+exports/*/build/
+*.scd
+*.wav
+__pycache__/
