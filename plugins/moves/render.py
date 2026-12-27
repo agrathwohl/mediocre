@@ -19,9 +19,14 @@ def monitor():
     d += struct.pack('>i', 4) + block('Control', 0, [], [0, 0]) + block('In', 1, [(0, 0)], [1]) + block('K2A', 2, [(1, 0)], [2]) + block('Out', 2, [(0, 1), (2, 0)], []) + struct.pack('>h', 0)
     return b'SCgf' + struct.pack('>ih', 2, 1) + d
 
+def seed():
+    """a SynthDef that starts the server's random numbers at a fixed place. Without it hiss and wobble differ from render to render, and nothing can be compared"""
+    w = lambda s: bytes([len(s)]) + s.encode(); d = w('movesSeed') + struct.pack('>iff', 2, 1.0, 1234.0) + struct.pack('>iii', 0, 0, 1)
+    return b'SCgf' + struct.pack('>ih', 2, 1) + d + w('RandSeed') + struct.pack('>biih', 1, 2, 1, 0) + struct.pack('>iiii', -1, 0, -1, 1) + bytes([1]) + struct.pack('>h', 0)
+
 def write(path, items, end):
     with open(path, 'wb') as f:
-        for t, ms in items + [(end, [message('/c_set', SILENT, 0.0)])]:
+        for t, ms in [(0.0, [message('/d_recv', seed())]), (0.0, [message('/s_new', 'movesSeed', 900999, 0, 0)])] + items + [(end, [message('/c_set', SILENT, 0.0)])]:
             b = b'#bundle\0' + struct.pack('>II', int(t), int((t % 1) * 2**32)) + b''.join(struct.pack('>i', len(m)) + m for m in ms); f.write(struct.pack('>i', len(b)) + b)
 
 def play(items, end, channels):
@@ -84,3 +89,10 @@ def difference(a, b):
     """average change in dB over the bands that can be heard in either version (within 50 dB of the loudest)"""
     n = min(len(a), len(b)); a, b = a[:n], b[:n]; loud = np.maximum(a, b) > max(a.max(), b.max()) - 50
     return float(np.abs(np.maximum(a, a.max() - 60) - np.maximum(b, a.max() - 60))[loud].mean()) if loud.any() else 0.0
+
+def compare(rec, a, b, lead=20.0, **change):
+    """(dB between the passage with and without the change, dB between two renders with no change). Some filters make their own random hiss that no seed reaches, so the second number is what counts as nothing"""
+    def hear(**k): items, end, first = passage(rec, a, b, lead, **k); return bands(play(items, end, 16), first)
+    whole = hear(); return difference(whole, hear(**change)), difference(whole, hear())
+
+def real(change, nothing, floor=.5): return change >= max(floor, 2 * nothing)

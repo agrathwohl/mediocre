@@ -22,7 +22,7 @@ cmake --build build
 
 ## What the compiler covers
 
-All 21 SynthDefs of this repository's own generator, 70 of the 72 in the Mahler x Stott patches, and 509 of 717 in SuperCollider's help files and examples. Anything else stops with one line that names the missing block. Missing: `DFM1`, FFT, demand UGens, mouse, `Pitch`, `Osc`, disk and record buffers, more than two outputs.
+All 21 SynthDefs of this repository's own generator, all 72 in the Mahler x Stott patches, and 509 of 717 in SuperCollider's help files and examples. Anything else stops with one line that names the missing block. Missing: FFT, demand UGens, mouse, `Pitch`, `Osc`, disk and record buffers, more than two outputs.
 
 ## What is where
 
@@ -32,6 +32,7 @@ All 21 SynthDefs of this repository's own generator, 70 of the 72 in the Mahler 
 | `compiler/` | `.scsyndef` to C++ (`compile.py`, `rt.h`), and which knob goes where (`bind.py`) |
 | `engine/` | `Engine.h` plays the voices, `Faceplate.h` draws the window, `Plugin.cpp` joins them to JUCE |
 | `exports/` | one folder for each plugin. The file formats are in [FORMATS.md](FORMATS.md) |
+| `moves/` | finds the ideas of a finished piece, writes `plugin.json` for them, and checks the score's promises: see [its page](moves/README.md) |
 | `film/` | records a plugin's window and sound from a script: build with `-DFILM=ON`, then `film_hammer film/hammer.json out`. The two effects need a wav to work on, named in their script |
 | `tests/` | see below |
 
@@ -53,4 +54,4 @@ pluginval 10 itself crashes in about 1 run of 8 on Linux, just after it opens a 
 
 ## Licence
 
-`rt.h` and `rt_fx.h` follow SuperCollider's code and are GPL-3.0-or-later. A plugin built with them must be given out with its source. The way to closed-source builds is in [LICENSING.md](LICENSING.md).
+`rt.h` and `rt_fx.h` follow SuperCollider's code and are GPL-3.0-or-later. `dfm1.h` is the DFM-1 filter from sc3-plugins, GPL-2.0-or-later. A plugin built with them must be given out with its source. The way to closed-source builds is in [LICENSING.md](LICENSING.md).

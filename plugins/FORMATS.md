@@ -12,6 +12,8 @@ Every folder in `exports/` becomes one plugin (VST3, CLAP, standalone).
 - `knobs[]`: `id, name, unit, min, max, def, skew, arg`. `arg` is the SynthDef argument that names the control bus.
   One knob can drive several: `args: [{arg, from, to, exp}]`, where `from`/`to` are the values at the two ends
 - `fixed`: `{arg: value}`, control buses that never move
+- `set`: `{synth: {arg: value}}`, how one synth is set up. A number is used as it is (also for audio buses: 0 is the output, 16 the input, 24 to 44 join two synths, 46 is heard nowhere).
+  A name means: this argument shares the control bus of that argument
 - `morph`: which knob is the morph of the face (`knob` id), and `grow`: seconds it takes while a note is held (number, or a knob id)
 - `samples[]`: `file, root, gain`
 - SynthDefs are in `build/*.scsyndef`, source in `synths.scd`

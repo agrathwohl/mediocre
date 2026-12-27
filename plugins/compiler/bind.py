@@ -11,13 +11,14 @@ def table(t, name, rows): return 'inline constexpr std::array<%s, %d> %s{{%s}};'
 def main(ex, out):
     j = json.load(open(ex + '/plugin.json')); chain = j.get('fx') or []; chain = [chain] if isinstance(chain, str) else chain
     voice = j.get('voice') or ''; gate = 'voiceGate' if j.get('wrap') else ''; fx = j.get('kind', 'synth') == 'fx'
+    own = j.get('set') or {}                                                 # {synth: {arg: number, or the name of the control bus it shares}}
     used = [n for n in [voice, gate] + chain if n]; os.makedirs(out + '/gen', exist_ok=True); params = {}; writes = set()
     for n in used:
         path = os.path.dirname(os.path.abspath(__file__)) + '/voiceGate.scsyndef' if n == 'voiceGate' else '%s/build/%s.scsyndef' % (ex, n); _, C, D, PN, U = read(path); params[n] = (D, PN)
         open('%s/gen/%s.h' % (out, n), 'w').write(compile_def(path)[1].replace('"../rt.h"', '"rt.h"'))
         for cl, rate, _, I, _ in U:                                        # control outputs: which argument names their bus
             if cl == 'Out' and rate == 1 and I[0][0] >= 0:
-                src = U[I[0][0]]; writes.add(next(a for a, i in PN if i == src[2] + I[0][1]))
+                src = U[I[0][0]]; a = next(a for a, i in PN if i == src[2] + I[0][1]); v = own.get(n, {}).get(a, a); writes.add(v if isinstance(v, str) else a)
     bus = {}; drives = []; fixed = [('kQuiet', 0)]; key = lambda a: a[:-3] if a.endswith(('Bus', 'Out')) else a
     def b(a): return bus.setdefault(key(a), len(bus) + 1)                    # hammerScOut and hammerScBus are the same bus
     for i, k in enumerate(j['knobs']):
@@ -28,6 +29,9 @@ def main(ex, out):
     assert len(bus) < 40, 'too many buses'
     spare = [SPARE]
     def value(n, a, d):
+        v = own.get(n, {}).get(a)
+        if isinstance(v, str): return str(b(v))
+        if v is not None: return lit(v)
         if a in WHEELS: return WHEELS[a]
         if key(a) in bus and a.endswith(('Bus', 'Out')): return str(bus[key(a)])
         if a in ('out', 'masterOut'): return '0'

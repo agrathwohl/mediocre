@@ -5,7 +5,7 @@ import paths, render
 from record import shapes, newness
 
 FX = {1: 'instrument with one ageing knob', 2: 'effect set off by another sound or a MIDI note', 3: 'effect that records a phrase and changes it'}
-Move = collections.namedtuple('Move', 'kind cast links knobs jumps sections new share score shape test change')
+Move = collections.namedtuple('Move', 'kind cast links knobs jumps sections new share score shape test change nothing', defaults=[None])
 
 def unit(rec, n):
     """notes of one voice are one member of the cast; a channel strip or an effect is one each"""
@@ -13,8 +13,8 @@ def unit(rec, n):
 
 MATH = {0: np.add, 1: np.subtract, 2: np.multiply, 8: np.less, 9: np.greater, 10: np.less_equal, 11: np.greater_equal, 12: np.minimum, 13: np.maximum}
 
-def flows(d, args, param):
-    """does this control bus reach the synth's output, given how this one instance is set? A zero weight or a closed switch stops it"""
+def _trace(d, args, param):
+    """follows every block of one instance. Yields (output block, does this control reach it, is it always silent). None = unknown while it plays"""
     moving = set(d.uses); known = []; wet = []
     for cl, _, special, ins, _ in d.blocks:
         v = [(d.const[o] if u < 0 else args[d.blocks[u][2] + o] if d.blocks[u][0].endswith('Control') and d.blocks[u][2] + o not in moving else known[u]) for u, o in ins]
@@ -22,12 +22,19 @@ def flows(d, args, param):
         if cl == 'BinaryOpUGen':
             if None not in v and special in MATH: k = float(MATH[special](*v))
             elif special == 2 and 0 in v: k = 0.0
-        elif cl in ('Clip', 'Lag'): k = v[0]
-        elif cl == 'Select' and v[0] is not None and v[0] is not False: i = 1 + int(v[0]); k = v[i]; t = w[i]
+        elif cl in ('Clip', 'Lag', 'DC', 'K2A', 'Sanitize'): k = v[0]
+        elif cl in ('LeakDC', 'Limiter', 'HPF', 'LPF', 'RLPF', 'BPF') and v[0] == 0: k = 0.0
+        elif cl == 'Select' and v[0] is not None: i = 1 + int(v[0]); k = v[i]; t = w[i]
+        elif cl == 'Select' and all(x == 0 for x in v[1:]): k = 0.0
         elif cl in ('In', 'InFeedback'): t = d._control(ins[0]) == d.params[param]
-        elif cl in ('Out', 'ReplaceOut', 'XOut', 'OffsetOut') and any(w[1:]): return True
+        elif cl in ('Out', 'ReplaceOut', 'XOut', 'OffsetOut'): yield d._control(ins[0]), any(w[1:]), all(x == 0 for x in v[1:])
         known.append(k); wet.append(t and k is None)
-    return False
+
+def flows(d, args, param):
+    """does this control bus reach the synth's output, given how this one instance is set? A zero weight or a closed switch stops it"""
+    return any(wet for _, wet, _ in _trace(d, args, param))
+
+def silent(d, args): return {c for c, _, quiet in _trace(d, args, next(iter(d.params))) if quiet}
 
 class Piece:
     def __init__(self, rec, secs, stock):
@@ -46,6 +53,9 @@ class Piece:
         self.once = {u for u in self.when if self.when[u].sum() == 1}
         self.links = [b for b in self.writes if b in self.reads]
         self.live = render.activity(rec, self.links) if self.links else {}
+
+        self.alone = {}                                       # link -> dB it changes when only this link is cut
+        self.direct = {int(n.args[c]) for n in rec.nodes for d in [rec.synths[n.synth]] for c, use in d.uses.items() for k in [next(k for k, i in d.params.items() if i == c)] if ('writes', 'ar') in use and k in ('directOut', 'fxOut')}
 
     def followers(self, bus):
         """who really follows a link: a reader where it reaches the output"""
@@ -105,9 +115,9 @@ class Piece:
         out = []
         for m in [*self.from_links(), *self.from_paths(), *self.from_jumps(), *self.from_notes()]:
             if m.test is None: out.append(m); continue
-            a, b, change = m.test; bare = lambda **k: render.bands(*(lambda items, end, first: (render.play(items, end, 16), first))(*render.passage(self.rec, a, b, **k)))
-            out.append(m._replace(change=render.difference(bare(), bare(**change))))
-        return sorted((m for m in out if m.change is None or m.change >= floor), key=lambda m: -m.score), [m for m in out if m.change is not None and m.change < floor]
+            a, b, change = m.test; got, none = render.compare(self.rec, a, b, **change); out.append(m._replace(change=got, nothing=none))
+            if m.kind == 'link' and len(m.links) > 1: self.alone.update({l[0]: render.compare(self.rec, a, b, cut=[k])[0] for l, k in zip(m.links, change['cut'])})
+        return sorted((m for m in out if m.change is None or render.real(m.change, m.nothing, floor)), key=lambda m: -m.score), [m for m in out if m.change is not None and not render.real(m.change, m.nothing, floor)]
 
     def from_notes(self):
         """moves made by the notes alone: everybody stops, voices slide apart, one passage fills only the holes of another"""

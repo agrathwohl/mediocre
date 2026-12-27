@@ -87,7 +87,7 @@ t.(\ServerInfo, a, st, { |r| DC.ar([SampleRate.ir + ControlRate.ir + NumOutputBu
 S
 QTWEBENGINE_DISABLE_SANDBOX=1 QT_QPA_PLATFORM=offscreen timeout 170 sclang "$W/blocks.scd" "$W/defs" $3 > "$W/sclang.log" 2>&1 || true
 grep -E "ERROR|exception" "$W/sclang.log" | head -5 || true
-python3 "$T/../compiler/compile.py" "$W/g" "$W"/defs/*.scsyndef; cp "$T"/../compiler/rt.h "$T"/../compiler/rt_fx.h "$W"
+python3 "$T/../compiler/compile.py" "$W/g" "$W"/defs/*.scsyndef; cp "$T"/../compiler/{rt,rt_fx,dfm1}.h "$W"
 cat > "$W/main.cpp" <<'C'
 #include "g/all.h"
 #include "ref/ScEngine.h"

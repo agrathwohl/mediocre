@@ -11,7 +11,7 @@ def bars(line):
 class Score:
     """Sections come from the score's own headings; where it has only one, from the point where the voices start over."""
     def __init__(self, path, movement):
-        self.lines = []; self.voices = []; self.names = {}; self.sections = []; seen = set(); voice = None; at = {}; text = open(path).read().split('\n')
+        self.lines = []; self.voices = []; self.names = {}; self.sections = []; self.open = 0; seen = set(); voice = None; at = {}; text = open(path).read().split('\n')
         heads = sum(bool(re.match(r'%\s*SEGMENT\s+\d+', l)) for l in text)
         for n, l in enumerate(text, 1):
             head = re.match(r'%\s*SEGMENT\s+\d+\s*:?\s*(.*)', l); v = re.match(r'\[?V:\s*([^\s\]]+)(?:.*?name="([^"]*)")?', l)
@@ -27,7 +27,8 @@ class Score:
             put = lambda t, b: self.lines.append(Line(t.strip(), movement, len(self.sections), b, voice, n))
             if l.startswith('%'): put(l.lstrip('% '), at.get(voice, 0) + 1); continue
             for m in re.finditer(r'"[\^_<>@]([^"]*)"', l): put(m[1], at.get(voice, 0) + 1 + bars(l[:m.start()]) - (not l[:m.start()].rstrip().endswith('|') and bars(l[:m.start()]) > 0))
-            at[voice] = at.get(voice, 0) + bars(l); self.sections[-1][1] = max(self.sections[-1][1], at[voice])
+            k = bars(l); self.open += bool(k) and '|' not in l
+            at[voice] = at.get(voice, 0) + k; self.sections[-1][1] = collections.Counter(at.values()).most_common(1)[0][0]
 
     def who(self, line):
         """the voice a line is about: one it names, or else the one it is written in"""
