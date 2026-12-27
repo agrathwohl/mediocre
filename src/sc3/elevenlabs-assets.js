@@ -256,7 +256,16 @@ export function buildDeterministicAssetPlan({
   };
 
   const pickRole = (voiceName, text) => {
-    const combo = `${voiceName} ${text} ${genreText}`.toLowerCase();
+    const vLow = String(voiceName || '').toLowerCase();
+    const combo = `${vLow} ${text} ${genreText}`.toLowerCase();
+    // Character-name priority first so distinct vocal roles in a multi-character cast NEVER collapse onto the same actor!
+    if (/\b(survivor|witness|victim|courier|breathy|female|soprano|woman)\b/.test(vLow)) return 'courier';
+    if (/\b(clerk|official|judge|bureaucrat|attorney|lawyer|doj|prosecutor)\b/.test(vLow)) return 'radio';
+    if (/\b(jamaican|patois|dancehall|selecta|dub)\b/.test(vLow)) return 'jamaican_mc';
+    if (/\b(shaman|conductor|mc|shouter|screamer|punk|riot)\b/.test(vLow)) return 'grime_mc';
+    if (/\b(kiosk|checkout|pa|announcer)\b/.test(vLow)) return 'kiosk';
+    if (/\b(narrator|prophet|chorus|baritone)\b/.test(vLow)) return 'narrator';
+    if (/\b(hobo|outlaw|drifter)\b/.test(vLow)) return 'outlaw';
     if (/kiosk|checkout|receipt|pa\b|security/.test(combo)) return 'kiosk';
     if (/patois|jamaican|dub|dancehall|selecta|bwoy/.test(combo)) return 'jamaican_mc';
     if (/grime|london|punk|noise|boredoms|riot|uprising/.test(combo)) return 'grime_mc';
@@ -336,22 +345,30 @@ export function buildDeterministicAssetPlan({
             isSpokenHint: true,
           }));
 
-    // Group nearby phrases into clean <= 24 clip cap so we don't fire 100 tiny calls
-    const maxClips = 24;
+    // Group nearby phrases PER VOICE (never merge two different characters into one clip!)
+    const byVi = new Map();
+    for (const it of sourceItems) {
+      if (!byVi.has(it.vi)) byVi.set(it.vi, []);
+      byVi.get(it.vi).push(it);
+    }
+    const maxPerVoice = Math.max(8, Math.floor(32 / Math.max(byVi.size, 1)));
     const grouped = [];
-    if (sourceItems.length <= maxClips) {
-      for (const it of sourceItems) grouped.push(it);
-    } else {
-      const bucketSize = Math.ceil(sourceItems.length / maxClips);
-      for (let i = 0; i < sourceItems.length; i += bucketSize) {
-        const chunk = sourceItems.slice(i, i + bucketSize);
-        grouped.push({
-          ...chunk[0],
-          durSec: chunk.reduce((a, b) => a + (b.durSec || 1.5), 0),
-          text: chunk.map((c) => c.text).join('. '),
-        });
+    for (const [, vItems] of byVi.entries()) {
+      if (vItems.length <= maxPerVoice) {
+        for (const it of vItems) grouped.push(it);
+      } else {
+        const bucketSize = Math.ceil(vItems.length / maxPerVoice);
+        for (let i = 0; i < vItems.length; i += bucketSize) {
+          const chunk = vItems.slice(i, i + bucketSize);
+          grouped.push({
+            ...chunk[0],
+            durSec: chunk.reduce((a, b) => a + (b.durSec || 1.5), 0),
+            text: chunk.map((c) => c.text).join('. '),
+          });
+        }
       }
     }
+    grouped.sort((a, b) => a.t0 - b.t0);
 
     plan.ttsClips = grouped.map((g, idx) => {
       const role = pickRole(g.voiceName, g.text);

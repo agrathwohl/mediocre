@@ -823,12 +823,14 @@ export function parseCompiledMidiToSc3Data(data, abcMeta = null, sourceName = 'c
     const primaryVox = lyricalVoices[0] || vocalVoices[0] || voiceStats[0];
     const primaryVi = primaryVox ? primaryVox.vi : 0;
 
-    // Group raw w: lines by segIdx (1-based) and by voiceId
-    const bySeg = new Map();
+    // Group raw w: lines by (segIdx, voiceId) so multi-character casts (e.g. Shaman / Survivor / Clerk) stay cleanly separated!
+    const bySegVoice = new Map();
     for (const ll of abcMeta?.lyricLines || []) {
       const sKey = ll.segIdx || 1;
-      if (!bySeg.has(sKey)) bySeg.set(sKey, []);
-      bySeg.get(sKey).push(ll);
+      const vKey = ll.voiceId || primaryVox?.abcV || '1';
+      const mapKey = `${sKey}::${vKey}`;
+      if (!bySegVoice.has(mapKey)) bySegVoice.set(mapKey, { segIdx: sKey, voiceId: vKey, lines: [] });
+      bySegVoice.get(mapKey).lines.push(ll);
     }
 
     const effectiveSegs =
@@ -837,68 +839,72 @@ export function parseCompiledMidiToSc3Data(data, abcMeta = null, sourceName = 'c
         : [{ seg: 1, title: 'Main', barStart: 1, barEnd: Math.max(1, barTimes.length), t0: 0, t1: durationSec, bpm: Number((60e6 / dedupTempos[0][1]).toFixed(1)), meter: `${timeSigs[0][1]}/${timeSigs[0][2]}` }];
 
     for (const seg of effectiveSegs) {
-      const segLyricLines = bySeg.get(seg.seg) || (effectiveSegs.length === 1 ? abcMeta?.lyricLines || [] : []);
-      if (segLyricLines.length === 0) continue;
+      const segGroups = [...bySegVoice.values()].filter(
+        (g) => g.segIdx === seg.seg || (effectiveSegs.length === 1 && g.segIdx >= 1)
+      );
+      if (segGroups.length === 0) continue;
 
-      const targetVoiceId = segLyricLines[0]?.voiceId;
-      const vMatch = voiceStats.find((v) => v.abcV === targetVoiceId || v.id === targetVoiceId) || primaryVox;
-      const vi = vMatch ? vMatch.vi : primaryVi;
+      for (const grp of segGroups) {
+        const vMatch = voiceStats.find((v) => v.abcV === grp.voiceId || v.id === grp.voiceId) || primaryVox;
+        const vi = vMatch ? vMatch.vi : primaryVi;
 
-      // Find exact active note span of this vocal voice inside [seg.t0, seg.t1]
-      const segEvs = allEvents.filter((e) => e.vi === vi && e.t0 >= seg.t0 - 0.05 && e.t0 < seg.t1 - 0.05);
-      const activeT0 = segEvs.length > 0 ? segEvs[0].t0 : seg.t0;
-      const activeT1 = segEvs.length > 0 ? Math.max(...segEvs.map((e) => e.t0 + e.dur)) : seg.t1;
-      const clampedT1 = Math.min(durationSec, Math.max(activeT0 + 1.0, activeT1));
+        // Find exact active note span of THIS specific vocal voice inside [seg.t0, seg.t1]
+        const segEvs = allEvents.filter((e) => e.vi === vi && e.t0 >= seg.t0 - 0.05 && e.t0 < seg.t1 - 0.05);
+        const activeT0 = segEvs.length > 0 ? segEvs[0].t0 : seg.t0;
+        const activeT1 = segEvs.length > 0 ? Math.max(...segEvs.map((e) => e.t0 + e.dur)) : seg.t1;
+        const clampedT1 = Math.min(durationSec, Math.max(activeT0 + 1.0, activeT1));
 
-      // Reconstruct singable lines and bar-locked phrase events
-      const barTexts = [];
-      for (const ll of segLyricLines) {
-        const parts = ll.text.split('|');
-        for (const pt of parts) {
-          const cleaned = cleanAbcLyricBar(pt);
-          if (cleaned) barTexts.push(cleaned);
+        // Reconstruct singable lines and bar-locked phrase events for THIS voice
+        const barTexts = [];
+        for (const ll of grp.lines) {
+          const parts = ll.text.split('|');
+          for (const pt of parts) {
+            const cleaned = cleanAbcLyricBar(pt);
+            if (cleaned) barTexts.push(cleaned);
+          }
         }
-      }
-      if (barTexts.length === 0) continue;
+        if (barTexts.length === 0) continue;
 
-      // Group every 2 short bars into a natural lyric line for /v1/music
-      const lines = [];
-      for (let i = 0; i < barTexts.length; i += 2) {
-        lines.push(barTexts.slice(i, i + 2).join(', '));
-      }
+        const lines = [];
+        for (let i = 0; i < barTexts.length; i += 2) {
+          lines.push(barTexts.slice(i, i + 2).join(', '));
+        }
 
-      vocalSections.push({
-        seg: seg.seg,
-        vi,
-        title: seg.title || `Segment ${seg.seg}`,
-        barStart: seg.barStart,
-        barEnd: seg.barEnd,
-        t0: seg.t0,
-        t1: seg.t1,
-        activeT0: Number(activeT0.toFixed(4)),
-        activeT1: Number(clampedT1.toFixed(4)),
-        durSec: Number((clampedT1 - activeT0).toFixed(4)),
-        bpm: seg.bpm || Number((60e6 / dedupTempos[0][1]).toFixed(1)),
-        meter: seg.meter || `${timeSigs[0][1]}/${timeSigs[0][2]}`,
-        lines,
-      });
-
-      const stepSec = (clampedT1 - activeT0) / Math.max(barTexts.length, 1);
-      barTexts.forEach((txt, idx) => {
-        const letters = txt.replace(/[^A-Za-z]/g, '');
-        const isAllCaps = letters.length >= 3 && letters === letters.toUpperCase();
-        vocalPhraseEvents.push({
+        vocalSections.push({
           seg: seg.seg,
-          bar: seg.barStart + idx,
-          t0: Number((activeT0 + idx * stepSec).toFixed(4)),
-          durSec: Number(Math.max(0.6, stepSec).toFixed(3)),
           vi,
+          voiceId: vMatch?.id || grp.voiceId,
           voiceName: vMatch?.name || 'Vocals',
-          text: txt,
-          isAllCaps,
-          isSpokenHint: /\b(mc|narrat|spoken|hobo|kiosk|radio|pa|mob|crowd|whisper)\b/i.test(vMatch?.name || ''),
+          title: seg.title || `Segment ${seg.seg}`,
+          barStart: seg.barStart,
+          barEnd: seg.barEnd,
+          t0: seg.t0,
+          t1: seg.t1,
+          activeT0: Number(activeT0.toFixed(4)),
+          activeT1: Number(clampedT1.toFixed(4)),
+          durSec: Number((clampedT1 - activeT0).toFixed(4)),
+          bpm: seg.bpm || Number((60e6 / dedupTempos[0][1]).toFixed(1)),
+          meter: seg.meter || `${timeSigs[0][1]}/${timeSigs[0][2]}`,
+          lines,
         });
-      });
+
+        const stepSec = (clampedT1 - activeT0) / Math.max(barTexts.length, 1);
+        barTexts.forEach((txt, idx) => {
+          const letters = txt.replace(/[^A-Za-z]/g, '');
+          const isAllCaps = letters.length >= 3 && letters === letters.toUpperCase();
+          vocalPhraseEvents.push({
+            seg: seg.seg,
+            bar: seg.barStart + idx,
+            t0: Number((activeT0 + idx * stepSec).toFixed(4)),
+            durSec: Number(Math.max(0.6, stepSec).toFixed(3)),
+            vi,
+            voiceName: vMatch?.name || 'Vocals',
+            text: txt,
+            isAllCaps,
+            isSpokenHint: /\b(mc|narrat|spoken|hobo|kiosk|radio|pa|mob|crowd|whisper|clerk|survivor|shaman|official|judge|witness)\b/i.test(vMatch?.name || ''),
+          });
+        });
+      }
     }
   }
 
