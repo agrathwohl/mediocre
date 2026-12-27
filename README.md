@@ -265,10 +265,138 @@ node src/index.js --model claude-sonnet-4-6 generate \
 ### Useful `.env` Variables
 
 ```bash
-ANTHROPIC_API_KEY=sk-ant-...          # Only required when using direct Anthropic API
-USE_FLUIDSYNTH=true                   # Bypass TiMidity's 200 MB soundfont limit for 1.2GB+ acoustic SF2s
-MEDIOCRE_ABC2MIDI=~/.local/bin/abc2midi   # Default path to custom abc2midi-llm (Pneuma) binary
+ANTHROPIC_API_KEY=sk-ant-...              # Only required when using direct Anthropic API
+MEDIOCRE_ABC2MIDI=/path/to/abc2midi-llm/abc2midi  # Path to built abc2midi-llm (Pneuma) fork binary
+SC3_SAMPLE_MANIFEST=/path/to/studio_samples/master_studio_manifest.scd  # Centralized 48 kHz/24-bit WAV manifest (zero SF2)
+ELEVENLABS_API_KEY=sk_...                 # Optional: only needed when generating sung/spoken vocal stems with lyrics
+USE_FLUIDSYNTH=true                       # Optional legacy SF2 path (NOT used when running --sc3)
 ```
+
+---
+
+## SuperCollider Studio Pipeline (`abc2midi-llm` + `--sc3`, Zero SoundFonts)
+
+This branch replaces the legacy TiMidity/SoundFont lookup step with a dedicated **SuperCollider post-generation step (`--sc3`)** powered directly by the compiled MIDI output of the **`abc2midi-llm` fork**. At the very end of composition/generation, MEDIOCRE produces:
+
+1. **`<stem>.mid`** — compiled by the **`abc2midi-llm` fork** (preserving all `%%PNEUMA`, `%%ENSEMBLE`, `%%BREATH`, `%%GRAVITY`, `%%ARTICULATE`, `%%DYNAMICS`, `%%SPECTRAL`, `%%SPATIAL`, `%%TRANSFORM`, `%%SHADOW`, `%%GHOSTTRANCE`, and `%%MIDI` directives).
+2. **`<stem>.scd`** — a self-contained real-time SuperCollider patch (`Server.supernova` + `ParGroup`, `2 + N + 2` JACK2 outputs, 100% core SC3 UGens, centralized 48 kHz / 24-bit studio WAV samples, ZERO SF2s, and piece-isolated companion `.md` Section 6 audio processing cues).
+3. **`<stem>_sc3.sh`** — an executable bash script that boots the patch on an isolated JACK2 client & free UDP ports to produce **24-bit / 48 kHz stereo + multitrack WAVs** with either **100% silent recording** (`--silent`) or **live speaker playback while recording** (`--play`).
+
+### Step 1: Set Up the `abc2midi-llm` Fork Dependency (Required)
+
+The SC3 step uses the [`abc2midi-llm`](https://github.com/agrathwohl/abc2midi-llm) fork as the required compiler from `.abc` → `.mid` (there is no separate custom ABC parser). Build it once and point MEDIOCRE at its binary:
+
+```bash
+# 1. Clone the abc2midi-llm fork
+git clone https://github.com/agrathwohl/abc2midi-llm.git
+cd abc2midi-llm
+
+# 2a. Build with Nix (recommended — flake provides gcc, autoconf, make)
+nix develop --command bash -c "./configure && make"
+
+# 2b. Or build without Nix (requires gcc/clang, GNU make, autoconf)
+./configure && make
+
+# 3. Verify fork support (must show -seed and -fragmap)
+./abc2midi -h | grep -E -- "-seed|-fragmap"
+```
+
+Point MEDIOCRE at the built fork binary in either of two ways:
+
+- **CLI flag (highest precedence):** `--abc2midi /abs/path/to/abc2midi-llm/abc2midi`
+- **Environment variable (`.env` or shell):** `MEDIOCRE_ABC2MIDI=/abs/path/to/abc2midi-llm/abc2midi`
+
+**Audio & SuperCollider Runtime Prerequisites (Linux / JACK2):**
+
+- `supernova` & `sclang` (SuperCollider 3, core UGens only — no `sc3-plugins` required)
+- Running JACK2 server (`jackd` or PipeWire-JACK) with `jack_lsp`, `jack_connect`, `jack_disconnect`, `jack_bufsize`
+- `jack_capture` (for 24-bit / 48 kHz WAV capture), `python3` (stdlib OSC transport), and `ffmpeg` (optional EBU R128 loudness check)
+- Centralized 48 kHz / 24-bit studio WAV library referenced by `SC3_SAMPLE_MANIFEST` (default: `/home/gwohl/code/mediocre-unfucked-cc/studio_samples/master_studio_manifest.scd`)
+
+### Step 2: Run the Multi-Agent Generation Pipeline WITHOUT SoundFont / TiMidity Lookup
+
+Omit `AGENT_TIMIDITY_CONFIG` and `AGENT_SOUNDFONT` completely, enable `AGENT_SC3: "true"` (for AI-assisted SC3 mix & Section 6 cue design — or omit `AGENT_SC3` / pass `--sc3-deterministic` for instant zero-LLM deterministic patch generation), point `--abc2midi` at your `abc2midi-llm` binary, and pass `--sc3`:
+
+**Nushell (`with-env`):**
+
+```nu
+with-env {
+  ANTHROPIC_API_KEY: "dummy-not-used"
+  USE_AGENTS: "true"
+  AGENT_COMPOSITION: "true"
+  AGENT_QA: "true"
+  AGENT_DESCRIPTION: "true"
+  AGENT_ORNAMENTATION: "true"
+  AGENT_MIDI_EXTENSIONS: "true"
+  AGENT_SEQUENTIAL: "true"
+  AGENT_SC3: "true"
+} {
+  node src/index.js generate --claude-code --model claude-opus-5-6 --abc2midi /path/to/abc2midi-llm/abc2midi --sequential --max-iterations 4 --movements 3 -C "Wagner" -M "Venetian Snares" -s "Brutal Nordic Orgy" -c 1 -o test-wag-snares-claude --sc3
+}
+```
+
+**Bash:**
+
+```bash
+USE_AGENTS=true \
+AGENT_COMPOSITION=true \
+AGENT_QA=true \
+AGENT_DESCRIPTION=true \
+AGENT_ORNAMENTATION=true \
+AGENT_MIDI_EXTENSIONS=true \
+AGENT_SEQUENTIAL=true \
+AGENT_SC3=true \
+node src/index.js generate \
+  --claude-code --model claude-opus-5-6 \
+  --abc2midi /path/to/abc2midi-llm/abc2midi \
+  --sequential --max-iterations 4 --movements 3 \
+  -C "Wagner" -M "Venetian Snares" -s "Brutal Nordic Orgy" \
+  -c 1 -o test-wag-snares-claude --sc3
+```
+
+> **Note on SoundFont suppression:** Passing `--sc3` automatically skips TiMidity/SoundFont catalog lookups and `.timidity.cfg` generation — even if `AGENT_TIMIDITY_CONFIG=true` happens to remain in your shell environment.
+>
+> `--sc3` also works as the final step on `compose`, `modify`, `enhance`, `combine`, `mix-and-match`, `more-like-this`, `score-timeline`, and `evolve`, or standalone on any existing score:
+>
+> ```bash
+> node src/index.js --abc2midi /path/to/abc2midi-llm/abc2midi sc3 ./output/piece_1.abc
+> # Add --deterministic to skip the SC3 LLM mix agent, or --render to capture WAVs immediately
+> ```
+
+### Step 3: Record & Play Back with the Generated `.sh` Script (Silent vs Audible)
+
+Every piece gets a self-contained executable `<stem>_sc3.sh` right beside `<stem>.scd`. It allocates isolated non-default UDP ports and a unique JACK2 client name so concurrent runs never collide, exposes `2 + N + 2` JACK2 outputs (`1..2` Stereo Master, `3..N+2` Discrete Mono Voice Stems, `N+3..N+4` Stereo Global FX Return), and supports both silent capture and live playback:
+
+```bash
+# 1. 100% SILENT 24-bit / 48 kHz Stereo + Multitrack WAV capture
+#    (disconnects all system:playback_* ports and aborts if SPEAKER_LEAKS != 0)
+./output/<stem>_sc3.sh --silent
+
+# 2. AUDIBLE LIVE PLAYBACK while simultaneously recording 24-bit / 48 kHz WAVs
+#    (routes Stereo Master output_1..2 -> system:playback_1..2, strips stray stem auto-connects)
+./output/<stem>_sc3.sh --play
+
+# 3. Live audition through speakers WITHOUT writing WAV files
+./output/<stem>_sc3.sh --live-only
+
+# 4. Faster/smaller captures & windowed spot-checks
+./output/<stem>_sc3.sh --silent --stereo-only
+./output/<stem>_sc3.sh --play --start 60 --end 120
+```
+
+While running in `--silent` mode, the script prints the exact live `jack_connect` / `jack_disconnect` one-liners for that session's isolated client so you can patch your speakers in or mute them mid-recording without interrupting capture.
+
+### Step 4: Handling Vocals (ElevenLabs vs Free Studio Samples vs SC3 Synthesis)
+
+When a composition includes vocal parts, choose the lightest realization tier that matches what the score actually writes:
+
+| Vocal Need in Score | Recommended Method | How It Integrates into `.scd` |
+|---|---|---|
+| **Scored lyrics, lead singing, rap/Patois MC toasting, or realistic spoken word** | **ElevenLabs** (`ELEVENLABS_API_KEY`) | Render dry unaccompanied a cappella stems via ElevenLabs (`/v1/music` with explicit negative tags excluding drums/bass/instruments/reverb, grouping contiguous sections by key & tempo for voice consistency, or `/v1/text-to-speech` for spoken/deejay lines). Slice to 48 kHz / 24-bit stereo WAVs, verify zero low-end instrumental bleed, and load them via a piece-local `vocal_manifest.scd` triggered at exact compiled MIDI cue timestamps (or sliced live with SuperCollider routines/dub FX). |
+| **Wordless choir (`SATB` / soprano / alto / tenor / bass), vocal pads, ghostly vocal chops, crowd shouts, or breaths** | **Free Centralized Studio WAV Samples** *(automatic, zero API cost)* | Automatically mapped from `studio_samples/CATALOG.json` (`choir_satb`, `choir_female`, `choir_male`, `solo_vocal`, `vocal_sus`, `vocal_short`, `burial_vox`, `shout_mob`, `breath_inhale`) — zero SF2s, zero API keys needed. |
+| **Robotic/synthetic/avant-garde voices, spectral vocal freezes, or instrumental MC proxies** | **Core SuperCollider Synthesis** *(automatic, zero API cost, zero samples)* | Realized purely with native SC3 UGens: formant filter banks (`BPF`/`Formlet`), granular clouds (`GrainBuf`/`Warp1`), FFT spectral freeze (`PV_MagFreeze`), or close-miked contrabass-reed/slap MC synthesis (`\mcContrabassReed`). |
+
+When `mediocre sc3` / `--sc3` detects `w:` lyrics or MIDI lyric meta-events in a score, it flags them in the console output and `.scd` header so you know immediately whether ElevenLabs stems are warranted or whether the automatic free studio vocal banks / SC3 synthesis already cover the voice.
 
 ---
 

@@ -13,6 +13,7 @@ export { compositionAgent, generateMusicWithAgent } from './composition/index.js
 export { reviewCompositionWithAgent, generateWithQA } from './qa/index.js';
 export { selectSoundfontsWithAgent } from './soundfont/index.js';
 export { arrangeSoundfontsAndGenerateConfig } from './timidity-config/index.js';
+export { designSc3MixWithAgent } from './sc3/index.js';
 
 /**
  * Agent availability flags
@@ -28,6 +29,7 @@ export const agentAvailability = {
   midiExtensions: false,
   timidityConfig: true, // ✅ Implemented
   sequential: false,
+  sc3: true, // ✅ Implemented (SuperCollider .scd + .sh studio workflow)
 };
 
 /**

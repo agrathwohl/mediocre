@@ -30,6 +30,8 @@ import { scoreTimeline } from './commands/score-timeline.js';
 import { enhanceComposition } from './commands/enhance-composition.js';
 import { complainCommand } from './commands/complain.js';
 import { generateTimidityConfig } from './commands/generate-timidity-config.js';
+import { generateSc3ForFile, runSc3WorkflowForFiles } from './commands/generate-sc3.js';
+import { isSc3WorkflowEnabled } from './utils/feature-flags.js';
 import { createDatasetBrowser } from './ui/index.js';
 import { extractMidiStems } from './utils/stem-extractor.js';
 import { validateAbcCommand } from './commands/validate-abc.js';
@@ -41,11 +43,40 @@ import { compose } from './commands/compose.js';
 import { resolveMirrorFile } from './utils/abc-mirror.js';
 import { evolve } from './commands/evolve.js';
 import { playbackCommand } from './playback-tui/cli.js';
+import { startConsoleServer } from './console/server.js';
+import { WebGateController } from './control/web-gate-controller.js';
 import { setAnthropicConfig, setLlamaServer, setClaudeCode, setAntigravity, setAbc2midiBinary, getAbc2midiBinary } from './utils/llm-client.js';
 
 // ES module path resolution
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
+
+/**
+ * Helper to attach the standard SuperCollider post-generation CLI options to a music-output command.
+ * @param {import('commander').Command} cmd
+ */
+function addSc3Options(cmd) {
+  return cmd
+    .option('--sc3', 'Run SuperCollider post-generation step at the end (.scd patch + .sh silent/audible WAV script; skips TiMidity/SoundFont lookup)')
+    .option('--no-sc3', 'Disable SuperCollider post-generation step even when AGENT_SC3=true / SC3_OUTPUT=true')
+    .option('--sc3-mode <mode>', 'Default capture/playback mode embedded in the generated .sh script: silent or play', 'silent')
+    .option('--sc3-manifest <path>', 'Path to centralized studio sample manifest (master_studio_manifest.scd)')
+    .option('--sc3-deterministic', 'Skip LLM SC3 mix agent and use fast deterministic studio mix mapping', false)
+    .option('--sc3-render', 'Immediately execute the generated .sh script after creation to capture 24-bit/48kHz WAVs', false);
+}
+
+/**
+ * Build options object for `runSc3WorkflowForFiles` from parsed Commander options.
+ * @param {Record<string, any>} options
+ */
+function buildSc3Options(options) {
+  return {
+    mode: options.sc3Mode === 'play' ? 'play' : 'silent',
+    manifest: options.sc3Manifest,
+    deterministic: Boolean(options.sc3Deterministic),
+    render: Boolean(options.sc3Render),
+  };
+}
 
 // Set up the CLI program
 program
@@ -144,6 +175,8 @@ program
   .option('--stream-text', 'Use streaming mode for API calls (helps avoid timeout errors on large generations)')
   .option('--stems', 'Also split each MIDI into per-voice stems')
   .option('--interactive', 'Enable human-in-the-loop interactive mode for sequential enhancement')
+  .option('--web', 'Launch browser HITM Studio console and route interactive gates through the web UI')
+  .option('--web-port <port>', 'Port for --web HITM Studio console', '3333')
   .option('--instructions <text>', 'Hard compositional requirements applied throughout the entire generation pipeline (e.g. "use only grand piano and drums")')
   .option('--movements <n>', 'Compose a long-form work as N separate movement files, focusing the agentic loop on one movement at a time (requires agents enabled; incompatible with --soundfonts)')
   .option('--resume <processJson>', 'Continue a --movements run from its _process.json: finished movements load from their files, the unfinished one continues from its _partial.abc')
@@ -152,6 +185,12 @@ program
   .option('--midi', 'Run abc2midi on generated ABC files (enabled by default)', true)
   .option('--no-midi', 'Skip abc2midi conversion')
   .option('--no-description', 'Skip generating the markdown description document')
+  .option('--sc3', 'Run SuperCollider post-generation step at the very end (.scd patch + .sh silent/audible WAV script; skips TiMidity/SoundFont lookup)')
+  .option('--no-sc3', 'Disable SuperCollider post-generation step even when AGENT_SC3=true / SC3_OUTPUT=true')
+  .option('--sc3-mode <mode>', 'Default capture/playback mode embedded in generated .sh script: silent or play', 'silent')
+  .option('--sc3-manifest <path>', 'Path to centralized studio sample manifest (master_studio_manifest.scd)')
+  .option('--sc3-deterministic', 'Skip LLM SC3 mix agent and use fast deterministic studio mix mapping', false)
+  .option('--sc3-render', 'Immediately execute the generated .sh script after creation to capture 24-bit/48kHz WAVs', false)
   .action(async (options) => {
     try {
       let genres = [];
@@ -208,7 +247,19 @@ program
       
       // Generate ABC notation for each genre
       const allFiles = [];
-      
+      const runSc3 = isSc3WorkflowEnabled(options.sc3);
+      let webConsole = null;
+      if (options.web) {
+        webConsole = await startConsoleServer({
+          port: parseInt(options.webPort || '3333', 10),
+          host: '127.0.0.1',
+          rootDir: process.cwd(),
+          watchDir: options.output || null,
+        });
+        console.log(`\n✦ MEDIOCRE HITM Studio live at ${webConsole.url} (gates routed to browser)\n`);
+      }
+
+      try {
       for (const genre of genres) {
         const genreOptions = {
           genre: genre.name,
@@ -223,11 +274,13 @@ program
           producer: options.producer || '',
           instruments: options.instruments || '',
           soundfonts: options.soundfonts || false,
+          skipSoundfonts: runSc3 && !options.soundfonts,
           sequentialMode: options.sequential || false,
           maxIterations: parseInt(options.maxIterations || '5', 10),
           objectMode: options.object !== false,
           useStreaming: options.streamText || false,
-          interactive: options.interactive || false,
+          interactive: options.interactive || Boolean(options.web),
+          web: Boolean(options.web),
           instructions: options.instructions || '',
           movements: parseInt(options.movements || '1', 10),
           resume: options.resume,
@@ -261,7 +314,16 @@ program
         }
       }
 
+      if (runSc3 && allFiles.length > 0) {
+        const sc3Opts = buildSc3Options(options);
+        if (options.web) sc3Opts.gateController = new WebGateController();
+        await runSc3WorkflowForFiles(allFiles, sc3Opts);
+      }
+
       console.log(`\nGenerated ${allFiles.length} composition(s) total`);
+      } finally {
+        if (webConsole) await webConsole.close();
+      }
     } catch (error) {
       console.error('Error generating compositions:', error);
     }
@@ -296,18 +358,19 @@ program
     }
   });
 
-program
-  .command('compose <template>')
-  .description('Fill a template structure file with LLM-generated content')
-  .option('--dry-run', 'Parse template and show slots without generating')
-  .option('--slot <n>', 'Fill only slot N (for testing)')
-  .option('--skip-validation', 'Skip abc2midi validation')
-  .option('--max-tokens <n>', 'Max tokens per LLM call (default: 4000)', parseInt)
-  .option('--temperature <n>', 'Sampling temperature (default: 0.7)', parseFloat)
-  .option('-o, --output <file>', 'Output filename (default: <template>-composed.abc)')
-  .action(async (templatePath, options) => {
+addSc3Options(
+  program
+    .command('compose <template>')
+    .description('Fill a template structure file with LLM-generated content')
+    .option('--dry-run', 'Parse template and show slots without generating')
+    .option('--slot <n>', 'Fill only slot N (for testing)')
+    .option('--skip-validation', 'Skip abc2midi validation')
+    .option('--max-tokens <n>', 'Max tokens per LLM call (default: 4000)', parseInt)
+    .option('--temperature <n>', 'Sampling temperature (default: 0.7)', parseFloat)
+    .option('-o, --output <file>', 'Output filename (default: <template>-composed.abc)')
+).action(async (templatePath, options) => {
     try {
-      await compose(templatePath, {
+      const outPath = await compose(templatePath, {
         dryRun: options.dryRun,
         slotNumber: options.slot ?? null,
         output: options.output,
@@ -315,6 +378,9 @@ program
         maxTokens: options.maxTokens ?? 4000,
         temperature: options.temperature ?? 0.7,
       });
+      if (!options.dryRun && outPath && isSc3WorkflowEnabled(options.sc3)) {
+        await runSc3WorkflowForFiles([outPath], buildSc3Options(options));
+      }
     } catch (error) {
       console.error('Error composing:', error);
     }
@@ -340,18 +406,19 @@ program
     }
   });
 
-program
-  .command('evolve <abc-file>')
-  .description('Evolutionary selection: render N variations with different seeds, score segments via QA, assemble the best. Requires abc2midi-llm fork with -seed support.')
-  .option('-n, --renders <n>', 'Number of seed variations to render', '20')
-  .option('--segment-bars <n>', 'Bars per evaluation segment', '8')
-  .option('--top <n>', 'Show top N results in output', '5')
-  .option('--keep-renders', 'Keep individual render MIDI and ABC files')
-  .option('--skip-qa', 'Skip LLM scoring — use content density as proxy (fast)')
-  .option('-o, --output <file>', 'Output filename for evolved ABC')
-  .action(async (abcFile, options) => {
+addSc3Options(
+  program
+    .command('evolve <abc-file>')
+    .description('Evolutionary selection: render N variations with different seeds, score segments via QA, assemble the best. Requires abc2midi-llm fork with -seed support.')
+    .option('-n, --renders <n>', 'Number of seed variations to render', '20')
+    .option('--segment-bars <n>', 'Bars per evaluation segment', '8')
+    .option('--top <n>', 'Show top N results in output', '5')
+    .option('--keep-renders', 'Keep individual render MIDI and ABC files')
+    .option('--skip-qa', 'Skip LLM scoring — use content density as proxy (fast)')
+    .option('-o, --output <file>', 'Output filename for evolved ABC')
+).action(async (abcFile, options) => {
     try {
-      await evolve(abcFile, {
+      const evoResult = await evolve(abcFile, {
         renders: parseInt(options.renders),
         segmentBars: parseInt(options.segmentBars),
         topN: parseInt(options.top),
@@ -359,6 +426,9 @@ program
         skipQa: options.skipQa,
         output: options.output,
       });
+      if (evoResult?.evolvedPath && isSc3WorkflowEnabled(options.sc3)) {
+        await runSc3WorkflowForFiles([evoResult.evolvedPath], buildSc3Options(options));
+      }
     } catch (error) {
       console.error('Error in evolution:', error);
     }
@@ -608,42 +678,47 @@ program
     }
   });
 
-program
-  .command('more-like-this')
-  .description('Generate more compositions similar to the specified one')
-  .argument('<abcFile>', 'Direct file path to ABC notation file to use as reference')
-  .option('-c, --count <number>', 'Number of compositions to generate', '1')
-  .option('-s, --style <value>', 'Music style to apply')
-  .option('--creative-names', '[EXPERIMENTAL] Generate creative genre names instead of standard hybrid format (may produce unpredictable results)', false)
-  .option('--solo', 'Include a musical solo section for the lead instrument')
-  .option('--record-label <name>', 'Make it sound like it was released on the given record label')
-  .option('--producer <name>', 'Make it sound as if it was produced by the provided record producer')
-  .option('--instruments <list>', 'Comma-separated list of instruments the output ABC notations must include')
-  .action(async (abcFile, options) => {
+addSc3Options(
+  program
+    .command('more-like-this')
+    .description('Generate more compositions similar to the specified one')
+    .argument('<abcFile>', 'Direct file path to ABC notation file to use as reference')
+    .option('-c, --count <number>', 'Number of compositions to generate', '1')
+    .option('-s, --style <value>', 'Music style to apply')
+    .option('--creative-names', '[EXPERIMENTAL] Generate creative genre names instead of standard hybrid format (may produce unpredictable results)', false)
+    .option('--solo', 'Include a musical solo section for the lead instrument')
+    .option('--record-label <name>', 'Make it sound like it was released on the given record label')
+    .option('--producer <name>', 'Make it sound as if it was produced by the provided record producer')
+    .option('--instruments <list>', 'Comma-separated list of instruments the output ABC notations must include')
+).action(async (abcFile, options) => {
     try {
-      await createMoreLikeThis({ ...options, abcFile });
+      const newFiles = await createMoreLikeThis({ ...options, abcFile });
+      if (Array.isArray(newFiles) && newFiles.length > 0 && isSc3WorkflowEnabled(options.sc3)) {
+        await runSc3WorkflowForFiles(newFiles, buildSc3Options(options));
+      }
     } catch (error) {
       console.error('Error generating similar compositions:', error);
     }
   });
 
-program
-  .command('modify')
-  .description('Modify an existing composition according to instructions')
-  .argument('<abcFile>', 'Direct file path to ABC notation file to modify')
-  .option('-i, --instructions <text>', 'Instructions for modifying the composition')
-  .option('-f, --instructions-file <file>', 'File containing instructions for modifying the composition')
-  .option('-o, --output <directory>', 'Output directory for the modified composition')
-  .option('--solo', 'Include a musical solo section for the lead instrument')
-  .option('--record-label <name>', 'Make it sound like it was released on the given record label')
-  .option('--producer <name>', 'Make it sound as if it was produced by the provided record producer')
-  .option('--instruments <list>', 'Comma-separated list of instruments the output ABC notations must include')
-  .option('--stream-text', 'Use streaming mode for API calls (helps avoid timeout errors on large generations)')
-  .option('--stems', 'Also split each MIDI into per-voice stems')
-  .option('--sequential', 'Enable sequential mode: validates with abc2midi and auto-fixes issues')
-  .option('--midi', 'Run abc2midi on successful output (default: true)', true)
-  .option('--no-midi', 'Skip abc2midi conversion')
-  .action(async (abcFile, options) => {
+addSc3Options(
+  program
+    .command('modify')
+    .description('Modify an existing composition according to instructions')
+    .argument('<abcFile>', 'Direct file path to ABC notation file to modify')
+    .option('-i, --instructions <text>', 'Instructions for modifying the composition')
+    .option('-f, --instructions-file <file>', 'File containing instructions for modifying the composition')
+    .option('-o, --output <directory>', 'Output directory for the modified composition')
+    .option('--solo', 'Include a musical solo section for the lead instrument')
+    .option('--record-label <name>', 'Make it sound like it was released on the given record label')
+    .option('--producer <name>', 'Make it sound as if it was produced by the provided record producer')
+    .option('--instruments <list>', 'Comma-separated list of instruments the output ABC notations must include')
+    .option('--stream-text', 'Use streaming mode for API calls (helps avoid timeout errors on large generations)')
+    .option('--stems', 'Also split each MIDI into per-voice stems')
+    .option('--sequential', 'Enable sequential mode: validates with abc2midi and auto-fixes issues')
+    .option('--midi', 'Run abc2midi on successful output (default: true)', true)
+    .option('--no-midi', 'Skip abc2midi conversion')
+).action(async (abcFile, options) => {
     try {
       let instructions = options.instructions;
 
@@ -688,28 +763,53 @@ program
           console.warn(`⚠️ abc2midi conversion failed: ${midiError.message}`);
         }
       }
+
+      if (finalModifiedFile && isSc3WorkflowEnabled(options.sc3)) {
+        await runSc3WorkflowForFiles([finalModifiedFile], buildSc3Options(options));
+      }
     } catch (error) {
       console.error('Error modifying composition:', error);
     }
   });
 
-program
-  .command('enhance')
-  .description('Enhance a composition using orchestrated post-processing (ornamentation + MIDI expression)')
-  .argument('<abcFile>', 'Direct file path to ABC notation file to enhance')
-  .option('-o, --output <file>', 'Output path for enhanced composition (default: <input>-enhanced.abc)')
-  .option('--max-iterations <number>', 'Maximum orchestration iterations', '10')
-  .option('--interactive', 'Enable human-in-the-loop interactive mode')
-  .action(async (abcFile, options) => {
+addSc3Options(
+  program
+    .command('enhance')
+    .description('Enhance a composition using orchestrated post-processing (ornamentation + MIDI expression)')
+    .argument('<abcFile>', 'Direct file path to ABC notation file to enhance')
+    .option('-o, --output <file>', 'Output path for enhanced composition (default: <input>-enhanced.abc)')
+    .option('--max-iterations <number>', 'Maximum orchestration iterations', '10')
+    .option('--interactive', 'Enable human-in-the-loop interactive mode')
+    .option('--web', 'Route HITM gates through the browser Studio console')
+    .option('--web-port <port>', 'Port for --web HITM Studio console', '3333')
+).action(async (abcFile, options) => {
+    let webConsole = null;
     try {
-      await enhanceComposition({
+      if (options.web) {
+        webConsole = await startConsoleServer({
+          port: parseInt(options.webPort || '3333', 10),
+          host: '127.0.0.1',
+          rootDir: process.cwd(),
+          watchDir: path.dirname(path.resolve(abcFile)),
+        });
+        console.log(`\n✦ MEDIOCRE HITM Studio live at ${webConsole.url} (gates routed to browser)\n`);
+      }
+      const enhRes = await enhanceComposition({
         input: abcFile,
         output: options.output,
         maxIterations: parseInt(options.maxIterations, 10),
-        interactive: options.interactive || false,
+        interactive: options.interactive || Boolean(options.web),
+        web: Boolean(options.web),
       });
+      if (enhRes?.outputPath && isSc3WorkflowEnabled(options.sc3)) {
+        const sc3Opts = buildSc3Options(options);
+        if (options.web) sc3Opts.gateController = new WebGateController();
+        await runSc3WorkflowForFiles([enhRes.outputPath], sc3Opts);
+      }
     } catch (error) {
       console.error('Error enhancing composition:', error);
+    } finally {
+      if (webConsole) await webConsole.close();
     }
   });
 
@@ -759,9 +859,15 @@ program
   .option('--render-wav', 'Opt-in: render MIDI to WAV after ABC/MIDI completes (off by default)', false)
   .option('--soundfont <sf2>', 'Optional specific .sf2 soundfont file when --render-wav is passed')
   .option('-o, --output <directory>', 'Output directory', './output/scored-timeline')
+  .option('--sc3', 'Run SuperCollider post-generation step at the end (.scd patch + .sh silent/audible WAV script)')
+  .option('--no-sc3', 'Disable SuperCollider post-generation step even when AGENT_SC3=true / SC3_OUTPUT=true')
+  .option('--sc3-mode <mode>', 'Default capture/playback mode embedded in the generated .sh script: silent or play', 'silent')
+  .option('--sc3-manifest <path>', 'Path to centralized studio sample manifest (master_studio_manifest.scd)')
+  .option('--sc3-deterministic', 'Skip LLM SC3 mix agent and use fast deterministic studio mix mapping', false)
+  .option('--sc3-render', 'Immediately execute the generated .sh script after creation to capture 24-bit/48kHz WAVs', false)
   .action(async (timelineFile, options) => {
     try {
-      await scoreTimeline({
+      const tlResult = await scoreTimeline({
         source: timelineFile,
         genre: options.genre,
         classical: options.classical,
@@ -786,8 +892,54 @@ program
         soundfont: options.soundfont,
         output: options.output,
       });
+      if (!options.spottingOnly && isSc3WorkflowEnabled(options.sc3)) {
+        const tlAbcs = [];
+        if (tlResult?.abcPath) tlAbcs.push(tlResult.abcPath);
+        for (const cue of tlResult?.manifest?.cues || []) {
+          if (cue.abcPath && !tlAbcs.includes(cue.abcPath)) tlAbcs.push(cue.abcPath);
+        }
+        if (tlAbcs.length > 0) {
+          await runSc3WorkflowForFiles(tlAbcs, buildSc3Options(options));
+        }
+      }
     } catch (error) {
       console.error('Error scoring timeline:', error.message);
+      process.exit(1);
+    }
+  });
+
+program
+  .command('sc3')
+  .description('Generate real-time SuperCollider (.scd) patch and silent/audible WAV capture script (.sh) from an ABC file via abc2midi-llm')
+  .argument('<abcFile>', 'Path to ABC notation file')
+  .option('-o, --output <dir>', 'Output directory for .scd, .sh, and TSV/meta files (default: ABC directory)')
+  .option('--manifest <path>', 'Path to centralized studio sample manifest (master_studio_manifest.scd)')
+  .option('--mode <mode>', 'Default capture/playback mode embedded in .sh: silent or play', 'silent')
+  .option('--agent', 'Use AI SC3 mix & Section 6 designer agent (requires LLM provider)')
+  .option('--deterministic', 'Force fast deterministic SC3 mix mapping without LLM calls', false)
+  .option('--seed <n>', 'Optional reproducible random seed passed to abc2midi-llm (-seed)')
+  .option('--render', 'Immediately execute the generated .sh script to produce 24-bit/48kHz WAV outputs', false)
+  .option('--stereo-only', 'When --render is set, capture only the 24-bit/48kHz stereo WAV (skip multitrack)', false)
+  .option('--live-only', 'When --render is set, play live through speakers without writing WAV files', false)
+  .option('--start <sec>', 'Start offset in seconds when --render is set')
+  .option('--end <sec>', 'End offset in seconds when --render is set')
+  .action(async (abcFile, options) => {
+    try {
+      await generateSc3ForFile(abcFile, {
+        output: options.output,
+        manifest: options.manifest,
+        mode: options.mode === 'play' ? 'play' : 'silent',
+        useAgent: options.agent ? true : undefined,
+        deterministic: Boolean(options.deterministic),
+        seed: options.seed !== undefined ? parseInt(options.seed, 10) : undefined,
+        render: Boolean(options.render),
+        stereoOnly: Boolean(options.stereoOnly),
+        liveOnly: Boolean(options.liveOnly),
+        start: options.start,
+        end: options.end,
+      });
+    } catch (error) {
+      console.error('Error generating SuperCollider patch:', error.message || error);
       process.exit(1);
     }
   });
@@ -888,6 +1040,12 @@ program
   .option('--stems', 'Also split each MIDI into per-voice stems')
   .option('--midi', 'Run abc2midi on generated ABC files (enabled by default)', true)
   .option('--no-midi', 'Skip abc2midi conversion')
+  .option('--sc3', 'Run SuperCollider post-generation step at the end (.scd patch + .sh silent/audible WAV script)')
+  .option('--no-sc3', 'Disable SuperCollider post-generation step even when AGENT_SC3=true / SC3_OUTPUT=true')
+  .option('--sc3-mode <mode>', 'Default capture/playback mode embedded in the generated .sh script: silent or play', 'silent')
+  .option('--sc3-manifest <path>', 'Path to centralized studio sample manifest (master_studio_manifest.scd)')
+  .option('--sc3-deterministic', 'Skip LLM SC3 mix agent and use fast deterministic studio mix mapping', false)
+  .option('--sc3-render', 'Immediately execute the generated .sh script after creation to capture 24-bit/48kHz WAVs', false)
   .action(async (options) => {
     try {
       const files = await combineCompositions({
@@ -914,6 +1072,10 @@ program
             console.warn(`  ⚠️ abc2midi failed for ${path.basename(abcFile)}: ${midiError.message}`);
           }
         }
+      }
+
+      if (files.length > 0 && isSc3WorkflowEnabled(options.sc3)) {
+        await runSc3WorkflowForFiles(files, buildSc3Options(options));
       }
 
       console.log(`\nGenerated ${files.length} combined composition(s)`);
@@ -944,21 +1106,26 @@ program
     }
   });
 
-program
-  .command('mix-and-match')
-  .description('Create a new composition by mixing and matching segments from multiple ABC files')
-  .requiredOption('-f, --files <files...>', 'List of direct file paths to ABC notation files')
-  .option('-o, --output <directory>', 'Output directory for the mixed composition')
-  .option('--solo', 'Include a musical solo section for the lead instrument')
-  .option('--record-label <name>', 'Make it sound like it was released on the given record label')
-  .option('--producer <name>', 'Make it sound as if it was produced by the provided record producer')
-  .option('--instruments <list>', 'Comma-separated list of instruments the output ABC notations must include')
-  .action(async (options) => {
+addSc3Options(
+  program
+    .command('mix-and-match')
+    .description('Create a new composition by mixing and matching segments from multiple ABC files')
+    .requiredOption('-f, --files <files...>', 'List of direct file paths to ABC notation files')
+    .option('-o, --output <directory>', 'Output directory for the mixed composition')
+    .option('--solo', 'Include a musical solo section for the lead instrument')
+    .option('--record-label <name>', 'Make it sound like it was released on the given record label')
+    .option('--producer <name>', 'Make it sound as if it was produced by the provided record producer')
+    .option('--instruments <list>', 'Comma-separated list of instruments the output ABC notations must include')
+).action(async (options) => {
     try {
       const mixedFile = await mixAndMatch(options);
       console.log(`Mixed composition saved to: ${mixedFile}`);
-      console.log('Convert to MIDI for playback using:');
-      console.log(`mediocre convert --input ${mixedFile} --to midi`);
+      if (mixedFile && isSc3WorkflowEnabled(options.sc3)) {
+        await runSc3WorkflowForFiles([mixedFile], buildSc3Options(options));
+      } else {
+        console.log('Convert to MIDI for playback using:');
+        console.log(`mediocre convert --input ${mixedFile} --to midi`);
+      }
     } catch (error) {
       console.error('Error mixing compositions:', error);
     }
@@ -1205,6 +1372,37 @@ program
     }
   });
 
+program
+  .command('console')
+  .description('Launch localhost Web Mission Control console visualizing the live CLI agentic workflow, logs, HITL gates, and SC3 24-bit/48kHz pipeline')
+  .option('-p, --port <port>', 'Port for localhost web console', '3333')
+  .option('--host <host>', 'Host interface to bind', '127.0.0.1')
+  .option('-d, --dir <path>', 'Optional run/output directory to prioritize watching')
+  .option('--poll <ms>', 'Live log/artifact poll interval in ms', '500')
+  .action(async (options) => {
+    try {
+      const { url, close } = await startConsoleServer({
+        port: parseInt(options.port || '3333', 10),
+        host: options.host || '127.0.0.1',
+        rootDir: process.cwd(),
+        watchDir: options.dir || null,
+        pollMs: parseInt(options.poll || '500', 10),
+      });
+      console.log(`\n✦ MEDIOCRE // Mission Control live at ${url}`);
+      console.log(`  Watching workspace: ${process.cwd()}${options.dir ? ` (priority dir: ${options.dir})` : ''}`);
+      console.log(`  Press Ctrl+C to stop.\n`);
+      const shutdown = async () => {
+        await close();
+        process.exit(0);
+      };
+      process.once('SIGINT', shutdown);
+      process.once('SIGTERM', shutdown);
+    } catch (error) {
+      console.error('Error starting Mission Control console:', error.message);
+      process.exit(1);
+    }
+  });
+
 // Default help message
 // Handle default command behavior
 if (process.argv.length === 2) {
@@ -1242,6 +1440,7 @@ if (process.argv.length === 2) {
     validate-abc   Validate and fix formatting issues in ABC notation files
     enhance        Enhance a composition using orchestrated post-processing (ornamentation + MIDI expression)
     complain       Yell at the orchestrator about a prior session and force it to fix the problem
+    sc3            Generate SuperCollider (.scd) patch + silent/audible WAV capture script (.sh) via abc2midi-llm
     timidity-config Generate TiMidity config for an existing ABC file
 
   Examples:

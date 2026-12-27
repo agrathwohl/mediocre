@@ -805,7 +805,11 @@ export async function orchestratePostProcessing(options) {
         });
         if (gate.action === 'quit') { stopped = true; exitReason = 'quit'; break; }
         if (gate.action === 'direct') {
-          userComplaint = gate.directive;
+          const scopeHint = [
+            gate.targetAgent ? `Preferred agent: ${gate.targetAgent}.` : '',
+            Array.isArray(gate.segments) && gate.segments.length ? `Target segments: ${gate.segments.join(', ')}.` : '',
+          ].filter(Boolean).join(' ');
+          userComplaint = scopeHint ? `${scopeHint} ${gate.directive}` : gate.directive;
           continue;
         }
         if (gate.extend) maxIterations += gate.extend;

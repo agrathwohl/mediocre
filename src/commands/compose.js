@@ -647,4 +647,5 @@ export async function compose(templatePath, options = {}) {
   }
 
   console.log('\n✨ Done!');
+  return outPath;
 }

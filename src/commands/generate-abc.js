@@ -19,6 +19,7 @@ import { loadCompositionContext } from '../utils/orchestrator-context.js';
 import { orchestratePostProcessing, planSegments } from '../agents/orchestrator/index.js';
 import { arrangeSoundfontsAndGenerateConfig } from '../agents/timidity-config/index.js';
 import { GateController } from '../control/gate-controller.js';
+import { WebGateController } from '../control/web-gate-controller.js';
 import { selectDrumKit } from '../agents/drum-arranger/index.js';
 import { planMovements } from '../agents/movement-planner/index.js';
 
@@ -165,6 +166,7 @@ export async function generateAbc(options) {
   const requestedInstruments = options.instruments || '';
   const sequentialMode = options.sequentialMode || false;
   const useCustomSoundfonts = options.soundfonts || false;
+  const skipSoundfonts = options.skipSoundfonts || false;
   const userInstructions = options.instructions || '';
   const skipDescription = options.skipDescription || false;
   const movementCount = parseInt(options.movements || '1', 10);
@@ -339,6 +341,32 @@ HYBRID BALANCE: the classical and modern influences are balanced across the TOTA
           };
           agentArgs.segmentPlan = savedStep('segment_plan', m.number)?.plan ?? await planSegments(agentArgs);
           if (!savedStep('segment_plan', m.number)?.plan) await logStep('segment_plan', { movement: m.number, voices: agentArgs.segmentPlan.voices.length, segments: agentArgs.segmentPlan.segments.length, plan: agentArgs.segmentPlan });
+
+          // Optional Gate A (Web HITM Studio): pause for human blueprint review/edits before composing
+          const preComposeGate = options.web ? new WebGateController({ abcFilePath: mvtAbcFilePath }) : null;
+          if (preComposeGate) {
+            const bpGate = await preComposeGate.onBlueprint({
+              research: sharedResearch,
+              drumPrescription: sharedDrums,
+              movementPlan: plan,
+              segmentPlan: agentArgs.segmentPlan,
+              movement: m.number,
+            });
+            if (bpGate?.action === 'quit') break;
+            if (bpGate?.editedSegmentPlan) agentArgs.segmentPlan = bpGate.editedSegmentPlan;
+            if (bpGate?.editedDrums) agentArgs.drumPrescription = bpGate.editedDrums;
+            agentArgs.onSegmentComplete = async (partialAbc, segIdx, totalSegs) => {
+              await fs.promises.writeFile(partialPath, partialAbc);
+              const segGate = await preComposeGate.onSegment({
+                segIndex: segIdx,
+                totalSegments: totalSegs,
+                segName: agentArgs.segmentPlan.segments[segIdx - 1]?.name || `Segment ${segIdx}`,
+                partialAbc,
+                segmentPlan: agentArgs.segmentPlan,
+              });
+              if (segGate?.action === 'quit') throw new Error('Stopped by human at Segment Gate');
+            };
+          }
           const partialPath = mvtAbcFilePath.replace(/\.abc$/, '_partial.abc');
           if (resume && fs.existsSync(partialPath)) agentArgs.resumeAbc = await fs.promises.readFile(partialPath, 'utf8');
 
@@ -376,7 +404,7 @@ HYBRID BALANCE: the classical and modern influences are balanced across the TOTA
           priorMovements.push({ number: m.number, character: m.character, abc: cleanedMvt });
 
           let mvtSoundfonts = null;
-          if (isAgentEnabled('timidityConfig')) {
+          if (!skipSoundfonts && isAgentEnabled('timidityConfig')) {
             try {
               const cfgResult = await arrangeSoundfontsAndGenerateConfig({
                 abcNotation: cleanedMvt,
@@ -391,6 +419,8 @@ HYBRID BALANCE: the classical and modern influences are balanced across the TOTA
             } catch (cfgErr) {
               console.error(`⚠️ Movement ${m.number} timidity config failed:`, cfgErr.message);
             }
+          } else if (skipSoundfonts && isAgentEnabled('timidityConfig')) {
+            console.log(`⚡ Movement ${m.number}: skipping TiMidity/SoundFont lookup (--sc3 active)`);
           }
 
           if (!skipDescription || sequentialMode) {
@@ -439,7 +469,11 @@ ${mvtDescription.analysis}`;
             console.log(`\n🔄 Refining movement ${m.number} via orchestrated enhancement...`);
             try {
               const mvtContext = await loadCompositionContext(mvtAbcFilePath);
-              const mvtGate = options.interactive ? new GateController({ abcFilePath: mvtAbcFilePath }) : null;
+              const mvtGate = options.web
+                ? new WebGateController({ abcFilePath: mvtAbcFilePath })
+                : options.interactive
+                  ? new GateController({ abcFilePath: mvtAbcFilePath })
+                  : null;
               const mvtResult = await orchestratePostProcessing({
                 abcFilePath: mvtAbcFilePath,
                 musicalContext: mvtContext,
@@ -690,8 +724,8 @@ ${mvtDescription.analysis}`;
             description.creativeGenreName = creativeGenreName;
           }
 
-          // Use timidity config agent to select soundfonts when agents enabled but --soundfonts not used
-          if (isAgentEnabled('timidityConfig') && !selectedSoundfonts) {
+          // Use timidity config agent to select soundfonts when agents enabled (skipped when --sc3 / skipSoundfonts active)
+          if (!skipSoundfonts && isAgentEnabled('timidityConfig') && !selectedSoundfonts) {
             console.log('🎛️ Using timidity config agent for soundfont selection...');
             try {
               const configResult = await arrangeSoundfontsAndGenerateConfig({
@@ -708,6 +742,8 @@ ${mvtDescription.analysis}`;
             } catch (cfgErr) {
               console.error('⚠️ Timidity config agent failed, skipping config:', cfgErr.message);
             }
+          } else if (skipSoundfonts && isAgentEnabled('timidityConfig')) {
+            console.log('⚡ Skipping TiMidity/SoundFont lookup (--sc3 active)');
           }
 
           // Add soundfont selection info to description (only if --soundfonts was used)
@@ -769,7 +805,11 @@ ${description.analysis}`;
             const context = await loadCompositionContext(abcFilePath);
 
             // Create gate controller for interactive mode in sequential
-            const gateController = options.interactive ? new GateController({ abcFilePath }) : null;
+            const gateController = options.web
+              ? new WebGateController({ abcFilePath })
+              : options.interactive
+                ? new GateController({ abcFilePath })
+                : null;
             const enhancementResult = await orchestratePostProcessing({
               abcFilePath,
               musicalContext: context,

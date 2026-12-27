@@ -13,6 +13,7 @@ import path from 'path';
 import { loadCompositionContext } from '../utils/orchestrator-context.js';
 import { orchestratePostProcessing } from '../agents/orchestrator/index.js';
 import { GateController } from '../control/gate-controller.js';
+import { WebGateController } from '../control/web-gate-controller.js';
 
 /**
  * Enhance a composition using orchestrated post-processing
@@ -23,7 +24,7 @@ import { GateController } from '../control/gate-controller.js';
  * @returns {Promise<Object>} Enhancement result with paths and stats
  */
 export async function enhanceComposition(options) {
-  const { input, output, maxIterations = 10, interactive = false } = options;
+  const { input, output, maxIterations = 10, interactive = false, web = false } = options;
 
   if (!input) {
     throw new Error('Input ABC file path required');
@@ -48,8 +49,12 @@ export async function enhanceComposition(options) {
   console.log(`   Modern: ${context.metadata.modernGenre}`);
   console.log(`   Style: ${context.metadata.style}`);
 
-  // Create gate controller for interactive mode
-  const gateController = interactive ? new GateController({ abcFilePath: input }) : null;
+  // Create gate controller for interactive mode (browser studio when --web, else terminal readline)
+  const gateController = web
+    ? new WebGateController({ abcFilePath: input })
+    : interactive
+      ? new GateController({ abcFilePath: input })
+      : null;
   // Run orchestrated post-processing
   let result;
   try {

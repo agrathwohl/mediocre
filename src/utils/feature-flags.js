@@ -22,6 +22,14 @@ export const features = {
     midiExtensions: process.env.AGENT_MIDI_EXTENSIONS === 'true',
     timidityConfig: process.env.AGENT_TIMIDITY_CONFIG === 'true',
     sequential: process.env.AGENT_SEQUENTIAL === 'true',
+    sc3: process.env.AGENT_SC3 === 'true',
+  },
+
+  // SuperCollider (.scd + .sh) output workflow
+  sc3Output: {
+    enabled: process.env.SC3_OUTPUT === 'true' || process.env.AGENT_SC3 === 'true',
+    defaultMode: process.env.SC3_MODE === 'play' ? 'play' : 'silent',
+    sampleManifest: process.env.SC3_SAMPLE_MANIFEST || '',
   },
 
   // Playback engine selection
@@ -124,6 +132,23 @@ export function useFluidSynthPlayback() {
  */
 export function useTiMidityPlayback() {
   return features.playback.useTiMidity && !features.playback.useFluidSynth;
+}
+
+/**
+ * Check if the end-of-pipeline SuperCollider (.scd + .sh) workflow should run.
+ * Respects explicit CLI `--sc3` / `--no-sc3`, falling back to `SC3_OUTPUT=true` or `AGENT_SC3=true`.
+ * @param {boolean|undefined} [cliFlag]
+ * @returns {boolean}
+ */
+export function isSc3WorkflowEnabled(cliFlag) {
+  if (cliFlag === false) return false;
+  if (cliFlag === true) return true;
+  return (
+    process.env.SC3_OUTPUT === 'true' ||
+    process.env.AGENT_SC3 === 'true' ||
+    features.sc3Output.enabled ||
+    features.agentMode.sc3
+  );
 }
 
 /**

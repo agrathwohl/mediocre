@@ -1,0 +1,406 @@
+/**
+ * MEDIOCRE Studio — Composition Divergence Tree (Max-2 Direct Forks + Synthesis-Destroy Rule)
+ *
+ * Persists a lightweight `<run>_tree.json` DAG alongside composition artifacts.
+ *
+ * STRICT INVARIANT (User Rule):
+ *   - Any parent node may have AT MOST 2 active direct child forks (Branch A & Branch B).
+ *   - Attempting to create a 3rd direct child fork from a parent with 2 children is REJECTED
+ *     with `MAX_FORKS_REACHED` unless the user invokes `synthesizeAndReplaceForks()`, which
+ *     EXPLICITLY destroys the prior two sibling forks while combining aspects of both into
+ *     the new synthesized descendant.
+ */
+
+import fs from 'fs';
+import path from 'path';
+import { parseScoreModel } from './abc-service.js';
+
+function treeFilePath(runDir, runStem) {
+  return path.join(runDir, `${runStem}_tree.json`);
+}
+
+function toRel(rootDir, absPath) {
+  return path.relative(rootDir, absPath).split(path.sep).join('/');
+}
+
+/**
+ * Load or auto-hydrate `<run>_tree.json` from existing disk artifacts.
+ */
+export function loadOrHydrateTree(rootDir, runDir, runStem, runState = null) {
+  const tPath = treeFilePath(runDir, runStem);
+  let tree = null;
+  if (fs.existsSync(tPath)) {
+    try {
+      tree = JSON.parse(fs.readFileSync(tPath, 'utf-8'));
+    } catch {
+      tree = null;
+    }
+  }
+
+  if (!tree || !Array.isArray(tree.nodes)) {
+    tree = {
+      version: 1,
+      runStem,
+      updatedAt: new Date().toISOString(),
+      nodes: [
+        {
+          id: 'root',
+          parentId: null,
+          stage: 'blueprint',
+          label: runState?.run?.genre || runStem,
+          createdAt: runState?.run?.startedAt || new Date().toISOString(),
+          directive: runState?.run?.style || 'Initial composition seed',
+          files: {},
+          qaAvg: null,
+          isFork: false,
+          synthesizedFrom: null,
+        },
+      ],
+    };
+  }
+
+  // Idempotently attach discovered disk artifacts (movements, iterations, branches, sc3, masters)
+  const existingById = new Map(tree.nodes.map((n) => [n.id, n]));
+  const existingByFile = new Set(
+    tree.nodes.flatMap((n) => Object.values(n.files || {}).filter(Boolean))
+  );
+
+  if (fs.existsSync(runDir)) {
+    const entries = fs.readdirSync(runDir).sort();
+    const mvtBaseAbcs = entries.filter((f) => f.endsWith('.abc') && !/_iter\d+\.abc$/.test(f) && !/_branch-/.test(f) && !/_1\.abc$/.test(f) && !/_drums_rejected\.abc$/.test(f));
+
+    for (const f of mvtBaseAbcs) {
+      const mvtM = f.match(/_mvt(\d+)-/);
+      const mNum = mvtM ? Number(mvtM[1]) : 1;
+      const nodeId = `mvt${mNum}-foundation`;
+      const rel = toRel(rootDir, path.join(runDir, f));
+      if (!existingById.has(nodeId)) {
+        const node = {
+          id: nodeId,
+          parentId: 'root',
+          stage: 'foundation',
+          movement: mNum,
+          label: `Mvt ${mNum} · Foundation`,
+          createdAt: new Date(fs.statSync(path.join(runDir, f)).mtimeMs).toISOString(),
+          directive: 'Initial segmented composition',
+          files: { abc: rel },
+          qaAvg: null,
+          isFork: false,
+          synthesizedFrom: null,
+        };
+        tree.nodes.push(node);
+        existingById.set(nodeId, node);
+        existingByFile.add(rel);
+      }
+
+      // Attach sequential iterations _iter1..N as linear chain under foundation
+      const baseNoExt = f.replace(/\.abc$/, '');
+      const iters = entries
+        .filter((e) => e.startsWith(`${baseNoExt}_iter`) && e.endsWith('.abc'))
+        .map((e) => ({ file: e, num: Number(e.match(/_iter(\d+)\.abc$/)[1]) }))
+        .sort((a, b) => a.num - b.num);
+
+      let prevId = nodeId;
+      for (const it of iters) {
+        const itId = `mvt${mNum}-iter${it.num}`;
+        const itRel = toRel(rootDir, path.join(runDir, it.file));
+        if (!existingById.has(itId)) {
+          const sess = runState?.sessions?.find((s) => s.movement === mNum);
+          const logEntry = sess?.sessionLog?.find((x) => x.iteration === it.num);
+          const node = {
+            id: itId,
+            parentId: prevId,
+            stage: 'iteration',
+            movement: mNum,
+            iteration: it.num,
+            label: `Mvt ${mNum} · Iter ${it.num}`,
+            createdAt: new Date(fs.statSync(path.join(runDir, it.file)).mtimeMs).toISOString(),
+            directive: logEntry?.orchestrator?.directive?.slice(0, 160) || `Orchestrator refinement #${it.num}`,
+            files: { abc: itRel },
+            qaAvg: logEntry?.qa?.avgScore ? Number(logEntry.qa.avgScore.toFixed(1)) : null,
+            isFork: false,
+            synthesizedFrom: null,
+          };
+          tree.nodes.push(node);
+          existingById.set(itId, node);
+          existingByFile.add(itRel);
+        }
+        prevId = itId;
+      }
+
+      // Attach SC3 patch + WAV if present for this movement
+      const scdFile = entries.find((e) => e.startsWith(`${baseNoExt}_1.scd`) || e === `${baseNoExt}.scd`);
+      if (scdFile) {
+        const sc3Id = `mvt${mNum}-sc3`;
+        const scdRel = toRel(rootDir, path.join(runDir, scdFile));
+        const stem = scdFile.replace(/\.scd$/, '');
+        const wavFile = entries.find((e) => e.startsWith(stem) && e.endsWith('.wav') && !e.includes('crestiable'));
+        if (!existingById.has(sc3Id)) {
+          const node = {
+            id: sc3Id,
+            parentId: prevId,
+            stage: 'sc3_mix',
+            movement: mNum,
+            label: `Mvt ${mNum} · SC3 24-bit`,
+            createdAt: new Date(fs.statSync(path.join(runDir, scdFile)).mtimeMs).toISOString(),
+            directive: 'SuperCollider 24-bit/48kHz mix & Section 6 DSP',
+            files: {
+              abc: entries.includes(`${stem}.abc`) ? toRel(rootDir, path.join(runDir, `${stem}.abc`)) : undefined,
+              scd: scdRel,
+              wav: wavFile ? toRel(rootDir, path.join(runDir, wavFile)) : undefined,
+            },
+            qaAvg: null,
+            isFork: false,
+            synthesizedFrom: null,
+          };
+          tree.nodes.push(node);
+          existingById.set(sc3Id, node);
+        } else if (wavFile && !existingById.get(sc3Id).files.wav) {
+          existingById.get(sc3Id).files.wav = toRel(rootDir, path.join(runDir, wavFile));
+        }
+
+        // Attach Crestiable mastered WAVs under SC3 node
+        const masters = entries.filter((e) => e.startsWith(`${stem}-crestiable-`) && e.endsWith('.wav'));
+        for (const mf of masters) {
+          const mRel = toRel(rootDir, path.join(runDir, mf));
+          if (!existingByFile.has(mRel)) {
+            const mId = `master-${mf.replace(/[^a-zA-Z0-9]+/g, '-').slice(0, 32)}`;
+            const node = {
+              id: mId,
+              parentId: sc3Id,
+              stage: 'master',
+              movement: mNum,
+              label: `Master · ${mf.match(/crestiable-([^-]+)/)?.[1] || 'WAV'}`,
+              createdAt: new Date(fs.statSync(path.join(runDir, mf)).mtimeMs).toISOString(),
+              directive: 'Crestiable 4x brickwall + 32x true-peak delivery',
+              files: { wav: mRel },
+              qaAvg: null,
+              isFork: false,
+              synthesizedFrom: null,
+            };
+            tree.nodes.push(node);
+            existingById.set(mId, node);
+            existingByFile.add(mRel);
+          }
+        }
+      }
+    }
+  }
+
+  return tree;
+}
+
+export function saveTree(runDir, runStem, tree) {
+  tree.updatedAt = new Date().toISOString();
+  fs.writeFileSync(treeFilePath(runDir, runStem), JSON.stringify(tree, null, 2), 'utf-8');
+  return tree;
+}
+
+/**
+ * Count active direct fork children descending from `parentId`.
+ */
+export function getDirectForkChildren(tree, parentId) {
+  return (tree.nodes || []).filter((n) => n.parentId === parentId && n.isFork);
+}
+
+/**
+ * Create a new fork descending from `parentId`.
+ * Enforces the MAX 2 DIRECT FORKS invariant — rejects a 3rd unless `synthesizeAndReplaceForks` is used!
+ */
+export function createForkNode(rootDir, runDir, runStem, { parentId, label, directive = '', stage = 'fork', sourceAbcRel = null, editedAbc = null, runState = null }) {
+  const tree = loadOrHydrateTree(rootDir, runDir, runStem, runState);
+  const parent = tree.nodes.find((n) => n.id === parentId);
+  if (!parent) throw new Error(`Parent node "${parentId}" not found in divergence tree`);
+
+  const existingForks = getDirectForkChildren(tree, parentId);
+  if (existingForks.length >= 2) {
+    const err = new Error(`Parent "${parent.label}" already has 2 active forks (${existingForks.map((f) => f.label).join(' & ')}). To create a 3rd descendant, use Synthesize & Replace to combine aspects of both and destroy the prior two.`);
+    err.code = 'MAX_FORKS_REACHED';
+    err.existingForks = existingForks;
+    throw err;
+  }
+
+  const slot = existingForks.length === 0 ? 'A' : 'B';
+  const slug = String(label || `fork-${slot}`).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 28) || `fork-${slot}`;
+  const ts = Date.now();
+  const nodeId = `fork-${slug}-${ts}`;
+
+  const srcRel = sourceAbcRel || parent.files?.abc || null;
+  let newAbcRel = null;
+  if (editedAbc !== null || srcRel) {
+    const baseContent = editedAbc !== null
+      ? editedAbc
+      : fs.readFileSync(path.resolve(rootDir, srcRel), 'utf-8');
+    const baseName = srcRel
+      ? path.basename(srcRel, '.abc').replace(/_branch-[^_]+$/, '')
+      : runStem;
+    const outFile = `${baseName}_branch-${slug}-${ts}.abc`;
+    const outAbs = path.join(runDir, outFile);
+    fs.writeFileSync(outAbs, baseContent, 'utf-8');
+    newAbcRel = toRel(rootDir, outAbs);
+  }
+
+  const node = {
+    id: nodeId,
+    parentId,
+    stage,
+    movement: parent.movement || 1,
+    forkSlot: slot,
+    label: label || `Fork ${slot}`,
+    createdAt: new Date().toISOString(),
+    directive: directive || `Divergence ${slot} from ${parent.label}`,
+    files: newAbcRel ? { abc: newAbcRel } : {},
+    qaAvg: null,
+    isFork: true,
+    synthesizedFrom: null,
+  };
+
+  tree.nodes.push(node);
+  saveTree(runDir, runStem, tree);
+  return { node, tree };
+}
+
+/**
+ * Deterministic voice-level cherry-pick merger between Fork A and Fork B ABC scores.
+ * `voiceAssignments`: Record<voiceId, 'A' | 'B'> (defaults to 'A' for unspecified voices).
+ */
+export function synthesizeAbcFromTwoForks(abcA, abcB, voiceAssignments = {}) {
+  const mA = parseScoreModel(abcA);
+  const mB = parseScoreModel(abcB);
+  const mapA = new Map(mA.voices.map((v) => [String(v.id), v]));
+  const mapB = new Map(mB.voices.map((v) => [String(v.id), v]));
+
+  const lines = [
+    `X:${mA.headers.X || '1'}`,
+    `T:${mA.headers.T || 'Synthesized Score'}`,
+    mA.headers.C ? `C:${mA.headers.C}` : null,
+    `M:${mA.headers.M || '4/4'}`,
+    `L:${mA.headers.L || '1/16'}`,
+    `Q:${mA.headers.Q || '1/4=120'}`,
+    `K:${mA.headers.K || 'C'}`,
+    ...(mA.headers.globalDirectives || []),
+  ].filter(Boolean);
+
+  const voiceIds = [...new Set([...mA.voices.map((v) => String(v.id)), ...mB.voices.map((v) => String(v.id))])];
+  const segments = mA.segments.length ? mA.segments : [{ seg: 1, name: 'Synthesized Movement', startBar: 1, endBar: Math.max(mA.totalBars, mB.totalBars) }];
+
+  for (const seg of segments) {
+    lines.push(`% SEGMENT ${seg.seg}: ${seg.name}`);
+    for (const vid of voiceIds) {
+      const pick = voiceAssignments[vid] === 'B' ? 'B' : 'A';
+      const chosen = (pick === 'B' ? mapB.get(vid) : mapA.get(vid)) || mapA.get(vid) || mapB.get(vid);
+      if (!chosen) continue;
+
+      if (seg.seg === segments[0].seg) {
+        lines.push(`[V:${chosen.id} name="${chosen.name}" clef=${chosen.clef}]`);
+        if (chosen.midiProgram !== null) lines.push(`%%MIDI program ${chosen.midiProgram}`);
+        if (chosen.isPerc) lines.push('%%MIDI channel 10');
+      } else {
+        lines.push(`[V:${chosen.id}]`);
+      }
+
+      const bStart = seg.startBar || 1;
+      const bEnd = seg.endBar || chosen.bars.length;
+      for (let bn = bStart; bn <= bEnd; bn++) {
+        const bar = chosen.bars[bn - 1];
+        if (!bar) continue;
+        for (const d of bar.directives) {
+          if (!/^%%MIDI\s+(?:program|channel)\b/i.test(d)) lines.push(d);
+        }
+        lines.push(`${bar.rawAbc} ${bar.barToken || '|'}`);
+      }
+    }
+  }
+
+  return lines.join('\n') + '\n';
+}
+
+/**
+ * Recursively collect all descendant IDs of a set of root node IDs.
+ */
+function collectSubtreeIds(nodes, seedIds) {
+  const doomed = new Set(seedIds);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const n of nodes) {
+      if (n.parentId && doomed.has(n.parentId) && !doomed.has(n.id)) {
+        doomed.add(n.id);
+        grew = true;
+      }
+    }
+  }
+  return doomed;
+}
+
+/**
+ * EXPLICIT SYNTHESIS & DESTRUCTION OF PRIOR TWO FORKS:
+ * Combines aspects of Fork A and Fork B descending from `parentId` into a new single
+ * synthesized child node, and explicitly deletes the prior two sibling forks (and their
+ * descendants + branch `.abc` files) so the parent never exceeds 2 active forks.
+ */
+export function synthesizeAndReplaceForks(rootDir, runDir, runStem, { parentId, label, directive = '', voiceAssignments = {}, customMergedAbc = null, runState = null }) {
+  const tree = loadOrHydrateTree(rootDir, runDir, runStem, runState);
+  const parent = tree.nodes.find((n) => n.id === parentId);
+  if (!parent) throw new Error(`Parent node "${parentId}" not found`);
+
+  const priorTwo = getDirectForkChildren(tree, parentId);
+  if (priorTwo.length < 2) {
+    throw new Error(`Synthesize & Replace requires 2 existing sibling forks under "${parent.label}" (found ${priorTwo.length}).`);
+  }
+
+  const [forkA, forkB] = priorTwo;
+  let mergedAbc = customMergedAbc;
+  if (!mergedAbc) {
+    if (!forkA.files?.abc || !forkB.files?.abc) {
+      throw new Error('Both Fork A and Fork B must have ABC files to synthesize automatically');
+    }
+    const abcA = fs.readFileSync(path.resolve(rootDir, forkA.files.abc), 'utf-8');
+    const abcB = fs.readFileSync(path.resolve(rootDir, forkB.files.abc), 'utf-8');
+    mergedAbc = synthesizeAbcFromTwoForks(abcA, abcB, voiceAssignments);
+  }
+
+  // Write synthesized ABC before destroying old branch files
+  const ts = Date.now();
+  const slug = String(label || 'synthesis').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 28) || 'synthesis';
+  const baseName = (parent.files?.abc ? path.basename(parent.files.abc, '.abc') : runStem).replace(/_branch-[^_]+$/, '');
+  const synthFile = `${baseName}_branch-synth-${slug}-${ts}.abc`;
+  const synthAbs = path.join(runDir, synthFile);
+  fs.writeFileSync(synthAbs, mergedAbc, 'utf-8');
+  const synthRel = toRel(rootDir, synthAbs);
+
+  // Explicitly destroy prior two forks (and any sub-descendants) + delete their branch ABCs
+  const doomedIds = collectSubtreeIds(tree.nodes, [forkA.id, forkB.id]);
+  const destroyedLabels = [];
+  for (const n of tree.nodes) {
+    if (!doomedIds.has(n.id)) continue;
+    destroyedLabels.push(n.label);
+    if (n.isFork && n.files?.abc && n.files.abc.includes('_branch-')) {
+      try { fs.unlinkSync(path.resolve(rootDir, n.files.abc)); } catch { /* ignore */ }
+    }
+  }
+  tree.nodes = tree.nodes.filter((n) => !doomedIds.has(n.id));
+
+  const synthNode = {
+    id: `synth-${slug}-${ts}`,
+    parentId,
+    stage: 'synthesis',
+    movement: parent.movement || 1,
+    forkSlot: 'S',
+    label: label || `Synthesis (${forkA.label} + ${forkB.label})`,
+    createdAt: new Date().toISOString(),
+    directive: directive || `Synthesized from ${forkA.label} & ${forkB.label} (prior two destroyed)`,
+    files: { abc: synthRel },
+    qaAvg: null,
+    isFork: true,
+    synthesizedFrom: [
+      { id: forkA.id, label: forkA.label, directive: forkA.directive },
+      { id: forkB.id, label: forkB.label, directive: forkB.directive },
+    ],
+    voiceAssignments,
+  };
+
+  tree.nodes.push(synthNode);
+  saveTree(runDir, runStem, tree);
+  return { node: synthNode, destroyed: destroyedLabels, destroyedIds: [...doomedIds], tree };
+}
