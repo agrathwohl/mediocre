@@ -445,11 +445,13 @@ export async function proveCustomVoiceSynthDef({ defName, scdCode, usesSampleBan
 const TEST_HARNESS_DEFS = [
   `SynthDef(\\mcProveSrc, {
     arg out = 16, scOut = 18;
-    var env = EnvGen.kr(Env([0, 1, 0.75, 0.85, 0], [0.02, 0.6, 0.8, 0.25]), doneAction: 2);
-    var pulse = Decay2.ar(Impulse.ar(4.0), 0.002, 0.09);
-    var chord = (Saw.ar([146.83, 220.0, 329.63]) * 0.16).sum + (SinOsc.ar(73.42) * 0.22) + (PinkNoise.ar(0.08) * pulse);
-    var st = [chord, DelayC.ar(chord, 0.02, 0.007)] * env;
-    var scSig = (SinOsc.ar(55.0) * pulse * 0.9).dup;
+    var env, pulse, chord, st, scSig;
+    RandSeed.ir(1, 12345);
+    env = EnvGen.kr(Env([0, 1, 0.75, 0.85, 0], [0.02, 0.6, 0.8, 0.25]), doneAction: 2);
+    pulse = Decay2.ar(Impulse.ar(4.0), 0.002, 0.09);
+    chord = (Saw.ar([146.83, 220.0, 329.63]) * 0.16).sum + (SinOsc.ar(73.42) * 0.22) + (PinkNoise.ar(0.08) * pulse);
+    st = [chord, DelayC.ar(chord, 0.02, 0.007)] * env;
+    scSig = (SinOsc.ar(55.0) * pulse * 0.9).dup;
     Out.ar(out, Sanitize.ar(LeakDC.ar(st)));
     Out.ar(scOut, Sanitize.ar(LeakDC.ar(scSig)));
   }).add;`,
