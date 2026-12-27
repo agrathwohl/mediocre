@@ -29,12 +29,25 @@ export function setAbc2midiBinary(path) {
   _abc2midiBinary = path;
 }
 
+const DEFAULT_FORK_CANDIDATES = [
+  path.join(homedir(), '.moltzart', 'workspace-sonnet4', 'abcmidi', 'abcmidi', 'abc2midi'),
+];
+
 /** Get the configured abc2midi binary path */
 export function getAbc2midiBinary() {
-  // Precedence: --abc2midi flag > MEDIOCRE_ABC2MIDI > legacy ABC2MIDI_BIN > stock 'abc2midi'.
+  // Precedence: --abc2midi flag > MEDIOCRE_ABC2MIDI > legacy ABC2MIDI_BIN > auto-detected abc2midi-llm fork > stock 'abc2midi'.
   // Read the env lazily so it resolves after dotenv.config() regardless of import order.
-  const bin = _abc2midiBinary || process.env.MEDIOCRE_ABC2MIDI || process.env.ABC2MIDI_BIN || 'abc2midi';
-  return bin.startsWith('~/') ? homedir() + bin.slice(1) : bin;
+  const explicit = _abc2midiBinary || process.env.MEDIOCRE_ABC2MIDI || process.env.ABC2MIDI_BIN;
+  if (explicit) {
+    return explicit.startsWith('~/') ? homedir() + explicit.slice(1) : explicit;
+  }
+  for (const cand of DEFAULT_FORK_CANDIDATES) {
+    try {
+      fs.accessSync(cand, fs.constants.X_OK);
+      return cand;
+    } catch { /* try next */ }
+  }
+  return 'abc2midi';
 }
 
 
