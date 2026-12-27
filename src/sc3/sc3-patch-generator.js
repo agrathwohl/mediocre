@@ -525,12 +525,12 @@ Server.default.waitForBoot({
 	var p = ~patch;
 	var nV = ${nV};
 	var asymSat = { |x, drv = 1.4, bias = 0.04|
-		var d = drv.clip(0.5, 10.0);
+		var d = Clip.kr(drv, 0.5, 10.0);
 		(((x * d) + bias).tanh - bias.tanh) / d.sqrt.max(0.75)
 	};
-	var readSus = { |buf, rate, startFr = 0|
+	var readSus = { |buf, rate, startFr = 0.0|
 		var nFr   = BufFrames.kr(buf).max(4096);
-		var s0    = startFr.clip(0, nFr * 0.25);
+		var s0    = Clip.kr(startFr, 0.0, nFr * 0.25);
 		var p1    = (nFr * 0.30).max(s0 + 1024);
 		var p2    = (nFr * 0.82).max(p1 + 2048);
 		var spanF = (p2 - p1).max(1024);
