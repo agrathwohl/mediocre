@@ -354,6 +354,7 @@ export function scanAbcHeaderMetadata(abcText) {
   const segments = [];
   const lyricLines = [];
   const performanceDirectives = [];
+  const scoreComments = [];
   const forkDirectives = new Set();
 
   const registerVoice = (rawSpec) => {
@@ -425,7 +426,7 @@ export function scanAbcHeaderMetadata(abcText) {
 
   // Extract non-chord quoted score performance instructions (e.g. `"^con sord."`, `"LPF 400Hz"`, `"tape lift"`)
   const chordSymbolRe = /^[A-G][#b]?(?:m|min|maj|dim|aug|sus|add)?[0-9]*(?:\/[A-G][#b]?)?$/;
-  const extractQuotedDirectives = (line, voiceId, segIdx, approxBar) => {
+  const extractQuotedDirectives = (line, voiceId, segIdx, approxBar, lineNum = 0) => {
     const noComment = line.replace(/%.*$/, '');
     for (const m of noComment.matchAll(/"([^"]+)"/g)) {
       const raw = m[1].trim();
@@ -434,7 +435,33 @@ export function scanAbcHeaderMetadata(abcText) {
       const cleaned = raw.replace(/^[\^_<>@]+/, '').trim();
       if (!cleaned) continue;
       if (!isExplicitAnno && chordSymbolRe.test(cleaned)) continue;
-      performanceDirectives.push({ voiceId, segIdx, approxBar, text: cleaned });
+      const prefix = noComment.slice(0, m.index);
+      const prefixBars = countMusicLineBars(prefix);
+      const endsPipe = /\|\s*$/.test(prefix);
+      const barOffset = prefixBars > 0 ? (endsPipe ? prefixBars : Math.max(0, prefixBars - 1)) : 0;
+      performanceDirectives.push({
+        kind: 'quoted',
+        voiceId,
+        segIdx,
+        approxBar: approxBar + barOffset,
+        text: cleaned,
+        lineNum,
+      });
+    }
+    // Also capture trailing inline `% ...` comment on a music line if meaningful
+    const cm = line.match(/%(?!%)(.+)$/);
+    if (cm) {
+      const cText = cm[1].trim();
+      if (cText.length >= 3 && !/^[-=_*~#\s]+$/.test(cText)) {
+        scoreComments.push({
+          kind: 'comment',
+          voiceId,
+          segIdx,
+          approxBar,
+          text: cText,
+          lineNum,
+        });
+      }
     }
   };
 
@@ -443,7 +470,9 @@ export function scanAbcHeaderMetadata(abcText) {
   let curSegIdx = 0;
   const barByVoice = new Map();
 
-  for (const rawLine of lines) {
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+    const lineNum = lineIdx + 1;
+    const rawLine = lines[lineIdx];
     const s = rawLine.trim();
     if (!s) continue;
 
@@ -452,13 +481,38 @@ export function scanAbcHeaderMetadata(abcText) {
       continue;
     }
     if (s.startsWith('% SEGMENT') || /^%\s*(?:SECTION|PART|MOVEMENT|ACT)\s+\d+/i.test(s)) {
-      curSegIdx += 1;
-      segments.push({ title: s.replace(/^%+\s*/, '').trim(), approxBarStart: segBarCounter + 1, segIdx: curSegIdx });
+      const segNumM = s.match(/\d+/);
+      const segNum = segNumM ? parseInt(segNumM[0], 10) : curSegIdx + 1;
+      const existing = segments.find((sg) => sg.segIdx === segNum);
+      if (existing) {
+        curSegIdx = segNum;
+      } else {
+        curSegIdx = segNum;
+        segments.push({ title: s.replace(/^%+\s*/, '').trim(), approxBarStart: segBarCounter + 1, segIdx: curSegIdx });
+      }
       continue;
     }
     const forkM = s.match(/^%%(PNEUMA|ENSEMBLE|BREATH|GRAVITY|ARTICULATE|DYNAMICS|SPECTRAL|SPATIAL|TRANSFORM|SHADOW|GHOSTTRANCE)\b/i);
     if (forkM) {
       forkDirectives.add(forkM[1].toUpperCase());
+      continue;
+    }
+    if (s.startsWith('%%')) {
+      continue;
+    }
+    if (s.startsWith('%')) {
+      const cText = s.replace(/^%+\s*/, '').trim();
+      if (cText.length >= 3 && !/^[-=_*~#\s]+$/.test(cText)) {
+        const vBar = curVoiceEntry ? (barByVoice.get(curVoiceEntry.id) || segBarCounter) + 1 : segBarCounter + 1;
+        scoreComments.push({
+          kind: 'comment',
+          voiceId: curVoiceEntry?.id || null,
+          segIdx: curSegIdx || 1,
+          approxBar: vBar,
+          text: cText,
+          lineNum,
+        });
+      }
       continue;
     }
     const bvm = s.match(/^\[V:([^\]]+)\](.*)$/);
@@ -467,7 +521,7 @@ export function scanAbcHeaderMetadata(abcText) {
       const trailing = bvm[2].trim();
       if (trailing && curVoiceEntry) {
         const vBar = (barByVoice.get(curVoiceEntry.id) || 0) + 1;
-        extractQuotedDirectives(trailing, curVoiceEntry.id, curSegIdx || 1, vBar);
+        extractQuotedDirectives(trailing, curVoiceEntry.id, curSegIdx || 1, vBar, lineNum);
         const bc = countMusicLineBars(trailing);
         if (bc > 0) {
           barByVoice.set(curVoiceEntry.id, (barByVoice.get(curVoiceEntry.id) || 0) + bc);
@@ -490,7 +544,7 @@ export function scanAbcHeaderMetadata(abcText) {
     }
     if (curVoiceEntry && !s.startsWith('%') && !/^[A-Za-z]:/.test(s)) {
       const vBar = (barByVoice.get(curVoiceEntry.id) || 0) + 1;
-      extractQuotedDirectives(s, curVoiceEntry.id, curSegIdx || 1, vBar);
+      extractQuotedDirectives(s, curVoiceEntry.id, curSegIdx || 1, vBar, lineNum);
       const barCount = countMusicLineBars(s);
       if (barCount > 0) {
         barByVoice.set(curVoiceEntry.id, (barByVoice.get(curVoiceEntry.id) || 0) + barCount);
@@ -507,6 +561,7 @@ export function scanAbcHeaderMetadata(abcText) {
     segments,
     lyricLines,
     performanceDirectives,
+    scoreComments,
     forkDirectives: [...forkDirectives],
   };
 }
@@ -789,7 +844,10 @@ export function parseCompiledMidiToSc3Data(data, abcMeta = null, sourceName = 'c
     const nextTick = curTick + barTicks;
     const t0 = tickToSec(curTick);
     const t1 = tickToSec(nextTick);
-    const bpmAtBar = Number((60e6 / (dedupTempos.findLast?.((x) => x[0] <= curTick)?.[1] ?? dedupTempos[0][1])).toFixed(3));
+    // Sample active tempo inside the first half of the bar so inline `[Q:]` changes emitted
+    // 1..N ticks after the barline (e.g. abc2midi after `% SEGMENT`) tag THIS bar rather than the next!
+    const sampleTick = curTick + Math.max(1, Math.floor(barTicks * 0.5));
+    const bpmAtBar = Number((60e6 / (dedupTempos.findLast?.((x) => x[0] <= sampleTick)?.[1] ?? dedupTempos[0][1])).toFixed(3));
     barNum += 1;
     barTimes.push({
       bar: barNum,
@@ -1156,7 +1214,7 @@ export function parseCompiledMidiToSc3Data(data, abcMeta = null, sourceName = 'c
     abcSource: path.basename(sourceName),
     ppqn,
     baseMeter: `${timeSigs[0][1]}/${timeSigs[0][2]}`,
-    baseBpm: Number((60e6 / dedupTempos[0][1]).toFixed(3)),
+    baseBpm: barTimes[0]?.bpm ?? Number((60e6 / dedupTempos[0][1]).toFixed(3)),
     tempoChanges: Math.max(0, dedupTempos.length - 1),
     forkDirectives: abcMeta?.forkDirectives || [],
     totalBars: barTimes.length,
@@ -1184,11 +1242,40 @@ export function parseCompiledMidiToSc3Data(data, abcMeta = null, sourceName = 'c
     foleyHints: [],
     performanceDirectives: (abcMeta?.performanceDirectives || []).map((pd) => {
       const bar = barTimes[Math.max(0, Math.min(barTimes.length - 1, (pd.approxBar || 1) - 1))];
+      const vMatch = pd.voiceId ? voiceStats.find((v) => v.abcV === pd.voiceId || v.id === pd.voiceId) : null;
       return {
         ...pd,
+        vi: vMatch ? vMatch.vi : -1,
+        segBar: bar ? bar.segBar : 1,
         t0: bar ? bar.t0 : 0,
+        t1: bar ? bar.t1 : 0,
       };
     }),
+    scoreComments: (abcMeta?.scoreComments || []).map((sc) => {
+      const bar = barTimes[Math.max(0, Math.min(barTimes.length - 1, (sc.approxBar || 1) - 1))];
+      const vMatch = sc.voiceId ? voiceStats.find((v) => v.abcV === sc.voiceId || v.id === sc.voiceId) : null;
+      return {
+        ...sc,
+        vi: vMatch ? vMatch.vi : -1,
+        segBar: bar ? bar.segBar : 1,
+        t0: bar ? bar.t0 : 0,
+        t1: bar ? bar.t1 : 0,
+      };
+    }),
+    allDirectives: [...(abcMeta?.performanceDirectives || []), ...(abcMeta?.scoreComments || [])]
+      .map((d) => {
+        const bar = barTimes[Math.max(0, Math.min(barTimes.length - 1, (d.approxBar || 1) - 1))];
+        const vMatch = d.voiceId ? voiceStats.find((v) => v.abcV === d.voiceId || v.id === d.voiceId) : null;
+        return {
+          ...d,
+          vi: vMatch ? vMatch.vi : -1,
+          voiceName: vMatch ? vMatch.name : d.voiceId || 'global',
+          segBar: bar ? bar.segBar : 1,
+          t0: bar ? bar.t0 : 0,
+          t1: bar ? bar.t1 : 0,
+        };
+      })
+      .sort((a, b) => a.approxBar - b.approxBar || (a.lineNum || 0) - (b.lineNum || 0)),
     voices: voiceStats,
     segments: segMeta,
     hardGates,

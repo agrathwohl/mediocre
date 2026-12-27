@@ -33,15 +33,50 @@ function scNum(n, digits = 4) {
 }
 
 /**
- * Convert Section 6 timeCues into chronological SC3 `[timeSec, { |e| ... }]` actions.
- * @param {Array<any>} timeCues
+ * Resolve a target control bus expression for `automationRamps`.
  */
-function buildScTimeCueLines(timeCues) {
-  if (!timeCues || timeCues.length === 0) return [];
+function resolveRampBusExpr(r) {
+  if (r.targetKind === 'fx') {
+    const k = r.param === 'amt' ? 'amt' : r.param === 'paramA' ? 'paramA' : r.param === 'paramB' ? 'paramB' : null;
+    if (!k) return null;
+    return `e[\\ctrl][\\fxCustom][\\${r.targetId}][\\${k}]`;
+  }
+  if (r.targetKind === 'voiceMacro') {
+    const vi = Number(r.vi ?? r.targetId);
+    if (!Number.isInteger(vi) || vi < 0) return null;
+    const k = r.param === 'macroA' ? 'vMacroA' : r.param === 'macroB' ? 'vMacroB' : null;
+    if (!k) return null;
+    return `e[\\ctrl][\\${k}][${vi}]`;
+  }
+  if (r.targetKind === 'strip') {
+    const vi = Number(r.vi ?? r.targetId);
+    if (!Number.isInteger(vi) || vi < 0) return null;
+    const map = { hpf: 'vHpf', lpf: 'vSecLpf', trim: 'vTrim', pan: 'vCcPan', fxSend: 'vCcRev', dynEq: 'vDynEq' };
+    const k = map[r.param];
+    return k ? `e[\\ctrl][\\${k}][${vi}]` : null;
+  }
+  if (r.targetKind === 'global') {
+    if (r.param === 'hardGate') return '__HARD_GATE__';
+    const map = { fxAmt: 'fxAmt', fxDecay: 'fxDecay', glueAmt: 'glueAmt', mbSubDepth: 'mbSubDepth' };
+    const k = map[r.param];
+    return k ? `e[\\ctrl][\\${k}]` : null;
+  }
+  return null;
+}
+
+/**
+ * Convert Section 6 timeCues AND bar-locked automationRamps into chronological SC3 `[timeSec, { |e| ... }]` actions.
+ * @param {Array<any>} timeCues
+ * @param {Array<any>} [automationRamps]
+ */
+function buildScTimeCueLines(timeCues, automationRamps = []) {
+  const hasCues = Array.isArray(timeCues) && timeCues.length > 0;
+  const hasRamps = Array.isArray(automationRamps) && automationRamps.length > 0;
+  if (!hasCues && !hasRamps) return [];
   /** @type {Array<{ t: number, code: string, comment: string }>} */
   const flat = [];
 
-  for (const cue of timeCues) {
+  for (const cue of timeCues || []) {
     const vi = cue.vi;
     const t0 = Math.max(0, Number(cue.t0 || 0));
     const t1 = cue.t1 !== undefined && cue.t1 !== null ? Number(cue.t1) : null;
@@ -95,6 +130,58 @@ function buildScTimeCueLines(timeCues) {
           comment: `HARD-GATE OPEN: ${comment}`,
         });
       }
+    }
+  }
+
+  for (const r of automationRamps || []) {
+    const busExpr = resolveRampBusExpr(r);
+    if (!busExpr) continue;
+    const t0 = Math.max(0, Number(r.t0 || 0));
+    const t1 = Math.max(t0 + 0.05, Number(r.t1 || t0 + 0.5));
+    const dur = Number((t1 - t0).toFixed(4));
+    const comment = scStr(r.reason || `${r.targetKind}:${r.targetId}.${r.param}`);
+
+    if (busExpr === '__HARD_GATE__') {
+      const v0 = Number(r.startVal) <= 0.5 ? 0.0 : 1.0;
+      flat.push({
+        t: t0,
+        code: `e[\\ctrl][\\masterGate].set(${scNum(v0, 1)}); e[\\ctrl][\\fxGate].set(${scNum(v0, 1)});`,
+        comment: `RAMP GATE: ${comment}`,
+      });
+      if (r.resetVal !== null && r.resetVal !== undefined) {
+        const vr = Number(r.resetVal) <= 0.5 ? 0.0 : 1.0;
+        flat.push({
+          t: t1,
+          code: `e[\\ctrl][\\masterGate].set(${scNum(vr, 1)}); e[\\ctrl][\\fxGate].set(${scNum(vr, 1)});`,
+          comment: `RAMP GATE RESET: ${comment}`,
+        });
+      }
+      continue;
+    }
+
+    const v0 = Number(r.startVal);
+    const v1 = Number(r.endVal);
+    if (!Number.isFinite(v0) || !Number.isFinite(v1)) continue;
+    if (Math.abs(v1 - v0) > 1e-4 && dur > 0.05) {
+      const crv = r.curve === 'exp' ? 2.5 : 0.0;
+      flat.push({
+        t: t0,
+        code: `Synth(\\mcCtrlRamp, [\\bus, ${busExpr}.index, \\startVal, ${scNum(v0, 4)}, \\endVal, ${scNum(v1, 4)}, \\dur, ${scNum(dur, 4)}, \\curve, ${scNum(crv, 2)}], e[\\srcGrp]);`,
+        comment: `RAMP ${scNum(v0, 3)}->${scNum(v1, 3)}: ${comment}`,
+      });
+    } else {
+      flat.push({
+        t: t0,
+        code: `${busExpr}.set(${scNum(v0, 4)});`,
+        comment: `SET ${scNum(v0, 3)}: ${comment}`,
+      });
+    }
+    if (r.resetVal !== null && r.resetVal !== undefined && Number.isFinite(Number(r.resetVal))) {
+      flat.push({
+        t: t1 + 0.015,
+        code: `${busExpr}.set(${scNum(r.resetVal, 4)});`,
+        comment: `RESET ${scNum(r.resetVal, 3)}: ${comment}`,
+      });
     }
   }
 
@@ -400,7 +487,62 @@ ${bankPickCode}
 \t\t}`;
   });
 
-  const timeCueLines = buildScTimeCueLines(mixPlan.timeCues);
+  const timeCueLines = buildScTimeCueLines(mixPlan.timeCues, mixPlan.automationRamps || []);
+  const customVoiceDefs = Array.isArray(mixPlan.customVoiceDefs) ? mixPlan.customVoiceDefs : [];
+  const customFxDefs = Array.isArray(mixPlan.customFxDefs) ? mixPlan.customFxDefs : [];
+  const customFxChains = Array.isArray(mixPlan.customFxChains) ? mixPlan.customFxChains : [];
+  const customMacroASc = mixPlan.voices.map((v) => scNum(v.defaultMacroA ?? 0.0, 3)).join(', ');
+  const customMacroBSc = mixPlan.voices.map((v) => scNum(v.defaultMacroB ?? 0.0, 3)).join(', ');
+
+  const customSynthDefSection = [...customVoiceDefs, ...customFxDefs]
+    .map((d) => `\t// Bespoke Verified SynthDef: \\${d.defName} — ${scStr(d.description || '')}\n\t${String(d.scdCode || '').trim().split('\n').join('\n\t')}`)
+    .join('\n\n');
+
+  const customDefInitLines = customVoiceDefs
+    .map((d) => {
+      const lines = [`\tp[\\customDefs][${d.vi}] = \\${d.defName};`];
+      if (d.usesSampleBank) {
+        lines.push(`\tp[\\customUsesBank][${d.vi}] = \\${d.usesSampleBank};`);
+      }
+      return lines.join('\n');
+    })
+    .join('\n');
+
+  const fxCustomBusInitLines = customFxChains
+    .map(
+      (fx) =>
+        `\tp[\\ctrl][\\fxCustom][\\${fx.id}] = (amt: Bus.control(s, 1).set(${scNum(fx.defaultAmt ?? 0.0, 3)}), paramA: Bus.control(s, 1).set(${scNum(fx.defaultParamA ?? 0.5, 3)}), paramB: Bus.control(s, 1).set(${scNum(fx.defaultParamB ?? 0.5, 3)}));`
+    )
+    .join('\n');
+
+  const fxCustomResetLines = customFxChains
+    .map(
+      (fx) =>
+        `\t\tp[\\ctrl][\\fxCustom][\\${fx.id}][\\amt].set(${scNum(fx.defaultAmt ?? 0.0, 3)}); p[\\ctrl][\\fxCustom][\\${fx.id}][\\paramA].set(${scNum(fx.defaultParamA ?? 0.5, 3)}); p[\\ctrl][\\fxCustom][\\${fx.id}][\\paramB].set(${scNum(fx.defaultParamB ?? 0.5, 3)});`
+    )
+    .join('\n');
+
+  const voiceFxInsertLines = [];
+  const masterFxInsertLines = [];
+  for (const fx of customFxChains) {
+    const scExpr =
+      fx.sidechainVi === -2
+        ? 'p[\\kickScBus].index'
+        : typeof fx.sidechainVi === 'number' && fx.sidechainVi >= 0
+          ? `p[\\voiceBuses][${fx.sidechainVi}].index`
+          : 'p[\\silentScBus].index';
+    for (const tVi of fx.targetVis || []) {
+      if (tVi === -1) {
+        masterFxInsertLines.push(
+          `\t\tp[\\masterCustomFxNodes].add(Synth(\\${fx.defName}, [\\bus, p[\\mainSumBus].index, \\sidechainBus, ${scExpr}, \\amtBus, p[\\ctrl][\\fxCustom][\\${fx.id}][\\amt].index, \\paramABus, p[\\ctrl][\\fxCustom][\\${fx.id}][\\paramA].index, \\paramBBus, p[\\ctrl][\\fxCustom][\\${fx.id}][\\paramB].index], p[\\masterCustomFxGrp], \\addToTail));`
+        );
+      } else if (tVi >= 0 && tVi < nV) {
+        voiceFxInsertLines.push(
+          `\t\tp[\\customFxNodes].add(Synth(\\${fx.defName}, [\\bus, p[\\voiceBuses][${tVi}].index, \\sidechainBus, ${scExpr}, \\amtBus, p[\\ctrl][\\fxCustom][\\${fx.id}][\\amt].index, \\paramABus, p[\\ctrl][\\fxCustom][\\${fx.id}][\\paramA].index, \\paramBBus, p[\\ctrl][\\fxCustom][\\${fx.id}][\\paramB].index], p[\\customFxGrp], \\addToTail));`
+        );
+      }
+    }
+  }
   const globalFxDef =
     gp.fxStyle === 'dub_space'
       ? `		// KING TUBBY / SOUND-SYSTEM DUB SPACE (Saturated Dotted-8th Tape Echo + Metallic Spring Tank!)
@@ -541,6 +683,8 @@ if(File.exists("${defaultAssetsManifestPath}")) {
 ~patch[\\dynEqFreqs]     = [${voiceDynFreqSc}];
 ~patch[\\dynEqMaxCuts]   = [${voiceDynMaxSc}];
 ~patch[\\voiceIsSub]     = [${voiceIsSubSc}];
+~patch[\\initMacroA]     = [${customMacroASc}];
+~patch[\\initMacroB]     = [${customMacroBSc}];
 
 if(Server.default.serverRunning.not) {
 	Server.default.options.numOutputBusChannels  = ${reqOuts};
@@ -1002,6 +1146,14 @@ ${globalFxDef}
 		var st     = Balance2.ar(sel[0], sel[1], pan.clip(-0.8, 0.8)) * env * amp;
 		Out.ar(out, Sanitize.ar(LeakDC.ar(st)).clip2(1.8));
 	}).add;
+
+	// T. Sample-Smooth Control-Bus Automation Ramp SynthDef (Bar-Locked Score Directives!)
+	SynthDef(\\mcCtrlRamp, {
+		arg bus = 0, startVal = 0.0, endVal = 1.0, dur = 1.0, curve = 0.0;
+		var env = EnvGen.kr(Env([startVal, endVal], [dur.max(0.01)], [curve]), doneAction: 2);
+		Out.kr(bus, env);
+	}).add;
+${customSynthDefSection ? `\n\t// U. BESPOKE PER-PIECE VERIFIED SYNTHDEFS (${customVoiceDefs.length} voice, ${customFxDefs.length} FX/sidechain)\n${customSynthDefSection}\n` : ''}
 	s.sync;
 
 	// ========================================================================
@@ -1092,8 +1244,9 @@ ${globalFxDef}
 	// ========================================================================
 	// 3. LOAD & HOT-RELOAD COMPILED abc2midi-llm EVENTS, CC & PITCHBEND STREAMS
 	// ========================================================================
-	p[\\customDefs] = IdentityDictionary.new;
-	p[\\reloadEvents] = { |evP = nil, ccP = nil, pbP = nil|
+	p[\\customDefs]     = IdentityDictionary.new;
+	p[\\customUsesBank] = IdentityDictionary.new;
+${customDefInitLines ? `${customDefInitLines}\n` : ''}	p[\\reloadEvents] = { |evP = nil, ccP = nil, pbP = nil|
 		var lByV = Array.fill(nV, { List.new });
 		var lCcV = Array.fill(nV, { List.new });
 		var lPbV = Array.fill(nV, { List.new });
@@ -1159,7 +1312,8 @@ ${globalFxDef}
 	p[\\hasMultiOut] = (s.options.numOutputBusChannels >= ${reqOuts});
 	p[\\nullSinkBus] = Bus.audio(s, 2);
 	p[\\voiceBuses]  = Array.fill(nV, { Bus.audio(s, 2) });
-	p[\\kickScBus]   = Bus.audio(s, 1);
+	p[\\silentScBus] = Bus.audio(s, 2);
+	p[\\kickScBus]   = Bus.audio(s, 2);
 	p[\\mainSumBus]  = Bus.audio(s, 2);
 	p[\\fxInBus]     = Bus.audio(s, 2);
 
@@ -1192,8 +1346,12 @@ ${globalFxDef}
 		vCcRev:      Array.fill(nV, { Bus.control(s, 1).set(0.45) }),
 		vCcCut:      Array.fill(nV, { Bus.control(s, 1).set(0.65) }),
 		vCcRes:      Array.fill(nV, { Bus.control(s, 1).set(0.35) }),
-		vPb:         Array.fill(nV, { Bus.control(s, 1).set(0.0) })
+		vPb:         Array.fill(nV, { Bus.control(s, 1).set(0.0) }),
+		vMacroA:     Array.fill(nV, { |i| Bus.control(s, 1).set(p[\\initMacroA][i]) }),
+		vMacroB:     Array.fill(nV, { |i| Bus.control(s, 1).set(p[\\initMacroB][i]) }),
+		fxCustom:    IdentityDictionary.new
 	);
+${fxCustomBusInitLines ? `${fxCustomBusInitLines}\n` : ''}
 
 	p[\\timeCues] = [
 ${timeCueLines.join('\n')}
@@ -1218,11 +1376,18 @@ ${timeCueLines.join('\n')}
 		var dOut = { |vi| if(p[\\hasMultiOut]) { 2 + vi } { p[\\nullSinkBus].index } };
 		var fxOutCh = if(p[\\hasMultiOut]) { ${fxOutCh} } { p[\\nullSinkBus].index };
 
-		[p[\\srcGrp], p[\\voiceFxGrp], p[\\globalFxGrp], p[\\masterGrp]].do { |g| if(g.notNil) { g.free } };
-		p[\\srcGrp]      = Group.head(s);
-		p[\\voiceFxGrp]  = ParGroup.after(p[\\srcGrp]);
-		p[\\globalFxGrp] = Group.after(p[\\voiceFxGrp]);
-		p[\\masterGrp]   = Group.after(p[\\globalFxGrp]);
+		[p[\\srcGrp], p[\\customFxGrp], p[\\voiceFxGrp], p[\\globalFxGrp], p[\\masterCustomFxGrp], p[\\masterGrp]].do { |g| if(g.notNil) { g.free } };
+		p[\\srcGrp]            = Group.head(s);
+		p[\\customFxGrp]       = Group.after(p[\\srcGrp]);
+		p[\\voiceFxGrp]        = ParGroup.after(p[\\customFxGrp]);
+		p[\\globalFxGrp]       = Group.after(p[\\voiceFxGrp]);
+		p[\\masterCustomFxGrp] = Group.after(p[\\globalFxGrp]);
+		p[\\masterGrp]         = Group.after(p[\\masterCustomFxGrp]);
+
+		p[\\customFxNodes] = List.new;
+${voiceFxInsertLines.join('\n')}
+		p[\\masterCustomFxNodes] = List.new;
+${masterFxInsertLines.join('\n')}
 
 		p[\\strips] = Array.fill(nV, { |vi|
 			Synth(\\mcVoiceStrip, [
@@ -1306,13 +1471,22 @@ ${timeCueLines.join('\n')}
 		var isAcc = if(acc > 0) { 1.0 } { 0.0 };
 		var z, bk, dm, bPick, rateP, panP, hpfP, lpfP, maxDP, scFire, kBod, granB, snapD, airD;
 		var customDef = p[\\customDefs][vi];
+		var customBk  = p[\\customUsesBank][vi];
 		if(p[\\elOwnedVoices].notNil and: { p[\\elOwnedVoices][vi] == true }) { ^nil };
 		if(customDef.notNil) {
+			var cArgs = [
+				\\out, busIx, \\pbBus, pbIx, \\modBus, modIx, \\cutBus, cutIx, \\resBus, resIx,
+				\\macroA, p[\\ctrl][\\vMacroA][vi].index, \\macroB, p[\\ctrl][\\vMacroB][vi].index,
+				\\midinote, midi.clip(21, 108), \\sustain, dur, \\amp, amp, \\isAcc, isAcc, \\isStac, stac.asFloat
+			];
+			if(customBk.notNil) {
+				z = p[\\pickZone].value(customBk, midi.clip(24, 104), wantV);
+				if(z.notNil) {
+					cArgs = cArgs ++ [\\buf, z[\\buf].bufnum, \\root, z[\\rootMidi], \\gain, z[\\gain], \\startOffsetSec, z[\\onsetSec] ? 0.0];
+				};
+			};
 			s.makeBundle(0.04, {
-				Synth(customDef, [
-					\\out, busIx, \\pbBus, pbIx, \\modBus, modIx, \\cutBus, cutIx, \\resBus, resIx,
-					\\midinote, midi.clip(21, 108), \\sustain, dur, \\amp, amp, \\isAcc, isAcc, \\isStac, stac.asFloat
-				], p[\\srcGrp]);
+				Synth(customDef, cArgs, p[\\srcGrp]);
 			});
 			^nil;
 		};
@@ -1363,8 +1537,10 @@ ${voiceDispatchBlocks.join('\n')}
 			p[\\ctrl][\\vCcCut][vi].set(0.65);
 			p[\\ctrl][\\vCcRes][vi].set(0.35);
 			p[\\ctrl][\\vPb][vi].set(0.0);
+			p[\\ctrl][\\vMacroA][vi].set(p[\\initMacroA][vi]);
+			p[\\ctrl][\\vMacroB][vi].set(p[\\initMacroB][vi]);
 		};
-		p[\\ctrl][\\dynGain].set(1.0);
+${fxCustomResetLines ? `${fxCustomResetLines}\n` : ''}		p[\\ctrl][\\dynGain].set(1.0);
 		p[\\ctrl][\\masterGate].set(1.0);
 		p[\\ctrl][\\fxGate].set(1.0);
 		p[\\ctrl][\\sirenSoften].set(0.0);
@@ -1558,7 +1734,7 @@ ${voiceDispatchBlocks.join('\n')}
 	p[\\free] = {
 		p[\\stop].value;
 		if(p[\\cmdPeriodHook].notNil) { CmdPeriod.remove(p[\\cmdPeriodHook]) };
-		[p[\\srcGrp], p[\\voiceFxGrp], p[\\globalFxGrp], p[\\masterGrp]].do { |g| if(g.notNil) { g.free } };
+		[p[\\srcGrp], p[\\customFxGrp], p[\\voiceFxGrp], p[\\globalFxGrp], p[\\masterCustomFxGrp], p[\\masterGrp]].do { |g| if(g.notNil) { g.free } };
 		p[\\graphArmed] = false;
 	};
 

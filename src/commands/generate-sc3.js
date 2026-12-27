@@ -150,6 +150,36 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
   });
   await fs.promises.writeFile(scdPath, scdSource, 'utf-8');
 
+  // 5.5 Write `<stem>_bespoke_manifest.json` whenever bespoke SynthDefs / FX / automation ramps exist
+  //     (directly consumable by the JUCE Plugin Foundry & user Plugin Vault!)
+  let bespokeManifestPath = null;
+  const customVoicesCount = (mixPlan.customVoiceDefs || []).length;
+  const customFxCount = (mixPlan.customFxChains || []).length;
+  const rampsCount = (mixPlan.automationRamps || []).length;
+  if (customVoicesCount > 0 || customFxCount > 0 || rampsCount > 0) {
+    bespokeManifestPath = path.join(outDir, `${stem}_bespoke_manifest.json`);
+    await fs.promises.writeFile(
+      bespokeManifestPath,
+      JSON.stringify(
+        {
+          stem,
+          title: parsedData.title,
+          abcPath: absAbc,
+          scdPath,
+          generatedAt: new Date().toISOString(),
+          directivesScanned: (parsedData.allDirectives || []).length,
+          customVoiceDefs: mixPlan.customVoiceDefs || [],
+          customFxChains: mixPlan.customFxChains || [],
+          customFxDefs: mixPlan.customFxDefs || [],
+          automationRamps: mixPlan.automationRamps || [],
+        },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+  }
+
   // 6. Generate executable `.sh` capture & live-playback script (--silent / --play)
   const scriptPath = path.join(outDir, `${stem}_sc3.sh`);
   const scriptSource = generateSc3RunnerScript({
@@ -166,7 +196,10 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
 
   console.log(`  🎛️  ${stem}`);
   console.log(`     MIDI source: ${path.basename(parsedData.midiPath)} (${parsedData.usedFork ? 'abc2midi-llm fork' : 'abc2midi'}, ${parsedData.numVoices} voices, ${parsedData.totalEvents} notes, ${parsedData.durationSec.toFixed(1)}s)`);
-  console.log(`     SC3 Patch:   ${scdPath} (${parsedData.numChannels} JACK2 outputs, ${mixPlan.neededBanks.length} studio WAV banks, ${mixPlan.timeCues.length} Sec6 cue(s))`);
+  console.log(`     SC3 Patch:   ${scdPath} (${parsedData.numChannels} JACK2 outputs, ${mixPlan.neededBanks.length} studio WAV banks, ${mixPlan.timeCues.length} Sec6 cue(s), ${rampsCount} ramp(s))`);
+  if (customVoicesCount > 0 || customFxCount > 0) {
+    console.log(`     ✨ Bespoke:   ${customVoicesCount} custom voice SynthDef(s), ${customFxCount} NRT-proven FX/sidechain chain(s) → ${path.basename(bespokeManifestPath)}`);
+  }
   console.log(`     SC3 Runner:  ${scriptPath} (default: --${defaultMode})`);
   if (elevenLabsAssets?.enabled) {
     const s = elevenLabsAssets.stats;
@@ -203,6 +236,7 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
     abcPath: absAbc,
     midiPath: parsedData.midiPath,
     scdPath,
+    bespokeManifestPath,
     scriptPath,
     dataFiles,
     parsedData,
