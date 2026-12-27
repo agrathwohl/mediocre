@@ -166,16 +166,17 @@ program
     });
   });
 
-program
-  .command('generate')
-  .description('Generate ABC notation files using Claude')
-  .option('-c, --count <number>', 'Number of compositions to generate', '1')
-  .option('-g, --genre <value>', 'Music genre or hybrid genre (format: classical_x_modern)')
-  .option('-s, --style <value>', 'Music style')
-  .option('-C, --classical <genres>', 'Comma-separated list of classical/traditional genres for hybrid generation')
-  .option('-M, --modern <genres>', 'Comma-separated list of modern genres for hybrid generation')
-  .option('-o, --output <directory>', 'Output directory', config.get('outputDir'))
-  .option('--system-prompt <file>', 'Path to a file containing a custom system prompt for Claude')
+addSc3Options(
+  program
+    .command('generate')
+    .description('Generate ABC notation files using Claude')
+    .option('-c, --count <number>', 'Number of compositions to generate', '1')
+    .option('-g, --genre <value>', 'Music genre or hybrid genre (format: classical_x_modern)')
+    .option('-s, --style <value>', 'Music style')
+    .option('-C, --classical <genres>', 'Comma-separated list of classical/traditional genres for hybrid generation')
+    .option('-M, --modern <genres>', 'Comma-separated list of modern genres for hybrid generation')
+    .option('-o, --output <directory>', 'Output directory', config.get('outputDir'))
+    .option('--system-prompt <file>', 'Path to a file containing a custom system prompt for Claude')
   .option('--user-prompt <file>', 'Path to a file containing a custom user prompt for Claude')
   .option('--creative-names', '[EXPERIMENTAL] Generate creative genre names instead of standard hybrid format (may produce unpredictable results)', false)
   .option('--solo', 'Include a musical solo section for the lead instrument')
@@ -199,13 +200,7 @@ program
   .option('--midi', 'Run abc2midi on generated ABC files (enabled by default)', true)
   .option('--no-midi', 'Skip abc2midi conversion')
   .option('--no-description', 'Skip generating the markdown description document')
-  .option('--sc3', 'Run SuperCollider post-generation step at the very end (.scd patch + .sh silent/audible WAV script; skips TiMidity/SoundFont lookup)')
-  .option('--no-sc3', 'Disable SuperCollider post-generation step even when AGENT_SC3=true / SC3_OUTPUT=true')
-  .option('--sc3-mode <mode>', 'Default capture/playback mode embedded in generated .sh script: silent or play', 'silent')
-  .option('--sc3-manifest <path>', 'Path to centralized studio sample manifest (master_studio_manifest.scd)')
-  .option('--sc3-deterministic', 'Skip LLM SC3 mix agent and use fast deterministic studio mix mapping', false)
-  .option('--sc3-render', 'Immediately execute the generated .sh script after creation to capture 24-bit/48kHz WAVs', false)
-  .action(async (options) => {
+).action(async (options) => {
     try {
       let genres = [];
       
@@ -847,10 +842,11 @@ program
     }
   });
 
-program
-  .command('score-timeline')
-  .description('Compose a time-locked score directly from a timeline.json, choreography.v1.1.json, or spotting-sheet.json')
-  .argument('<timelineFile>', 'Path to timeline.json, choreography.v1.1.json, or spotting-sheet.json')
+addSc3Options(
+  program
+    .command('score-timeline')
+    .description('Compose a time-locked score directly from a timeline.json, choreography.v1.1.json, or spotting-sheet.json')
+    .argument('<timelineFile>', 'Path to timeline.json, choreography.v1.1.json, or spotting-sheet.json')
   .option('-g, --genre <value>', 'Music genre or hybrid genre (format: classical_x_modern)')
   .option('-C, --classical <genre>', 'Classical/traditional genre component')
   .option('-M, --modern <genre>', 'Modern genre component')
@@ -873,13 +869,7 @@ program
   .option('--render-wav', 'Opt-in: render MIDI to WAV after ABC/MIDI completes (off by default)', false)
   .option('--soundfont <sf2>', 'Optional specific .sf2 soundfont file when --render-wav is passed')
   .option('-o, --output <directory>', 'Output directory', './output/scored-timeline')
-  .option('--sc3', 'Run SuperCollider post-generation step at the end (.scd patch + .sh silent/audible WAV script)')
-  .option('--no-sc3', 'Disable SuperCollider post-generation step even when AGENT_SC3=true / SC3_OUTPUT=true')
-  .option('--sc3-mode <mode>', 'Default capture/playback mode embedded in the generated .sh script: silent or play', 'silent')
-  .option('--sc3-manifest <path>', 'Path to centralized studio sample manifest (master_studio_manifest.scd)')
-  .option('--sc3-deterministic', 'Skip LLM SC3 mix agent and use fast deterministic studio mix mapping', false)
-  .option('--sc3-render', 'Immediately execute the generated .sh script after creation to capture 24-bit/48kHz WAVs', false)
-  .action(async (timelineFile, options) => {
+).action(async (timelineFile, options) => {
     try {
       const tlResult = await scoreTimeline({
         source: timelineFile,
@@ -1049,9 +1039,10 @@ program
     }
   });
 
-program
-  .command('combine')
-  .description('Find short compositions and combine them into new pieces')
+addSc3Options(
+  program
+    .command('combine')
+    .description('Find short compositions and combine them into new pieces')
   .option('-l, --duration-limit <seconds>', 'Maximum duration in seconds for pieces to combine', '60')
   .option('-f, --date-from <date>', 'Filter pieces created after this date (ISO format)')
   .option('-t, --date-to <date>', 'Filter pieces created before this date (ISO format)')
@@ -1067,13 +1058,7 @@ program
   .option('--stems', 'Also split each MIDI into per-voice stems')
   .option('--midi', 'Run abc2midi on generated ABC files (enabled by default)', true)
   .option('--no-midi', 'Skip abc2midi conversion')
-  .option('--sc3', 'Run SuperCollider post-generation step at the end (.scd patch + .sh silent/audible WAV script)')
-  .option('--no-sc3', 'Disable SuperCollider post-generation step even when AGENT_SC3=true / SC3_OUTPUT=true')
-  .option('--sc3-mode <mode>', 'Default capture/playback mode embedded in the generated .sh script: silent or play', 'silent')
-  .option('--sc3-manifest <path>', 'Path to centralized studio sample manifest (master_studio_manifest.scd)')
-  .option('--sc3-deterministic', 'Skip LLM SC3 mix agent and use fast deterministic studio mix mapping', false)
-  .option('--sc3-render', 'Immediately execute the generated .sh script after creation to capture 24-bit/48kHz WAVs', false)
-  .action(async (options) => {
+).action(async (options) => {
     try {
       const files = await combineCompositions({
         ...options,
