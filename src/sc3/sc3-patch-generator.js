@@ -113,15 +113,33 @@ function buildScTimeCueLines(timeCues) {
  * @param {{ evPath: string, ccPath: string, pbPath: string, metaPath: string }} params.dataFiles
  * @returns {string}
  */
-export function generateSc3PatchSource({ stem, parsedData, mixPlan, companionCtx, dataFiles }) {
+export function generateSc3PatchSource({ stem, parsedData, mixPlan, companionCtx, dataFiles, elevenLabsAssets = null }) {
   const nV = mixPlan.voices.length;
   const reqOuts = 2 + nV + 2;
   const fxOutCh = 2 + nV;
   const gp = mixPlan.globalProfile;
 
+  // Auto-spread duplicate centered percussion voices (e.g. Taiko 1/2/3) across stereo so drum circles separate cleanly!
+  const taikoIndices = mixPlan.voices
+    .filter((v) => !v.isSub && v.archetype !== 'drums' && /taiko|tom|woodblock|conga|bongo/i.test(`${v.id} ${v.name} ${v.bank || ''}`) && Math.abs(v.pan ?? 0) < 0.05)
+    .map((v) => v.vi);
+  const autoPanByVi = new Map();
+  if (taikoIndices.length >= 2) {
+    taikoIndices.forEach((vi, i) => {
+      const spread = -0.34 + (0.68 * i) / (taikoIndices.length - 1);
+      autoPanByVi.set(vi, Number(spread.toFixed(3)));
+    });
+  }
+
   const voiceIdsSc = mixPlan.voices.map((v) => `\\${v.id}`).join(', ');
-  const voiceTrimsSc = mixPlan.voices.map((v) => scNum(v.trim, 3)).join(', ');
-  const voicePansSc = mixPlan.voices.map((v) => scNum(v.pan ?? 0.0, 3)).join(', ');
+  const voiceTrimsSc = mixPlan.voices
+    .map((v) => {
+      const isShortWood = /woodblock|claves/i.test(`${v.bank || ''} ${v.id} ${v.name}`);
+      const effTrim = isShortWood ? Math.max(v.trim ?? 1.0, 2.2) : (v.trim ?? 1.0);
+      return scNum(effTrim, 3);
+    })
+    .join(', ');
+  const voicePansSc = mixPlan.voices.map((v) => scNum(autoPanByVi.get(v.vi) ?? v.pan ?? 0.0, 3)).join(', ');
   const voiceFxSc = mixPlan.voices.map((v) => scNum(v.fxSend, 3)).join(', ');
   const voiceHpfSc = mixPlan.voices.map((v) => scNum(v.hpf, 1)).join(', ');
   const voiceDynFreqSc = mixPlan.voices.map((v) => scNum(v.dynEqFreq ?? 3600, 1)).join(', ');
@@ -326,14 +344,20 @@ export function generateSc3PatchSource({ stem, parsedData, mixPlan, companionCtx
 \t\t}`;
     }
     if (arch === 'pluckedMallet') {
+      const isShortWood = /woodblock|claves/i.test(`${v.bank || ''} ${v.id} ${v.name}`);
+      const minM = isShortWood ? 50 : 21;
+      const maxM = isShortWood ? 76 : 108;
+      const startOffExpr = isShortWood ? '0.0' : 'z[\\onsetSec] ? 0.0';
+      const ampExpr = isShortWood ? '(amp * 1.40).clip(0.12, 1.35)' : 'amp';
+      const durExpr = isShortWood ? 'dur.max(0.12)' : 'dur';
       return `\t\t{ vi == ${idx} } { // ${scStr(v.name)} [pluckedMallet -> ${v.bank}]
-\t\t\tz = p[\\pickZone].value(\\${v.bank || 'piano_grand'}, midi.clip(21, 108), wantV);
+\t\t\tz = p[\\pickZone].value(\\${v.bank || 'piano_grand'}, midi.clip(${minM}, ${maxM}), wantV);
 \t\t\tif(z.notNil) {
 \t\t\t\ts.makeBundle(0.04, {
 \t\t\t\t\tSynth(\\mcStudioPluck, [
 \t\t\t\t\t\t\\out, busIx, \\pbBus, pbIx, \\buf, z[\\buf].bufnum, \\root, z[\\rootMidi], \\gain, z[\\gain],
-\t\t\t\t\t\t\\startOffsetSec, z[\\onsetSec] ? 0.0,
-\t\t\t\t\t\t\\midinote, midi.clip(21, 108), \\sustain, dur, \\amp, amp,
+\t\t\t\t\t\t\\startOffsetSec, ${startOffExpr},
+\t\t\t\t\t\t\\midinote, midi.clip(${minM}, ${maxM}), \\sustain, ${durExpr}, \\amp, ${ampExpr},
 \t\t\t\t\t\t\\rel, ${scNum(v.rel ?? 0.35, 3)}, \\hpf, ${scNum(v.hpf, 1)}, \\lpf, ${scNum(v.lpf ?? 14500, 1)},
 \t\t\t\t\t\t\\warmHz, ${scNum(v.warmHz ?? 420, 1)}, \\warmDb, ${scNum(v.warmDb ?? 1.0, 2)}
 \t\t\t\t\t], p[\\srcGrp]);
@@ -443,11 +467,17 @@ ${bankPickCode}
         .join('\n')
     : '//   (No Section 6 processing notes present in companion markdown; clean studio defaults applied.)';
 
-  const vocalHeaderNote = parsedData.vocals?.hasLyrics
-    ? `// Vocals: LYRICS DETECTED (${parsedData.vocals.lyricLineCount} line(s)) — place ElevenLabs stems in vocal_manifest.scd or use centralized studio vocal WAV banks.`
-    : parsedData.vocals?.hasVocalVoices
-      ? `// Vocals: Vocal/choir voice(s) (${parsedData.vocals.vocalVoiceIds.join(', ')}) realized via centralized studio vocal/choir WAV banks.`
-      : `// Vocals: Instrumental score (no lyrical vocal voices detected).`;
+  const vocalHeaderNote = elevenLabsAssets?.manifestPath
+    ? `// Vocals & Foley: UNIFIED ELEVENLABS ASSETS LOADED (${elevenLabsAssets.vocalSections.length} music sections, ${elevenLabsAssets.vocalClips.length} TTS/mob clips, ${Object.keys(elevenLabsAssets.foleyBanks || {}).length} foley banks)`
+    : parsedData.vocals?.hasLyrics
+      ? `// Vocals: LYRICS DETECTED (${parsedData.vocals.lyricLineCount} line(s)) — place ElevenLabs stems in assets_manifest.scd or use centralized studio vocal WAV banks.`
+      : parsedData.vocals?.hasVocalVoices
+        ? `// Vocals: Vocal/choir voice(s) (${parsedData.vocals.vocalVoiceIds.join(', ')}) realized via centralized studio vocal/choir WAV banks.`
+        : `// Vocals: Instrumental score (no lyrical vocal voices detected).`;
+
+  const defaultAssetsManifestPath = elevenLabsAssets?.manifestPath
+    ? scStr(path.resolve(elevenLabsAssets.manifestPath))
+    : scStr(path.resolve(path.dirname(dataFiles.evPath), 'assets_el', stem, 'assets_manifest.scd'));
 
   const forkNote = parsedData.forkDirectives?.length
     ? `// abc2midi-llm Fork Directives Realized in Compiled MIDI: ${parsedData.forkDirectives.join(', ')}`
@@ -484,6 +514,10 @@ if(File.exists(manifestPath)) {
 onsetPath = PathName(manifestPath).pathOnly ++ "zone_onsets.scd";
 if(~studioZoneOnsets.isNil and: { File.exists(onsetPath) }) {
 	onsetPath.load;
+};
+~sc3Assets = nil;
+if(File.exists("${defaultAssetsManifestPath}")) {
+	"${defaultAssetsManifestPath}".load;
 };
 
 ~patch = Environment.new;
@@ -908,8 +942,65 @@ ${globalFxDef}
 		var sum1   = SelectX.ar(kDuck, [low1, lowDk]) + hiB;
 		var glued  = Compander.ar(sum1, sum1, thresh: 0.54, slopeBelow: 1.0, slopeAbove: 0.56, clampTime: 0.012, relaxTime: 0.14);
 		var fin    = SelectX.ar(gAmt, [sum1, glued]) * mGate * dynG;
-		var out    = Limiter.ar(LeakDC.ar(fin * mAmp), 0.91, 0.008);
+		var out    = Limiter.ar(LeakDC.ar(fin * mAmp), 0.89, 0.008);
 		Out.ar(masterOut, Sanitize.ar(out * mMon));
+	}).add;
+
+	// R. Unified ElevenLabs Vocal Section Engine (2ch stereo /v1/music stems + Section 6 7-mode DSP!)
+	// 0=dry, 1=whisper, 2=megaphone, 3=distort, 4=phoneme, 5=stacked, 6=ethereal
+	SynthDef(\\mcElVocalSection, {
+		arg out = 0, buf = 0, dur = 15.0, gain = 0.85, amp = 1.0, modeIdx = 0;
+		var rawS   = PlayBuf.ar(2, buf, BufRateScale.kr(buf), loop: 0) * gain;
+		var env    = EnvGen.kr(Env([0, 1, 1, 0], [0.012, (dur - 0.062).max(0.2), 0.050]), doneAction: 2);
+		var clean  = HPF.ar(rawS, 100);
+		var pres   = MidEQ.ar(clean, 2800, 1.05, 2.0);
+		var monoL  = Mix.ar(pres) * 0.7071;
+		var dblL   = DelayC.ar(pres[0], 0.04, 0.010 + SinOsc.kr(0.85).range(-0.0007, 0.0007));
+		var dblR   = DelayC.ar(pres[1], 0.04, 0.015 + SinOsc.kr(1.05, pi).range(-0.0007, 0.0007));
+		var wide   = [dblL, dblR];
+		var mDry   = (pres * 1.02) + (wide * 0.14);
+		var mWhisp = MidEQ.ar(clean, 4200, 1.2, 2.5) * 0.92;
+		var bpM    = BPF.ar(clean, 1650, 1.15) * 1.50 + (HPF.ar(LPF.ar(clean, 4600), 320) * 0.52);
+		var mMega  = (asymSat.value(bpM * 1.22, 2.0, 0.04) * 0.88) + (pres * 0.22);
+		var drvD   = asymSat.value(HPF.ar(LPF.ar(wide, 6400), 240) * 1.60, 3.1, 0.06);
+		var mDist  = (pres * 0.74) + (drvD * 0.52);
+		var slap   = HPF.ar(LPF.ar(DelayC.ar(monoL, 0.25, 0.092), 4200), 280);
+		var mPhon  = (pres * 0.68) + (drvD * 0.54) + ([slap, DelayC.ar(slap, 0.04, 0.016)] * 0.28);
+		var subO   = HPF.ar(LPF.ar(PitchShift.ar(monoL, 0.11, 0.5, 0.008, 0.012), 620), 105);
+		var mStack = (pres * 0.80) + (mMega * 0.26) + (drvD * 0.46) + (subO.dup * 0.20);
+		var shL    = PitchShift.ar(monoL, 0.14, 1.498, 0.03, 0.025);
+		var shR    = PitchShift.ar(monoL, 0.14, 2.0, 0.03, 0.025);
+		var mEther = (pres * 0.88) + (HPF.ar(LPF.ar([shL, shR], 5600), 280) * 0.22);
+		var sel    = Select.ar(modeIdx.clip(0, 6), [mDry, mWhisp, mMega, mDist, mPhon, mStack, mEther]);
+		var cmp    = Compander.ar(sel, Mix.ar(sel) * 0.7071, thresh: 0.30, slopeBelow: 1.0, slopeAbove: 0.48, clampTime: 0.006, relaxTime: 0.10) * 1.14;
+		Out.ar(out, Sanitize.ar(LeakDC.ar(cmp * env * amp)).clip2(1.8));
+	}).add;
+
+	// S1 & S2. Unified ElevenLabs TTS / Mob / Stutter / Retrograde Clip Players (1ch Mono & 2ch Stereo!)
+	SynthDef(\\mcElVocalClip1, {
+		arg out = 0, buf = 0, startFr = 0.0, dur = 2.0, rate = 1.0, amp = 1.0, pan = 0.0, modeIdx = 0;
+		var rawM   = PlayBuf.ar(1, buf, BufRateScale.kr(buf) * rate, startPos: startFr, loop: 0);
+		var env    = EnvGen.kr(Env([0, 1, 1, 0], [0.004, (dur - 0.020).max(0.04), 0.016]), doneAction: 2);
+		var clean  = HPF.ar(rawM, 85);
+		var pres   = MidEQ.ar(clean, 2800, 1.05, 1.8);
+		var bpM    = BPF.ar(clean, 1650, 1.15) * 1.50 + (HPF.ar(LPF.ar(clean, 4400), 320) * 0.50);
+		var drv    = asymSat.value(pres * 1.55, 2.8, 0.05);
+		var sel    = Select.ar(modeIdx.clip(0, 4), [pres, MidEQ.ar(clean, 4200, 1.2, 2.4) * 0.9, bpM, (pres * 0.65) + (drv * 0.50), (pres * 0.85) + (drv * 0.35)]);
+		var st     = Pan2.ar(sel, pan.clip(-0.8, 0.8)) * env * amp;
+		Out.ar(out, Sanitize.ar(LeakDC.ar(st)).clip2(1.8));
+	}).add;
+
+	SynthDef(\\mcElVocalClip2, {
+		arg out = 0, buf = 0, startFr = 0.0, dur = 2.0, rate = 1.0, amp = 1.0, pan = 0.0, modeIdx = 0;
+		var rawS   = PlayBuf.ar(2, buf, BufRateScale.kr(buf) * rate, startPos: startFr, loop: 0);
+		var env    = EnvGen.kr(Env([0, 1, 1, 0], [0.004, (dur - 0.020).max(0.04), 0.016]), doneAction: 2);
+		var clean  = HPF.ar(rawS, 85);
+		var pres   = MidEQ.ar(clean, 2800, 1.05, 1.8);
+		var bpM    = BPF.ar(clean, 1650, 1.15) * 1.50 + (HPF.ar(LPF.ar(clean, 4400), 320) * 0.50);
+		var drv    = asymSat.value(pres * 1.55, 2.8, 0.05);
+		var sel    = Select.ar(modeIdx.clip(0, 4), [pres, MidEQ.ar(clean, 4200, 1.2, 2.4) * 0.9, bpM, (pres * 0.65) + (drv * 0.50), (pres * 0.85) + (drv * 0.35)]);
+		var st     = Balance2.ar(sel[0], sel[1], pan.clip(-0.8, 0.8)) * env * amp;
+		Out.ar(out, Sanitize.ar(LeakDC.ar(st)).clip2(1.8));
 	}).add;
 	s.sync;
 
@@ -939,6 +1030,62 @@ ${globalFxDef}
 	(">>> [MEDIOCRE SC3] Loaded % central studio WAVs across % banks (ZERO SF2!).").format(
 		pathCache.size, p[\\banks].size
 	).postln;
+
+	// Load Unified ElevenLabs Assets (music vocalSections, eleven_v4 vocalClips, and foleyBanks) if present!
+	p[\\elVocalSections] = List.new;
+	p[\\elVocalClips]    = List.new;
+	p[\\elFoleyTriggers] = List.new;
+	p[\\elOwnedVoices]   = Array.fill(nV, { false });
+	if(~sc3Assets.notNil) {
+		if(~sc3Assets[\\foleyBanks].notNil) {
+			~sc3Assets[\\foleyBanks].keysValuesDo { |bk, specs|
+				var loaded = List.new;
+				specs.do { |sp|
+					if(File.exists(sp[\\path])) {
+						var b = Buffer.read(s, sp[\\path]);
+						loaded.add((buf: b, rootMidi: (sp[\\rootMidi] ? 60).asFloat, vel: sp[\\vel] ? 2, gain: (sp[\\gain] ? 0.95).asFloat, onsetSec: (sp[\\onsetSec] ? 0.0).asFloat));
+					};
+				};
+				if(loaded.size > 0) { p[\\banks][bk] = loaded.asArray };
+			};
+		};
+		if(~sc3Assets[\\vocalSections].notNil) {
+			~sc3Assets[\\vocalSections].do { |c|
+				if(File.exists(c[\\path])) {
+					var b = Buffer.read(s, c[\\path]);
+					p[\\elVocalSections].add((
+						slug: c[\\slug], vi: (c[\\vi] ? 0).asInteger.clip(0, nV - 1),
+						t0: c[\\t0].asFloat, dur: c[\\dur].asFloat, mode: (c[\\mode] ? \\dry).asSymbol,
+						rev: (c[\\rev] ? 0.25).asFloat, gain: (c[\\gain] ? 0.85).asFloat,
+						amp: (c[\\amp] ? 1.0).asFloat, buf: b
+					));
+				};
+			};
+		};
+		if(~sc3Assets[\\vocalClips].notNil) {
+			~sc3Assets[\\vocalClips].do { |c|
+				if(File.exists(c[\\path])) {
+					var b = Buffer.read(s, c[\\path]);
+					var rb = if(c[\\revPath].notNil and: { File.exists(c[\\revPath]) }) { Buffer.read(s, c[\\revPath]) } { nil };
+					p[\\elVocalClips].add((
+						slug: c[\\slug], vi: (c[\\vi] ? 0).asInteger.clip(0, nV - 1),
+						dur: (c[\\dur] ? 1.0).asFloat, onsets: c[\\onsets] ? [0],
+						buf: b, revBuf: rb, triggers: c[\\triggers] ? []
+					));
+				};
+			};
+		};
+		if(~sc3Assets[\\foleyTriggers].notNil) {
+			~sc3Assets[\\foleyTriggers].do { |tr| p[\\elFoleyTriggers].add(tr) };
+		};
+		s.sync;
+		// Only mark a voice as ElevenLabs-owned if at least one real non-empty buffer loaded!
+		p[\\elVocalSections].do { |c| if(c[\\buf].notNil and: { (c[\\buf].numFrames ? 0) > 0 }) { p[\\elOwnedVoices][c[\\vi]] = true } };
+		p[\\elVocalClips].do { |c| if(c[\\buf].notNil and: { (c[\\buf].numFrames ? 0) > 0 }) { p[\\elOwnedVoices][c[\\vi]] = true } };
+		(">>> [MEDIOCRE EL-ASSETS] Armed % vocalSections, % vocalClips, % foleyTriggers.".format(
+			p[\\elVocalSections].size, p[\\elVocalClips].size, p[\\elFoleyTriggers].size
+		)).postln;
+	};
 
 	// ========================================================================
 	// 3. LOAD & HOT-RELOAD COMPILED abc2midi-llm EVENTS, CC & PITCHBEND STREAMS
@@ -1157,6 +1304,7 @@ ${timeCueLines.join('\n')}
 		var isAcc = if(acc > 0) { 1.0 } { 0.0 };
 		var z, bk, dm, bPick, rateP, panP, hpfP, lpfP, maxDP, scFire, kBod, granB, snapD, airD;
 		var customDef = p[\\customDefs][vi];
+		if(p[\\elOwnedVoices].notNil and: { p[\\elOwnedVoices][vi] == true }) { ^nil };
 		if(customDef.notNil) {
 			s.makeBundle(0.04, {
 				Synth(customDef, [
@@ -1243,7 +1391,8 @@ ${voiceDispatchBlocks.join('\n')}
 			var evs = p[\\eventsByVoice][vi];
 			var ccs = p[\\ccByVoice][vi];
 			var pbs = p[\\pbByVoice][vi];
-			if(ccs.notNil and: { ccs.size > 0 }) {
+			var isElOwned = (p[\\elOwnedVoices].notNil and: { p[\\elOwnedVoices][vi] == true });
+			if(isElOwned.not and: { ccs.notNil } and: { ccs.size > 0 }) {
 				p[\\voiceRoutines].add(Routine({
 					var curT = tStart;
 					ccs.do { |cc|
@@ -1293,6 +1442,90 @@ ${voiceDispatchBlocks.join('\n')}
 					};
 				}).play(p[\\clock]));
 			};
+		};
+
+		// Schedule Unified ElevenLabs Vocal Sections (/v1/music), TTS/Mob Clips (eleven_v4), and Foley Triggers (sound-generation)
+		if(p[\\elVocalSections].notNil and: { p[\\elVocalSections].size > 0 }) {
+			p[\\voiceRoutines].add(Routine({
+				var sorted = p[\\elVocalSections].asArray.sort({ |a, b| a[\\t0] < b[\\t0] });
+				var curT = tStart;
+				sorted.do { |c|
+					var ct = c[\\t0].asFloat;
+					if((ct >= tStart) and: { ct < tEnd } and: { (c[\\buf].numFrames ? 0) > 0 }) {
+						var dt = (ct - curT).max(0.0);
+						var mIdx = switch(c[\\mode], \\dry, { 0 }, \\whisper, { 1 }, \\megaphone, { 2 }, \\distort, { 3 }, \\phoneme, { 4 }, \\stacked, { 5 }, \\ethereal, { 6 }, { 0 });
+						if(dt > 0.0005) { dt.wait };
+						curT = ct;
+						(">>> [EL-MUSIC t=%s | % | mode=% | dur=%s]".format(ct.round(0.01), c[\\slug], c[\\mode], c[\\dur].round(0.01))).postln;
+						s.makeBundle(0.04, {
+							p[\\ctrl][\\vCcRev][c[\\vi]].set(c[\\rev]);
+							Synth(\\mcElVocalSection, [
+								\\out, p[\\voiceBuses][c[\\vi]].index, \\buf, c[\\buf].bufnum,
+								\\dur, c[\\dur], \\gain, c[\\gain], \\amp, c[\\amp], \\modeIdx, mIdx
+							], p[\\srcGrp]);
+						});
+					};
+				};
+			}).play(p[\\clock]));
+		};
+
+		if(p[\\elVocalClips].notNil and: { p[\\elVocalClips].size > 0 }) {
+			var allTr = List.new;
+			p[\\elVocalClips].do { |c|
+				(c[\\triggers] ? []).do { |tr| allTr.add((clip: c, tr: tr)) };
+			};
+			if(allTr.size > 0) {
+				p[\\voiceRoutines].add(Routine({
+					var sorted = allTr.asArray.sort({ |a, b| a[\\tr][\\t0] < b[\\tr][\\t0] });
+					var curT = tStart;
+					sorted.do { |item|
+						var c = item[\\clip], tr = item[\\tr], ct = tr[\\t0].asFloat;
+						var useBuf = if((tr[\\cutMode] == \\reverse) and: { c[\\revBuf].notNil }) { c[\\revBuf] } { c[\\buf] };
+						if((ct >= tStart) and: { ct < tEnd } and: { useBuf.notNil } and: { (useBuf.numFrames ? 0) > 0 }) {
+							var dt = (ct - curT).max(0.0);
+							var defNm = if((useBuf.numChannels ? 1) == 1) { \\mcElVocalClip1 } { \\mcElVocalClip2 };
+							var mIdx = switch(tr[\\dspMode], \\dry, { 0 }, \\whisper, { 1 }, \\megaphone, { 2 }, \\distort, { 3 }, \\stacked, { 4 }, { 0 });
+							var startF = if((tr[\\cutMode] == \\stutter) and: { (c[\\onsets] ? []).size > 1 }) { c[\\onsets].choose.asFloat } { 0.0 };
+							if(dt > 0.0005) { dt.wait };
+							curT = ct;
+							s.makeBundle(0.04, {
+								Synth(defNm, [
+									\\out, p[\\voiceBuses][c[\\vi]].index, \\buf, useBuf.bufnum,
+									\\startFr, startF, \\dur, c[\\dur], \\rate, (tr[\\rate] ? 1.0).asFloat,
+									\\amp, (tr[\\amp] ? 1.0).asFloat, \\pan, (tr[\\pan] ? 0.0).asFloat, \\modeIdx, mIdx
+								], p[\\srcGrp]);
+							});
+						};
+					};
+				}).play(p[\\clock]));
+			};
+		};
+
+		if(p[\\elFoleyTriggers].notNil and: { p[\\elFoleyTriggers].size > 0 }) {
+			p[\\voiceRoutines].add(Routine({
+				var sorted = p[\\elFoleyTriggers].asArray.sort({ |a, b| a[\\t0] < b[\\t0] });
+				var curT = tStart;
+				sorted.do { |tr|
+					var ct = tr[\\t0].asFloat;
+					var zones = p[\\banks][tr[\\bank]];
+					if((ct >= tStart) and: { ct < tEnd } and: { zones.notNil } and: { zones.size > 0 }) {
+						var dt = (ct - curT).max(0.0);
+						var z = zones[(tr[\\variantIdx] ? 0).asInteger.wrap(0, zones.size - 1)];
+						var vIdx = (tr[\\vi] ? (nV - 1)).asInteger.clip(0, nV - 1);
+						if(dt > 0.0005) { dt.wait };
+						curT = ct;
+						s.makeBundle(0.04, {
+							Synth(\\mcStudioDrum, [
+								\\out, p[\\voiceBuses][vIdx].index, \\kickScOut, p[\\kickScBus].index,
+								\\buf, z[\\buf].bufnum, \\gain, z[\\gain], \\startOffsetSec, z[\\onsetSec] ? 0.0,
+								\\amp, (tr[\\amp] ? 0.82).asFloat, \\pan, (tr[\\pan] ? 0.0).asFloat,
+								\\rate, (tr[\\rate] ? 1.0).asFloat, \\hpf, (tr[\\hpf] ? 80).asFloat,
+								\\lpf, (tr[\\lpf] ? 14500).asFloat, \\maxDur, 4.0, \\firesKickSc, 0.0
+							], p[\\srcGrp]);
+						});
+					};
+				};
+			}).play(p[\\clock]));
 		};
 
 		p[\\playRoutine] = Routine({

@@ -62,7 +62,14 @@ function addSc3Options(cmd) {
     .option('--sc3-mode <mode>', 'Default capture/playback mode embedded in the generated .sh script: silent or play', 'silent')
     .option('--sc3-manifest <path>', 'Path to centralized studio sample manifest (master_studio_manifest.scd)')
     .option('--sc3-deterministic', 'Skip LLM SC3 mix agent and use fast deterministic studio mix mapping', false)
-    .option('--sc3-render', 'Immediately execute the generated .sh script after creation to capture 24-bit/48kHz WAVs', false);
+    .option('--sc3-render', 'Immediately execute the generated .sh script after creation to capture 24-bit/48kHz WAVs', false)
+    .option('--sc3-elevenlabs <mode>', 'Unified ElevenLabs asset mode: auto (default when key present), tts, music, sfx, all, or off', 'auto')
+    .option('--no-sc3-elevenlabs', 'Disable ElevenLabs vocal/foley generation even when an API key is present')
+    .option('--sc3-voice-cast <path>', 'Path to custom ElevenLabs voice-cast-registry JSON')
+    .option('--sc3-mob-stacks', 'Opt-in 4-voice Haas stereo crowd stacking for mob/chorus TTS cues', false)
+    .option('--sc3-sfx-variants <n>', 'Round-robin variants per /v1/sound-generation foley bank (default: 1)', '1')
+    .option('--sc3-el-concurrency <n>', 'Max parallel ElevenLabs API workers (default: 3)', '3')
+    .option('--sc3-elevenlabs-strict', 'Fail hard instead of falling back cleanly when an ElevenLabs call fails', false);
 }
 
 /**
@@ -70,11 +77,18 @@ function addSc3Options(cmd) {
  * @param {Record<string, any>} options
  */
 function buildSc3Options(options) {
+  const elMode = options.sc3Elevenlabs === false ? 'off' : String(options.sc3Elevenlabs || 'auto');
   return {
     mode: options.sc3Mode === 'play' ? 'play' : 'silent',
     manifest: options.sc3Manifest,
     deterministic: Boolean(options.sc3Deterministic),
     render: Boolean(options.sc3Render),
+    elevenLabsMode: elMode,
+    voiceCastPath: options.sc3VoiceCast,
+    enableMobStacks: Boolean(options.sc3MobStacks),
+    sfxVariants: parseInt(options.sc3SfxVariants || '1', 10),
+    elConcurrency: parseInt(options.sc3ElConcurrency || '3', 10),
+    elevenLabsStrict: Boolean(options.sc3ElevenlabsStrict),
   };
 }
 
@@ -923,6 +937,13 @@ program
   .option('--live-only', 'When --render is set, play live through speakers without writing WAV files', false)
   .option('--start <sec>', 'Start offset in seconds when --render is set')
   .option('--end <sec>', 'End offset in seconds when --render is set')
+  .option('--elevenlabs <mode>', 'Unified ElevenLabs asset mode: auto (default when key present), tts, music, sfx, all, or off', 'auto')
+  .option('--no-elevenlabs', 'Disable ElevenLabs vocal/foley generation even when an API key is present')
+  .option('--voice-cast <path>', 'Path to custom ElevenLabs voice-cast-registry JSON')
+  .option('--mob-stacks', 'Opt-in 4-voice Haas stereo crowd stacking for mob/chorus TTS cues', false)
+  .option('--sfx-variants <n>', 'Round-robin variants per /v1/sound-generation foley bank (default: 1)', '1')
+  .option('--el-concurrency <n>', 'Max parallel ElevenLabs API workers (default: 3)', '3')
+  .option('--elevenlabs-strict', 'Fail hard instead of falling back cleanly when an ElevenLabs call fails', false)
   .action(async (abcFile, options) => {
     try {
       await generateSc3ForFile(abcFile, {
@@ -937,6 +958,12 @@ program
         liveOnly: Boolean(options.liveOnly),
         start: options.start,
         end: options.end,
+        elevenLabsMode: options.elevenlabs === false ? 'off' : String(options.elevenlabs || 'auto'),
+        voiceCastPath: options.voiceCast,
+        enableMobStacks: Boolean(options.mobStacks),
+        sfxVariants: parseInt(options.sfxVariants || '1', 10),
+        elConcurrency: parseInt(options.elConcurrency || '3', 10),
+        elevenLabsStrict: Boolean(options.elevenlabsStrict),
       });
     } catch (error) {
       console.error('Error generating SuperCollider patch:', error.message || error);

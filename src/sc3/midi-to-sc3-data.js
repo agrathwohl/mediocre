@@ -303,6 +303,7 @@ export function scanAbcHeaderMetadata(abcText) {
 
   let curVoiceEntry = null;
   let segBarCounter = 0;
+  let curSegIdx = 0;
 
   for (const rawLine of lines) {
     const s = rawLine.trim();
@@ -313,7 +314,8 @@ export function scanAbcHeaderMetadata(abcText) {
       continue;
     }
     if (s.startsWith('% SEGMENT') || /^%\s*(?:SECTION|PART|MOVEMENT|ACT)\s+\d+/i.test(s)) {
-      segments.push({ title: s.replace(/^%+\s*/, '').trim(), approxBarStart: segBarCounter + 1 });
+      curSegIdx += 1;
+      segments.push({ title: s.replace(/^%+\s*/, '').trim(), approxBarStart: segBarCounter + 1, segIdx: curSegIdx });
       continue;
     }
     const forkM = s.match(/^%%(PNEUMA|ENSEMBLE|BREATH|GRAVITY|ARTICULATE|DYNAMICS|SPECTRAL|SPATIAL|TRANSFORM|SHADOW|GHOSTTRANCE)\b/i);
@@ -333,7 +335,7 @@ export function scanAbcHeaderMetadata(abcText) {
     if (/^[wW]:/.test(s)) {
       const text = s.slice(2).trim();
       if (text) {
-        lyricLines.push({ voiceId: curVoiceEntry?.id || null, text });
+        lyricLines.push({ voiceId: curVoiceEntry?.id || null, segIdx: curSegIdx || 1, approxBar: segBarCounter + 1, text });
         if (curVoiceEntry) curVoiceEntry.hasLyrics = true;
       }
       continue;
@@ -805,6 +807,101 @@ export function parseCompiledMidiToSc3Data(data, abcMeta = null, sourceName = 'c
   );
   const hasLyrics = Boolean((abcMeta?.lyricLines?.length || 0) > 0 || voiceStats.some((v) => v.lyricCount > 0));
 
+  // Build clean per-segment vocalSections[] and bar-locked vocalPhraseEvents[] for unified ElevenLabs routing
+  const cleanAbcLyricBar = (raw) =>
+    String(raw || '')
+      .replace(/[~_]+/g, ' ')
+      .replace(/\s*-\s*/g, '')
+      .replace(/\*/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const vocalSections = [];
+  const vocalPhraseEvents = [];
+  if (hasLyrics) {
+    const lyricalVoices = voiceStats.filter((v) => v.hasLyrics);
+    const primaryVox = lyricalVoices[0] || vocalVoices[0] || voiceStats[0];
+    const primaryVi = primaryVox ? primaryVox.vi : 0;
+
+    // Group raw w: lines by segIdx (1-based) and by voiceId
+    const bySeg = new Map();
+    for (const ll of abcMeta?.lyricLines || []) {
+      const sKey = ll.segIdx || 1;
+      if (!bySeg.has(sKey)) bySeg.set(sKey, []);
+      bySeg.get(sKey).push(ll);
+    }
+
+    const effectiveSegs =
+      segMeta.length > 0
+        ? segMeta.filter((s) => !/section\s*6|audio\s*processing/i.test(s.title || ''))
+        : [{ seg: 1, title: 'Main', barStart: 1, barEnd: Math.max(1, barTimes.length), t0: 0, t1: durationSec, bpm: Number((60e6 / dedupTempos[0][1]).toFixed(1)), meter: `${timeSigs[0][1]}/${timeSigs[0][2]}` }];
+
+    for (const seg of effectiveSegs) {
+      const segLyricLines = bySeg.get(seg.seg) || (effectiveSegs.length === 1 ? abcMeta?.lyricLines || [] : []);
+      if (segLyricLines.length === 0) continue;
+
+      const targetVoiceId = segLyricLines[0]?.voiceId;
+      const vMatch = voiceStats.find((v) => v.abcV === targetVoiceId || v.id === targetVoiceId) || primaryVox;
+      const vi = vMatch ? vMatch.vi : primaryVi;
+
+      // Find exact active note span of this vocal voice inside [seg.t0, seg.t1]
+      const segEvs = allEvents.filter((e) => e.vi === vi && e.t0 >= seg.t0 - 0.05 && e.t0 < seg.t1 - 0.05);
+      const activeT0 = segEvs.length > 0 ? segEvs[0].t0 : seg.t0;
+      const activeT1 = segEvs.length > 0 ? Math.max(...segEvs.map((e) => e.t0 + e.dur)) : seg.t1;
+      const clampedT1 = Math.min(durationSec, Math.max(activeT0 + 1.0, activeT1));
+
+      // Reconstruct singable lines and bar-locked phrase events
+      const barTexts = [];
+      for (const ll of segLyricLines) {
+        const parts = ll.text.split('|');
+        for (const pt of parts) {
+          const cleaned = cleanAbcLyricBar(pt);
+          if (cleaned) barTexts.push(cleaned);
+        }
+      }
+      if (barTexts.length === 0) continue;
+
+      // Group every 2 short bars into a natural lyric line for /v1/music
+      const lines = [];
+      for (let i = 0; i < barTexts.length; i += 2) {
+        lines.push(barTexts.slice(i, i + 2).join(', '));
+      }
+
+      vocalSections.push({
+        seg: seg.seg,
+        vi,
+        title: seg.title || `Segment ${seg.seg}`,
+        barStart: seg.barStart,
+        barEnd: seg.barEnd,
+        t0: seg.t0,
+        t1: seg.t1,
+        activeT0: Number(activeT0.toFixed(4)),
+        activeT1: Number(clampedT1.toFixed(4)),
+        durSec: Number((clampedT1 - activeT0).toFixed(4)),
+        bpm: seg.bpm || Number((60e6 / dedupTempos[0][1]).toFixed(1)),
+        meter: seg.meter || `${timeSigs[0][1]}/${timeSigs[0][2]}`,
+        lines,
+      });
+
+      const stepSec = (clampedT1 - activeT0) / Math.max(barTexts.length, 1);
+      barTexts.forEach((txt, idx) => {
+        const letters = txt.replace(/[^A-Za-z]/g, '');
+        const isAllCaps = letters.length >= 3 && letters === letters.toUpperCase();
+        vocalPhraseEvents.push({
+          seg: seg.seg,
+          bar: seg.barStart + idx,
+          t0: Number((activeT0 + idx * stepSec).toFixed(4)),
+          durSec: Number(Math.max(0.6, stepSec).toFixed(3)),
+          vi,
+          voiceName: vMatch?.name || 'Vocals',
+          text: txt,
+          isAllCaps,
+          isSpokenHint: /\b(mc|narrat|spoken|hobo|kiosk|radio|pa|mob|crowd|whisper)\b/i.test(vMatch?.name || ''),
+        });
+      });
+    }
+  }
+
   const numVoices = voiceStats.length;
   const numChannels = 2 + numVoices + 2; // SC 0..1 master stereo, 2..(N+1) discrete stems, (N+2)..(N+3) global FX return
 
@@ -834,12 +931,15 @@ export function parseCompiledMidiToSc3Data(data, abcMeta = null, sourceName = 'c
       hasLyrics,
       lyricLineCount: abcMeta?.lyricLines?.length || 0,
       vocalVoiceIds: vocalVoices.map((v) => v.id),
+      vocalSections,
+      vocalPhraseEvents,
       recommendedEngine: hasLyrics
         ? 'elevenlabs_or_studio_samples'
         : vocalVoices.length > 0
           ? 'studio_samples_or_sc3_synthesis'
           : 'none',
     },
+    foleyHints: [],
     voices: voiceStats,
     segments: segMeta,
     hardGates,

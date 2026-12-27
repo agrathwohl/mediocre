@@ -26,6 +26,12 @@ import {
 import { generateSc3PatchSource } from '../sc3/sc3-patch-generator.js';
 import { generateSc3RunnerScript } from '../sc3/sc3-script-generator.js';
 import { designSc3MixWithAgent } from '../agents/sc3/index.js';
+import {
+  buildDeterministicAssetPlan,
+  generateElevenLabsAssets,
+  loadVoiceCastRegistry,
+} from '../sc3/elevenlabs-assets.js';
+import { verifySc3RenderWavs, formatVerificationSummary } from '../sc3/wav-verifier.js';
 
 /**
  * Generate the SuperCollider `.scd` patch and executable `.sh` capture/playback script
@@ -98,6 +104,40 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
   // 4. Write compiled event/CC/pitchbend TSVs + metadata JSON
   const dataFiles = await writeSc3DataFiles(parsedData, outDir, stem);
 
+  // 4.5 Unified 3-endpoint ElevenLabs Studio Assets (default: auto — runs whenever API key is present & lyrics/foley exist; non-fatal fallback ladder!)
+  const elMode = String(options.elevenLabsMode ?? process.env.SC3_ELEVENLABS ?? 'auto').toLowerCase();
+  let elevenLabsAssets = null;
+  if (elMode !== 'off') {
+    const registry = loadVoiceCastRegistry(options.voiceCastPath);
+    const assetPlan =
+      mixPlan.assetPlan ||
+      buildDeterministicAssetPlan({
+        parsedData,
+        companionCtx,
+        mode: elMode,
+        registry,
+        enableMobStacks: Boolean(options.enableMobStacks),
+        sfxVariants: Number(options.sfxVariants || 1),
+      });
+    try {
+      elevenLabsAssets = await generateElevenLabsAssets({
+        outDir,
+        stem,
+        assetPlan,
+        mode: elMode,
+        voiceCastPath: options.voiceCastPath,
+        concurrency: Number(options.elConcurrency || 3),
+        strict: Boolean(options.elevenLabsStrict),
+      });
+      for (const w of elevenLabsAssets.warnings || []) {
+        console.warn(`  ⚠️ [ElevenLabs] ${w}`);
+      }
+    } catch (elErr) {
+      if (options.elevenLabsStrict) throw elErr;
+      console.warn(`  ⚠️ [ElevenLabs] Non-fatal error (${elErr.message}) — falling back cleanly to local studio banks.`);
+    }
+  }
+
   // 5. Generate self-contained real-time `.scd` patch
   const scdPath = path.join(outDir, `${stem}.scd`);
   const scdSource = generateSc3PatchSource({
@@ -106,6 +146,7 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
     mixPlan,
     companionCtx,
     dataFiles,
+    elevenLabsAssets,
   });
   await fs.promises.writeFile(scdPath, scdSource, 'utf-8');
 
@@ -127,13 +168,19 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
   console.log(`     MIDI source: ${path.basename(parsedData.midiPath)} (${parsedData.usedFork ? 'abc2midi-llm fork' : 'abc2midi'}, ${parsedData.numVoices} voices, ${parsedData.totalEvents} notes, ${parsedData.durationSec.toFixed(1)}s)`);
   console.log(`     SC3 Patch:   ${scdPath} (${parsedData.numChannels} JACK2 outputs, ${mixPlan.neededBanks.length} studio WAV banks, ${mixPlan.timeCues.length} Sec6 cue(s))`);
   console.log(`     SC3 Runner:  ${scriptPath} (default: --${defaultMode})`);
-  if (parsedData.vocals?.hasLyrics) {
-    console.log(`     🎤 Lyrics detected (${parsedData.vocals.lyricLineCount} line(s)) — use ElevenLabs stems (ELEVENLABS_API_KEY) when sung/spoken realism is needed, or free studio vocal banks.`);
+  if (elevenLabsAssets?.enabled) {
+    const s = elevenLabsAssets.stats;
+    console.log(
+      `     🎤 ElevenLabs (${elMode}): ${elevenLabsAssets.vocalSections.length} music section(s), ${elevenLabsAssets.vocalClips.length} TTS/mob clip(s), ${Object.keys(elevenLabsAssets.foleyBanks || {}).length} foley bank(s) [cached: m=${s.musicCached} t=${s.ttsCached} s=${s.sfxCached}]`
+    );
+  } else if (parsedData.vocals?.hasLyrics) {
+    console.log(`     🎤 Lyrics detected (${parsedData.vocals.lyricLineCount} line(s)) — using local studio vocal banks (pass ELEVEN_LABS_API_KEY + --sc3-elevenlabs auto for real vocals).`);
   }
   console.log(`     ▶ Silent WAV render:  "${scriptPath}" --silent`);
   console.log(`     🔊 Audible WAV render: "${scriptPath}" --play`);
 
   // 7. Optional immediate execution when --render / --sc3-render is explicitly requested
+  let verification = null;
   if (options.render) {
     const shArgs = [options.liveOnly ? '--live-only' : `--${defaultMode}`];
     if (options.stereoOnly) shArgs.push('--stereo-only');
@@ -141,6 +188,15 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
     if (options.end !== undefined && options.end !== null) shArgs.push('--end', String(options.end));
     console.log(`\n🎬 Running SC3 capture script: ${path.basename(scriptPath)} ${shArgs.join(' ')}`);
     await execa(scriptPath, shArgs, { stdio: 'inherit' });
+
+    if (!options.liveOnly) {
+      const stWav = path.join(outDir, `${stem}-stereo-24bit-48kHz.wav`);
+      const mtWav = options.stereoOnly ? null : path.join(outDir, `${stem}-multitrack-${parsedData.numChannels}ch-24bit-48kHz.wav`);
+      if (fs.existsSync(stWav)) {
+        verification = verifySc3RenderWavs(stWav, mtWav);
+        console.log('\n' + formatVerificationSummary(verification));
+      }
+    }
   }
 
   return {
@@ -151,6 +207,8 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
     dataFiles,
     parsedData,
     mixPlan,
+    elevenLabsAssets,
+    verification,
   };
 }
 

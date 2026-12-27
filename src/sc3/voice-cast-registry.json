@@ -1,0 +1,97 @@
+{
+  "defaultFallbackVoiceId": "pNInz6obpgDQGcFmaJgB",
+  "defaultRole": "narrator",
+  "roles": {
+    "narrator": {
+      "voiceId": "cQrSgU1CeOOz73lBM5Cb",
+      "label": "K. V. Hagen - Deep Bass Ritual Narrator",
+      "defaultStability": 0.46,
+      "tags": ["deep", "ritual", "narrator", "baritone", "prophet", "manifesto"]
+    },
+    "outlaw": {
+      "voiceId": "dWi43pgmQOjZTMYtl9lg",
+      "label": "Matthew Schmitz - Old Outlaw (Weathered American)",
+      "defaultStability": 0.46,
+      "tags": ["hobo", "outlaw", "american", "weathered", "barstow", "spoken"]
+    },
+    "radio": {
+      "voiceId": "QMJTqaMXmGnG8TCm8WQG",
+      "label": "Clyde - Vintage Radio Broadcaster",
+      "defaultStability": 0.45,
+      "tags": ["radio", "broadcast", "transmission", "announcer", "vintage"]
+    },
+    "grime_mc": {
+      "voiceId": "Yex236tJMytMYoUWKVSJ",
+      "label": "Micky London - Gritty UK Grime MC",
+      "defaultStability": 0.30,
+      "tags": ["mc", "grime", "uk", "punk", "clash", "shout", "aggressive"]
+    },
+    "jamaican_mc": {
+      "voiceId": "dhwafD61uVd8h85wAZSE",
+      "label": "Denzel - Jamaican Raspy Sound-System MC",
+      "defaultStability": 0.36,
+      "tags": ["jamaican", "patois", "dub", "dancehall", "toast", "selector"]
+    },
+    "deep_mc": {
+      "voiceId": "nex7DxQU5Fcu84wJVpK9",
+      "label": "Akeem - Deep Booming Jamaican MC",
+      "defaultStability": 0.38,
+      "tags": ["deep_mc", "dub", "heavy", "bass_mc", "chant"]
+    },
+    "dub_female": {
+      "voiceId": "dbMRkYguN03D7S4YMnqO",
+      "label": "Melissa - Jamaican Dub Female / Ghost Vocal",
+      "defaultStability": 0.38,
+      "tags": ["female", "dub", "ghost", "whisper", "haunted", "warrior"]
+    },
+    "kiosk": {
+      "voiceId": "Xb7hH8MSUJpSbSDYk0k2",
+      "label": "Alice - Clear British Female (PA / Kiosk / Deadpan)",
+      "defaultStability": 0.64,
+      "tags": ["kiosk", "pa", "checkout", "british", "female", "deadpan", "robotic"]
+    },
+    "courier": {
+      "voiceId": "pFZP5JQG7iQjIQuC4Bku",
+      "label": "Lily - Velvety Breathy British Female",
+      "defaultStability": 0.45,
+      "tags": ["breathy", "intimate", "whisper", "soft", "female", "ethereal"]
+    },
+    "caller_m": {
+      "voiceId": "2LxhCRvenFtT95JOekmF",
+      "label": "J. Ballen - Warm Storyteller / Call Leader",
+      "defaultStability": 0.36,
+      "tags": ["warm", "joyful", "storyteller", "caller", "party", "lead"]
+    },
+    "caller_f": {
+      "voiceId": "cgSgspJ2msm6clMCkdW9",
+      "label": "Jessica - Playful Bright Female Caller",
+      "defaultStability": 0.36,
+      "tags": ["bright", "playful", "female", "caller", "celebration"]
+    },
+    "mob_a": {
+      "voiceId": "SOYHLrjzK2X1ezoPC6cr",
+      "label": "Harry - Fierce Warrior (Crowd Stack Voice)",
+      "defaultStability": 0.26,
+      "tags": ["mob", "crowd", "shout", "riot", "aggressive"]
+    },
+    "mob_b": {
+      "voiceId": "V6zMK42bu1TVQBA7MwcF",
+      "label": "Caleb - The Sheriff (Crowd Stack Voice)",
+      "defaultStability": 0.26,
+      "tags": ["mob", "crowd", "shout", "deep"]
+    },
+    "party_a": {
+      "voiceId": "pPdl9cQBQq4p6mRkZy2Z",
+      "label": "Emma - Upbeat Crowd Voice",
+      "defaultStability": 0.32,
+      "tags": ["party", "crowd", "cheering", "upbeat"]
+    },
+    "party_b": {
+      "voiceId": "TX3LPaxmHKxFdv7VOQHJ",
+      "label": "Liam - Energetic Crowd Voice",
+      "defaultStability": 0.32,
+      "tags": ["party", "crowd", "energetic"]
+    }
+  },
+  "defaultMobRoles": ["grime_mc", "mob_a", "outlaw", "mob_b"]
+}

@@ -1,0 +1,252 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import {
+  sanitizeMusicStyleString,
+  buildDeterministicAssetPlan,
+  generateElevenLabsAssets,
+  extractWavOnsets24Bit,
+  loadVoiceCastRegistry,
+} from '../../src/sc3/elevenlabs-assets.js';
+import { verifySc3RenderWavs } from '../../src/sc3/wav-verifier.js';
+import { generateSc3PatchSource } from '../../src/sc3/sc3-patch-generator.js';
+
+function makePcm24Wav(filePath, { channels = 1, sampleRate = 48000, durationSec = 0.25, amplitude = 0.4 } = {}) {
+  const totalFrames = Math.floor(sampleRate * durationSec);
+  const bps = 24;
+  const bytesPerSample = 3;
+  const dataSize = totalFrames * channels * bytesPerSample;
+  const buf = Buffer.alloc(44 + dataSize);
+  buf.write('RIFF', 0, 4, 'ascii');
+  buf.writeUInt32LE(36 + dataSize, 4);
+  buf.write('WAVE', 8, 4, 'ascii');
+  buf.write('fmt ', 12, 4, 'ascii');
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(channels, 22);
+  buf.writeUInt32LE(sampleRate, 24);
+  buf.writeUInt32LE(sampleRate * channels * bytesPerSample, 28);
+  buf.writeUInt16LE(channels * bytesPerSample, 32);
+  buf.writeUInt16LE(bps, 34);
+  buf.write('data', 36, 4, 'ascii');
+  buf.writeUInt32LE(dataSize, 40);
+  for (let f = 0; f < totalFrames; f++) {
+    // Burst envelope so onset detector sees clear transient
+    const env = f < 4096 ? 1.0 : f > 8192 && f < 11000 ? 0.9 : 0.05;
+    const val = Math.round(Math.sin((2 * Math.PI * 440 * f) / sampleRate) * amplitude * env * 8388607);
+    for (let c = 0; c < channels; c++) {
+      const o = 44 + (f * channels + c) * 3;
+      const u = val < 0 ? val + 0x1000000 : val;
+      buf[o] = u & 0xff;
+      buf[o + 1] = (u >> 8) & 0xff;
+      buf[o + 2] = (u >> 16) & 0xff;
+    }
+  }
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, buf);
+}
+
+describe('Unified 3-Endpoint ElevenLabs Studio Asset Engine', () => {
+  let tmpDir;
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mediocre-el-test-'));
+  });
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  test('sanitizeMusicStyleString removes artist/composer names cleanly', () => {
+    const out = sanitizeMusicStyleString('Boredoms meets Harry Partch and Xenakis noise-punk vocalist');
+    expect(out).not.toMatch(/Boredoms|Partch|Xenakis/i);
+    expect(out).toMatch(/noise-punk vocalist/);
+  });
+
+  test('buildDeterministicAssetPlan routes spoken/MC to TTS and continuous pitched melody to music', () => {
+    const reg = loadVoiceCastRegistry();
+    const spokenData = {
+      baseBpm: 140,
+      voices: [
+        { vi: 0, id: 'mc', name: 'Jamaican MC', hasLyrics: true, isDrum: false },
+        { vi: 1, id: 'narrator', name: 'Deep Narrator', hasLyrics: true, isDrum: false },
+      ],
+      vocals: {
+        hasLyrics: true,
+        vocalSections: [{ seg: 1, vi: 0, title: 'Clash', barStart: 1, activeT0: 0, durSec: 12, bpm: 140, lines: ['Selecta wheel up!'] }],
+        vocalPhraseEvents: [{ seg: 1, bar: 1, t0: 0, durSec: 2, vi: 0, voiceName: 'Jamaican MC', text: 'Selecta wheel up!', isAllCaps: false, isSpokenHint: true }],
+      },
+      foleyHints: [{ slug: 'pos_beep', prompt: 'supermarket barcode beep', durationSec: 0.6, triggers: [{ t0: 4.0, bar: 3 }] }],
+    };
+    const spokenPlan = buildDeterministicAssetPlan({ parsedData: spokenData, mode: 'auto', registry: reg });
+    expect(spokenPlan.musicSession).toBeNull();
+    expect(spokenPlan.ttsClips.length).toBe(1);
+    expect(spokenPlan.ttsClips[0].role).toBe('jamaican_mc');
+    expect(spokenPlan.sfxBanks.length).toBe(1);
+
+    const sungData = {
+      baseBpm: 168,
+      voices: [{ vi: 0, id: 'vocals', name: 'Lead Vocals', hasLyrics: true, isDrum: false }],
+      vocals: {
+        hasLyrics: true,
+        vocalSections: [{ seg: 1, vi: 0, title: 'Manifesto', barStart: 1, activeT0: 8.75, durSec: 16.0, bpm: 168, lines: ['Unseal the files now'] }],
+        vocalPhraseEvents: [],
+      },
+      foleyHints: [],
+    };
+    const sungPlan = buildDeterministicAssetPlan({ parsedData: sungData, mode: 'auto', registry: reg });
+    expect(sungPlan.musicSession).not.toBeNull();
+    expect(sungPlan.musicSession.sections[0].t0).toBe(8.75);
+  });
+
+  test('missing API key falls back non-fatally by default and throws only in strict mode', async () => {
+    const plan = { musicSession: null, ttsClips: [{ slug: 'c1', vi: 0, role: 'narrator', text: 'Hello', triggers: [{ t0: 0 }] }], sfxBanks: [] };
+    const orig1 = process.env.ELEVEN_LABS_API_KEY;
+    const orig2 = process.env.ELEVENLABS_API_KEY;
+    delete process.env.ELEVEN_LABS_API_KEY;
+    delete process.env.ELEVENLABS_API_KEY;
+    try {
+      const res = await generateElevenLabsAssets({ outDir: tmpDir, stem: 'nokey', assetPlan: plan, mode: 'auto', apiKey: null });
+      expect(res.enabled).toBe(false);
+      await expect(
+        generateElevenLabsAssets({ outDir: tmpDir, stem: 'nokey', assetPlan: plan, mode: 'auto', apiKey: null, strict: true })
+      ).rejects.toThrow(/API key not found/i);
+    } finally {
+      if (orig1) process.env.ELEVEN_LABS_API_KEY = orig1;
+      if (orig2) process.env.ELEVENLABS_API_KEY = orig2;
+    }
+  });
+
+  test('music failure falls back to eleven_v4 TTS, 404 voice falls back to premade ID, SFX succeeds, and cache prevents re-billing', async () => {
+    let fetchCalls = 0;
+    const sampleWavPath = path.join(tmpDir, 'fixture.wav');
+    makePcm24Wav(sampleWavPath, { channels: 1, durationSec: 0.3 });
+    const fixtureBuf = fs.readFileSync(sampleWavPath);
+
+    const mockFetch = async (url) => {
+      fetchCalls++;
+      if (url.includes('/v1/music')) {
+        return { ok: false, status: 500, text: async () => 'music down' };
+      }
+      if (url.includes('/v1/text-to-speech/cQrSgU1CeOOz73lBM5Cb')) {
+        return { ok: false, status: 404, text: async () => 'voice missing' };
+      }
+      return { ok: true, status: 200, arrayBuffer: async () => fixtureBuf.buffer.slice(fixtureBuf.byteOffset, fixtureBuf.byteOffset + fixtureBuf.byteLength) };
+    };
+
+    const mockExec = async (cmd, args) => {
+      if (cmd === 'ffprobe') return { stdout: '0.300\n', stderr: '' };
+      if (cmd === 'ffmpeg' && args.includes('volumedetect')) {
+        const isSub = args.some((a) => String(a).includes('lowpass=f=120'));
+        return { stdout: '', stderr: isSub ? 'mean_volume: -38.0 dB\nmax_volume: -25.0 dB\n' : 'mean_volume: -14.0 dB\nmax_volume: -2.0 dB\n' };
+      }
+      if (cmd === 'ffmpeg') {
+        const outPath = args[args.length - 1];
+        const chIdx = args.indexOf('-ac');
+        const ch = chIdx >= 0 ? parseInt(args[chIdx + 1], 10) : 1;
+        makePcm24Wav(outPath, { channels: ch, durationSec: 0.3 });
+        return { stdout: '', stderr: '' };
+      }
+      return { stdout: '', stderr: '' };
+    };
+
+    const assetPlan = {
+      musicSession: {
+        voiceIndices: [0],
+        globalStyles: ['dry solo a cappella vocal'],
+        sections: [{ seg: 1, slug: 'sec1', title: 'Opening', vi: 0, t0: 2.0, durSec: 5.0, lines: ['Truth revealed'], localStyles: ['dry vocal'], dspMode: 'whisper', reverbSend: 0.05, dynAmp: 1.0 }],
+      },
+      ttsClips: [],
+      sfxBanks: [{ bankName: 'foley_beep', vi: 1, variants: [{ slug: 'foley_beep_01', prompt: 'dry barcode beep', durationSec: 0.6, promptInfluence: 0.8 }], triggers: [{ t0: 1.0, bar: 1 }] }],
+    };
+
+    const r1 = await generateElevenLabsAssets({
+      outDir: tmpDir,
+      stem: 'testpiece',
+      assetPlan,
+      mode: 'all',
+      apiKey: 'fake-key',
+      retryDelayMs: 5,
+      fetchImpl: mockFetch,
+      execImpl: mockExec,
+    });
+
+    expect(r1.enabled).toBe(true);
+    expect(r1.stats.musicFallbacksToTts).toBe(1);
+    expect(r1.vocalClips.length).toBe(1);
+    expect(r1.vocalClips[0].onsets.length).toBeGreaterThanOrEqual(1);
+    expect(Object.keys(r1.foleyBanks)).toEqual(['foley_beep']);
+    expect(fs.existsSync(r1.manifestPath)).toBe(true);
+    const scdManifest = fs.readFileSync(r1.manifestPath, 'utf8');
+    expect(scdManifest).toContain('~sc3Assets');
+    expect(scdManifest).toContain('foley_beep');
+
+    // Second run with TTS + SFX plan should hit SHA-256 cache (0 network calls!)
+    const callsBefore = fetchCalls;
+    const r2 = await generateElevenLabsAssets({
+      outDir: tmpDir,
+      stem: 'testpiece',
+      assetPlan: {
+        musicSession: null,
+        ttsClips: [{ slug: 'fb_sec1', vi: 0, role: 'narrator', text: 'Truth revealed', stability: 0.42, similarityBoost: 0.80, triggers: [{ t0: 2.0 }] }],
+        sfxBanks: assetPlan.sfxBanks,
+      },
+      mode: 'all',
+      apiKey: 'fake-key',
+      retryDelayMs: 5,
+      fetchImpl: mockFetch,
+      execImpl: mockExec,
+    });
+    expect(r2.stats.sfxCached).toBe(1);
+    expect(fetchCalls - callsBefore).toBeLessThanOrEqual(2);
+  });
+
+  test('pure-Node 24-bit WAV onset detector and render verifier work accurately', () => {
+    const stPath = path.join(tmpDir, 'stereo.wav');
+    const mtPath = path.join(tmpDir, 'multi.wav');
+    makePcm24Wav(stPath, { channels: 2, durationSec: 0.3, amplitude: 0.5 });
+    makePcm24Wav(mtPath, { channels: 4, durationSec: 0.3, amplitude: 0.4 });
+    const onsets = extractWavOnsets24Bit(stPath);
+    expect(onsets.channels).toBe(2);
+    expect(onsets.onsetFrames[0]).toBe(0);
+    const ver = verifySc3RenderWavs(stPath, mtPath);
+    expect(ver.passed).toBe(true);
+    expect(ver.deadChannels).toEqual([]);
+    expect(ver.multitrack.perChannel.length).toBe(4);
+  });
+
+  test('generateSc3PatchSource embeds unified ElevenLabs SynthDefs, safe voice guards, woodblock fix, and taiko pan spread', () => {
+    const src = generateSc3PatchSource({
+      stem: 'demo',
+      parsedData: {
+        title: 'Demo',
+        abcSource: 'demo.abc',
+        durationSec: 60,
+        totalBars: 40,
+        totalEvents: 100,
+        totalCcs: 10,
+        totalPbs: 5,
+        vocals: { hasLyrics: true, lyricLineCount: 4, hasVocalVoices: true, vocalVoiceIds: ['vocals'] },
+      },
+      mixPlan: {
+        manifestPath: '/tmp/manifest.scd',
+        globalProfile: { fxStyle: 'industrial_void', masterAmp: 0.85, mbSubDepth: 0.5, kickDuck: 0.3, subDuck: 0.3, glueAmt: 0.1, fxAmt: 0.5, fxDecay: 0.7 },
+        voices: [
+          { vi: 0, id: 'vocals', name: 'Vocals', archetype: 'acousticSus', bank: 'solo_vocal', trim: 1.0, pan: 0, fxSend: 0.3, hpf: 120 },
+          { vi: 1, id: 'wb1', name: 'Woodblock 1', archetype: 'pluckedMallet', bank: 'woodblock_hi', trim: 0.7, pan: -0.4, fxSend: 0.3, hpf: 240 },
+          { vi: 2, id: 'taiko1', name: 'Taiko 1', archetype: 'pluckedMallet', bank: 'taiko_drum', trim: 1.0, pan: 0, fxSend: 0.2, hpf: 40 },
+          { vi: 3, id: 'taiko2', name: 'Taiko 2', archetype: 'pluckedMallet', bank: 'taiko_drum', trim: 1.0, pan: 0, fxSend: 0.2, hpf: 40 },
+        ],
+        timeCues: [],
+        neededBanks: ['solo_vocal', 'woodblock_hi', 'taiko_drum'],
+      },
+      companionCtx: { genre: 'Test', classicalGenre: 'A', modernGenre: 'B', section6Text: '' },
+      dataFiles: { evPath: '/tmp/e.tsv', ccPath: '/tmp/c.tsv', pbPath: '/tmp/p.tsv', metaPath: '/tmp/m.json' },
+      elevenLabsAssets: { manifestPath: '/tmp/assets_manifest.scd', vocalSections: [{}], vocalClips: [], foleyBanks: {} },
+    });
+    expect(src).toContain('\\mcElVocalSection');
+    expect(src).toContain('\\mcElVocalClip1');
+    expect(src).toContain('\\mcElVocalClip2');
+    expect(src).toContain('elOwnedVoices');
+    expect(src).toContain('startOffsetSec, 0.0');
+    expect(src).toContain('-0.34, 0.34');
+  });
+});
