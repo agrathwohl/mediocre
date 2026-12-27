@@ -235,14 +235,27 @@ export function buildDeterministicAssetPlan({
   const sec6Lower = String(companionCtx?.section6Text || '').toLowerCase();
   const genreText = `${companionCtx?.genre || ''} ${companionCtx?.classicalGenre || ''} ${companionCtx?.modernGenre || ''}`.toLowerCase();
 
-  // Heuristic: spoken/MC/narrator/kiosk/chant/multi-character -> TTS (safest, 0% bleed);
-  // continuous pitched melody -> Music when mode allows music and score isn't multi-character spoken.
+  // Heuristic: classify voices individually so polyphonic pitched choirs (SATB / divisi / avant-garde choir)
+  // NEVER get silenced by unpitched spoken TTS!
+  // - Spoken/MC/narrator/kiosk/clerk/shaman/crowd -> eleven_v4 TTS (muteMidi: true)
+  // - Explicit whispering voice in a choir -> subtle eleven_v4 whisper layer (muteMidi: false, keeps pitched notes!)
+  // - Pitched choral ensemble sections (>=2 choral voices) -> KEEP on chromatic 48kHz studio choir banks!
+  // - Single continuous pitched solo singer -> /v1/music dry a cappella (with auto-fallback to TTS)
   const vocalVoices = (parsedData?.voices || []).filter((v) => v.hasLyrics);
-  const spokenNameRe = /\b(mc|rap|narrat|spoken|hobo|kiosk|radio|pa|mob|crowd|toast|chant|whisper|declam)/i;
+  const spokenNameRe = /\b(mc|rap|narrat|spoken|speech|hobo|kiosk|radio|pa|mob|crowd|toast|chant|declam|clerk|official|shaman|conductor|announc)/i;
+  const whisperNameRe = /\bwhisper/i;
+  const choralNameRe = /\b(soprano|sopranos|alto|altos|tenor|tenors|bass|basses|basso|baritone|mezzo|choir|chorus|satb|cantor)\b/i;
+
+  const pitchedChoralVoices = vocalVoices.filter((v) => {
+    const nm = `${v.id || ''} ${v.name || ''}`;
+    return choralNameRe.test(nm) && !spokenNameRe.test(nm);
+  });
+  const isPolyphonicChoir = pitchedChoralVoices.length >= 2;
   const isMultiCharSpoken =
-    vocalVoices.length > 1 ||
-    vocalVoices.some((v) => spokenNameRe.test(`${v.id} ${v.name}`)) ||
-    /\b(mc\b|toasting|patois|spoken|narrator|kiosk|radio|self-checkout)\b/i.test(genreText);
+    !isPolyphonicChoir &&
+    (vocalVoices.length > 1 ||
+      vocalVoices.some((v) => spokenNameRe.test(`${v.id} ${v.name}`)) ||
+      /\b(mc\b|toasting|patois|spoken|narrator|kiosk|radio|self-checkout)\b/i.test(genreText));
 
   const pickDspMode = (title, text) => {
     const combo = `${title} ${text}`.toLowerCase();
@@ -279,11 +292,15 @@ export function buildDeterministicAssetPlan({
   // Decide vocal route:
   // - mode === 'music': always musicSession
   // - mode === 'tts': always ttsClips
-  // - mode === 'auto': ttsClips for multi-character/spoken/MC; musicSession for continuous pitched single-voice singing (with auto-fallback to tts!)
+  // - mode === 'auto':
+  //   * polyphonic choir (>=2 SATB/choral voices): preserve ALL pitched choral voices on chromatic 48kHz studio choir banks;
+  //     only emit TTS for explicit spoken roles (muteMidi: true) or explicit whisper roles (muteMidi: false, layered!)
+  //   * multi-character/spoken/MC: ttsClips (muteMidi: true)
+  //   * single continuous pitched singer: musicSession (with auto-fallback to tts)
   const useMusicRoute =
     allowMusic &&
     sections.length > 0 &&
-    (mode === 'music' || (mode !== 'tts' && !isMultiCharSpoken && sections.some((s) => s.durSec >= 4.0)));
+    (mode === 'music' || (mode !== 'tts' && !isMultiCharSpoken && !isPolyphonicChoir && sections.some((s) => s.durSec >= 4.0)));
 
   if (useMusicRoute) {
     const extraNames = [
@@ -331,7 +348,7 @@ export function buildDeterministicAssetPlan({
       }),
     };
   } else if (allowTts && (phrases.length > 0 || sections.length > 0)) {
-    const sourceItems =
+    const rawSourceItems =
       phrases.length > 0
         ? phrases
         : sections.map((s) => ({
@@ -345,13 +362,26 @@ export function buildDeterministicAssetPlan({
             isSpokenHint: true,
           }));
 
+    // In auto mode on a polyphonic choir, NEVER overwrite pitched SATB/choral sections with spoken TTS.
+    // Only keep explicit spoken roles (muteMidi: true) and explicit whisper solo roles (muteMidi: false, layered).
+    const sourceItems =
+      isPolyphonicChoir && mode === 'auto'
+        ? rawSourceItems.filter((it) => {
+            const vObj = parsedData?.voices?.[it.vi];
+            const nm = `${vObj?.id || ''} ${it.voiceName || vObj?.name || ''}`;
+            return spokenNameRe.test(nm) || whisperNameRe.test(nm);
+          })
+        : rawSourceItems;
+
     // Group nearby phrases PER VOICE (never merge two different characters into one clip!)
     const byVi = new Map();
     for (const it of sourceItems) {
       if (!byVi.has(it.vi)) byVi.set(it.vi, []);
       byVi.get(it.vi).push(it);
     }
-    const maxPerVoice = Math.max(8, Math.floor(32 / Math.max(byVi.size, 1)));
+    const maxPerVoice = isPolyphonicChoir && mode === 'auto'
+      ? 6
+      : Math.max(8, Math.floor(32 / Math.max(byVi.size, 1)));
     const grouped = [];
     for (const [, vItems] of byVi.entries()) {
       if (vItems.length <= maxPerVoice) {
@@ -371,8 +401,11 @@ export function buildDeterministicAssetPlan({
     grouped.sort((a, b) => a.t0 - b.t0);
 
     plan.ttsClips = grouped.map((g, idx) => {
+      const vObj = parsedData?.voices?.[g.vi];
+      const vIdent = `${vObj?.id || ''} ${g.voiceName || vObj?.name || ''}`;
+      const isWhisperLayer = isPolyphonicChoir && mode === 'auto' && whisperNameRe.test(vIdent) && !spokenNameRe.test(vIdent);
       const role = pickRole(g.voiceName, g.text);
-      const dspMode = pickDspMode(g.voiceName, g.text);
+      const dspMode = isWhisperLayer ? 'whisper' : pickDspMode(g.voiceName, g.text);
       const tag =
         dspMode === 'whisper'
           ? '[whispering, close to mic]'
@@ -385,6 +418,7 @@ export function buildDeterministicAssetPlan({
       return {
         slug: sanitizeSlug(`tts_${idx + 1}_b${g.bar || idx + 1}`, `tts_${idx + 1}`),
         vi: g.vi,
+        muteMidi: !isWhisperLayer,
         role,
         text: `${tag} ${g.text}`.trim(),
         stability: registry.roles?.[role]?.defaultStability ?? 0.40,
@@ -395,7 +429,7 @@ export function buildDeterministicAssetPlan({
             bar: g.bar || 1,
             rate: 1.0,
             pan: 0.0,
-            amp: dspMode === 'whisper' ? 0.88 : 1.0,
+            amp: isWhisperLayer ? 0.48 : dspMode === 'whisper' ? 0.88 : 1.0,
             dspMode,
             cutMode: 'oneshot',
           },
@@ -930,6 +964,7 @@ export async function generateElevenLabsAssets({
       vocalClips.push({
         slug: clip.slug,
         vi: clip.vi,
+        muteMidi: clip.muteMidi !== false,
         ch: finalCh,
         dur: finalMeta.durationSec || 1.0,
         onsets: finalMeta.onsetFrames || [0],
@@ -1015,10 +1050,14 @@ export async function generateElevenLabsAssets({
 
   saveCache();
 
-  // Compute owned voice indices (only voices that actually received valid WAV assets!)
+  // Compute owned voice indices (only voices with valid WAV assets that actually replace MIDI!)
   const ownedSet = new Set();
-  for (const s of vocalSections) ownedSet.add(s.vi);
-  for (const c of vocalClips) ownedSet.add(c.vi);
+  for (const s of vocalSections) {
+    if (s.muteMidi !== false) ownedSet.add(s.vi);
+  }
+  for (const c of vocalClips) {
+    if (c.muteMidi !== false) ownedSet.add(c.vi);
+  }
 
   const hasProducedAssets =
     vocalSections.length > 0 || vocalClips.length > 0 || Object.keys(foleyBanks).length > 0;
@@ -1050,8 +1089,9 @@ export async function generateElevenLabsAssets({
       )
       .join(', ');
     const revField = c.revPath ? `, revPath: "${scEscape(c.revPath)}"` : '';
+    const muteField = c.muteMidi === false ? ', muteMidi: false' : ', muteMidi: true';
     scLines.push(
-      `\t\t(slug: "${scEscape(c.slug)}", vi: ${c.vi}, ch: ${c.ch}, dur: ${c.dur}, onsets: [${(c.onsets || [0]).join(', ')}], path: "${scEscape(c.path)}"${revField}, triggers: [${trStr}]),`
+      `\t\t(slug: "${scEscape(c.slug)}", vi: ${c.vi}${muteField}, ch: ${c.ch}, dur: ${c.dur}, onsets: [${(c.onsets || [0]).join(', ')}], path: "${scEscape(c.path)}"${revField}, triggers: [${trStr}]),`
     );
   }
   scLines.push('\t],');

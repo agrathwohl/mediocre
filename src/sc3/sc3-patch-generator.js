@@ -883,7 +883,7 @@ Server.default.waitForBoot({
 		var mGate  = In.kr(masterGateBus).lag(0.003).clip(0.0, 1.0);
 		var ccVol  = In.kr(ccVolBus).lag(0.04).clip(0.0, 1.0);
 		var ccExp  = In.kr(ccExpBus).lag(0.035).clip(0.0, 1.0);
-		var ccPan  = In.kr(ccPanBus).lag(0.06).clip(-0.72, 0.72);
+		var ccPan  = In.kr(ccPanBus).lag(0.06).clip(-0.92, 0.92);
 		var ccRev  = In.kr(ccRevBus).lag(0.04).clip(0.0, 1.0);
 		var dMode  = In.kr(directModeBus).lag(0.02).clip(0, 1);
 		var dGain  = In.kr(directGainBus).lag(0.05);
@@ -1055,6 +1055,7 @@ ${globalFxDef}
 					var b = Buffer.read(s, c[\\path]);
 					p[\\elVocalSections].add((
 						slug: c[\\slug], vi: (c[\\vi] ? 0).asInteger.clip(0, nV - 1),
+						muteMidi: (c[\\muteMidi] ? true),
 						t0: c[\\t0].asFloat, dur: c[\\dur].asFloat, mode: (c[\\mode] ? \\dry).asSymbol,
 						rev: (c[\\rev] ? 0.25).asFloat, gain: (c[\\gain] ? 0.85).asFloat,
 						amp: (c[\\amp] ? 1.0).asFloat, buf: b
@@ -1069,6 +1070,7 @@ ${globalFxDef}
 					var rb = if(c[\\revPath].notNil and: { File.exists(c[\\revPath]) }) { Buffer.read(s, c[\\revPath]) } { nil };
 					p[\\elVocalClips].add((
 						slug: c[\\slug], vi: (c[\\vi] ? 0).asInteger.clip(0, nV - 1),
+						muteMidi: (c[\\muteMidi] ? true),
 						dur: (c[\\dur] ? 1.0).asFloat, onsets: c[\\onsets] ? [0],
 						buf: b, revBuf: rb, triggers: c[\\triggers] ? []
 					));
@@ -1079,9 +1081,9 @@ ${globalFxDef}
 			~sc3Assets[\\foleyTriggers].do { |tr| p[\\elFoleyTriggers].add(tr) };
 		};
 		s.sync;
-		// Only mark a voice as ElevenLabs-owned if at least one real non-empty buffer loaded!
-		p[\\elVocalSections].do { |c| if(c[\\buf].notNil and: { (c[\\buf].numFrames ? 0) > 0 }) { p[\\elOwnedVoices][c[\\vi]] = true } };
-		p[\\elVocalClips].do { |c| if(c[\\buf].notNil and: { (c[\\buf].numFrames ? 0) > 0 }) { p[\\elOwnedVoices][c[\\vi]] = true } };
+		// Only mute scored MIDI notes for voices with valid non-empty buffers AND muteMidi != false!
+		p[\\elVocalSections].do { |c| if((c[\\muteMidi] ? true) and: { c[\\buf].notNil } and: { (c[\\buf].numFrames ? 0) > 0 }) { p[\\elOwnedVoices][c[\\vi]] = true } };
+		p[\\elVocalClips].do { |c| if((c[\\muteMidi] ? true) and: { c[\\buf].notNil } and: { (c[\\buf].numFrames ? 0) > 0 }) { p[\\elOwnedVoices][c[\\vi]] = true } };
 		(">>> [MEDIOCRE EL-ASSETS] Armed % vocalSections, % vocalClips, % foleyTriggers.".format(
 			p[\\elVocalSections].size, p[\\elVocalClips].size, p[\\elFoleyTriggers].size
 		)).postln;
@@ -1284,7 +1286,7 @@ ${timeCueLines.join('\n')}
 		{ cnum == 71 } { p[\\ctrl][\\vCcRes][vi].set(val) }
 		{ cnum == 74 } { p[\\ctrl][\\vCcCut][vi].set(val) }
 		{ cnum == 91 } { p[\\ctrl][\\vCcRev][vi].set(val) }
-		{ cnum == 10 } { if(p[\\voiceIsSub][vi] < 0.5) { p[\\ctrl][\\vCcPan][vi].set(val.linlin(0.0, 1.0, -0.66, 0.66)) } };
+		{ cnum == 10 } { if(p[\\voiceIsSub][vi] < 0.5) { p[\\ctrl][\\vCcPan][vi].set(val.linlin(0.0, 1.0, -0.88, 0.88)) } };
 	};
 
 	p[\\triggerEvent] = { |vi, ev|
@@ -1391,8 +1393,9 @@ ${voiceDispatchBlocks.join('\n')}
 			var evs = p[\\eventsByVoice][vi];
 			var ccs = p[\\ccByVoice][vi];
 			var pbs = p[\\pbByVoice][vi];
-			var isElOwned = (p[\\elOwnedVoices].notNil and: { p[\\elOwnedVoices][vi] == true });
-			if(isElOwned.not and: { ccs.notNil } and: { ccs.size > 0 }) {
+			// ALWAYS run CC automation (CC10 spatial pan, CC11 swells, CC91 reverb, CC7 volume) on every voice strip,
+			// including ElevenLabs voices, so 360-degree azimuth panning and dub reverb sends stay alive!
+			if(ccs.notNil and: { ccs.size > 0 }) {
 				p[\\voiceRoutines].add(Routine({
 					var curT = tStart;
 					ccs.do { |cc|
