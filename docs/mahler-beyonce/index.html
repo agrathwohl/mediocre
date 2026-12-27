@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2307060b'/%3E%3Ctext x='16' y='23' text-anchor='middle' font-family='monospace' font-size='20' fill='%23ffd166'%3E%E2%9C%A6%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+  <title>Symphony of Emancipation (v2 Vocals) — Gustav Mahler × Beyoncé</title>
+  <style>
+    :root { --bg: #07060b; --fg: #f8f5ef; --muted: #a89fb5; --accent: #ffd166; --crimson: #d91e36; --magenta: #ff2a9d; --cyan: #72efdd; --panel: rgba(7, 6, 11, 0.88); --border: rgba(255, 255, 255, 0.14); }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); font-family: "JetBrains Mono", ui-monospace, monospace; user-select: none; }
+    #stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+    #curtain { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: radial-gradient(circle at center, rgba(155, 29, 54, 0.36) 0%, rgba(7, 6, 11, 0.94) 76%); backdrop-filter: blur(4px); z-index: 20; transition: opacity 0.65s ease, visibility 0.65s ease; }
+    #curtain.hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+    .card { max-width: 840px; width: 92%; padding: 34px 36px; background: rgba(7, 6, 11, 0.93); border: 1px solid rgba(255, 209, 102, 0.45); box-shadow: 0 24px 80px rgba(0, 0, 0, 0.88), 0 0 48px rgba(255, 42, 157, 0.14), 0 0 28px rgba(255, 209, 102, 0.12); text-align: center; }
+    .top-links { display: flex; justify-content: center; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+    .back-link { font-size: 11px; letter-spacing: 0.13em; text-transform: uppercase; color: var(--muted); text-decoration: none; }
+    .back-link:hover { color: var(--accent); }
+    .eyebrow { font-size: 11px; letter-spacing: 0.20em; text-transform: uppercase; color: var(--magenta); margin-bottom: 10px; }
+    h1 { font-size: clamp(20px, 3vw, 32px); font-weight: 700; color: #fff; margin-bottom: 8px; }
+    .composer-line { font-size: 12.5px; color: var(--accent); margin-bottom: 14px; }
+    .subtitle { font-size: 12px; color: var(--muted); line-height: 1.55; margin-bottom: 22px; }
+    .btn-primary { appearance: none; border: 1px solid var(--accent); background: rgba(255, 209, 102, 0.14); color: var(--accent); font: 700 14px inherit; letter-spacing: 0.14em; text-transform: uppercase; padding: 14px 32px; cursor: pointer; }
+    .btn-primary:hover:not(:disabled) { background: var(--accent); color: #07060b; box-shadow: 0 0 28px rgba(255, 209, 102, 0.52); }
+    .btn-primary:disabled { opacity: 0.45; cursor: wait; }
+    .jumps { margin-top: 18px; display: flex; flex-wrap: wrap; gap: 7px; justify-content: center; }
+    .jump-btn { appearance: none; border: 1px solid var(--border); background: rgba(255, 255, 255, 0.04); color: #f8f5ef; font: 500 11px inherit; padding: 6px 10px; cursor: pointer; }
+    .jump-btn:hover { border-color: var(--magenta); color: #ff85c8; background: rgba(255, 42, 157, 0.14); }
+    #load-status { margin-top: 16px; font-size: 11px; color: var(--muted); }
+    .keys-hint { margin-top: 12px; font-size: 11px; color: rgba(168, 159, 181, 0.8); }
+    #osd { position: fixed; top: 14px; left: 14px; z-index: 15; background: var(--panel); border: 1px solid var(--border); padding: 10px 14px; font-size: 11px; line-height: 1.55; color: #f8f5ef; backdrop-filter: blur(6px); pointer-events: none; }
+    #osd.hidden { display: none; }
+    #osd span { color: var(--accent); font-weight: 700; margin-right: 4px; }
+    #osd .osd-act { color: var(--cyan); margin-top: 4px; max-width: 380px; }
+    #hud { position: fixed; left: 0; right: 0; bottom: 0; z-index: 15; padding: 12px 18px 14px; background: linear-gradient(to top, rgba(7, 6, 11, 0.96), rgba(7, 6, 11, 0.65) 75%, transparent); opacity: 0; pointer-events: none; transition: opacity 0.35s ease; }
+    #hud.visible { opacity: 1; pointer-events: auto; }
+    #hud.idle, #hud.force-hide { opacity: 0; pointer-events: none; }
+    #scrubber { position: relative; height: 12px; cursor: pointer; display: flex; align-items: center; margin-bottom: 8px; }
+    .scrubber-track { position: relative; width: 100%; height: 4px; background: rgba(255, 255, 255, 0.16); overflow: hidden; }
+    #scrubber-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #ffd166, #d91e36, #ff2a9d, #72efdd); }
+    #scrubber-markers { position: absolute; inset: 0; pointer-events: none; }
+    #scrubber-markers .marker { position: absolute; top: 2px; bottom: 2px; width: 1px; background: rgba(255, 255, 255, 0.32); }
+    .controls-row { display: flex; align-items: center; gap: 8px; font-size: 12px; flex-wrap: wrap; }
+    .ctrl-btn { appearance: none; border: 1px solid var(--border); background: rgba(255, 255, 255, 0.06); color: var(--fg); font: 600 11px inherit; padding: 5px 9px; cursor: pointer; }
+    .ctrl-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .ctrl-btn.active { border-color: var(--accent); color: var(--accent); background: rgba(255, 209, 102, 0.14); }
+    #time-display { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    #act-label { flex: 1; min-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="osd" class="hidden"></div>
+  <div id="curtain">
+    <div class="card">
+      <div class="top-links">
+        <a class="back-link" href="../">← MEDIOCRE Gallery</a>
+        <a class="back-link" href="../showcase/">🎧 Audio Showcase</a>
+        <a class="back-link" href="../mahler-stott/">✦ Mahler × Stott</a>
+        <a class="back-link" href="../wag-snares-thaw-rite/">✦ Thaw-Rite</a>
+      </div>
+      <div class="eyebrow">Mediocre · 20-Ch SuperCollider · 48 Section-Reactive Vocal Stems · 8 Verbatim Ghostty GLSL Shaders</div>
+      <h1>Symphony of Emancipation (v2 Vocals)</h1>
+      <div class="composer-line">Gustav Mahler × Beyoncé (with John Zorn Chaos Interludes · 17:20 · Dm → Gm → Am)</div>
+      <div id="piece-subtitle" class="subtitle">Three-movement Afro-Futurist symphonic cathedral colliding with Lemonade/Renaissance empowerment hooks, beat-locked 16th/32nd &amp; reverse vocal buffer slicing, tritone/ring-mod Zorn breakdowns, nocturnal 60 BPM Adagio lament, and a literal 5-octave dissolving cathedral coda.</div>
+      <button id="btn-start" class="btn-primary" disabled>▶ Begin Performance</button>
+      <div id="jumps-container" class="jumps"></div>
+      <div id="load-status">Initializing WebGL2 engine…</div>
+      <div class="keys-hint">Space: Play/Pause · ←/→ ±5s · ↑/↓ ±20s · G: GLSL · Q: BG Quality · O: OSD · F: Fullscreen · H: Hide HUD</div>
+    </div>
+  </div>
+  <div id="hud">
+    <div id="scrubber"><div class="scrubber-track"><div id="scrubber-fill"></div></div><div id="scrubber-markers"></div></div>
+    <div class="controls-row">
+      <button id="btn-play" class="ctrl-btn">▶</button>
+      <span id="time-display">0:00 / 17:20</span>
+      <span id="act-label"></span>
+      <button id="btn-curtain" class="ctrl-btn">Menu</button>
+      <button id="btn-quality" class="ctrl-btn">BG: 50%</button>
+      <button id="btn-shaders" class="ctrl-btn active">GLSL: ON</button>
+      <button id="btn-osd" class="ctrl-btn">OSD</button>
+      <button id="btn-fs" class="ctrl-btn">⛶</button>
+    </div>
+  </div>
+  <script type="module" src="./player.js"></script>
+</body>
+</html>
