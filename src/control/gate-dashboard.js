@@ -587,6 +587,7 @@ export class GateDashboard {
   updateStreamingDecision(partial, context) {
     this._ensureScreen();
     const { iteration, maxIterations, lastQaResult, workHistory } = context;
+    this._updateHeader({
       genre: this.genre,
       iteration,
       maxIterations,

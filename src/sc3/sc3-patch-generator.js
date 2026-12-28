@@ -1715,9 +1715,15 @@ ${fxCustomResetLines ? `${fxCustomResetLines}\n` : ''}		p[\\ctrl][\\dynGain].set
 	};
 
 	p[\\stop] = {
-		if(p[\\playRoutine].notNil) { p[\\playRoutine].stop; p[\\playRoutine] = nil };
-		if(p[\\voiceRoutines].notNil) { p[\\voiceRoutines].do { |r| r.stop }; p[\\voiceRoutines] = nil };
-		if(p[\\clock].notNil) { p[\\clock].stop; p[\\clock] = nil };
+		if(p[\\playRoutine].notNil) {
+			if(p[\\playRoutine] !== thisThread) { try { p[\\playRoutine].stop } };
+			p[\\playRoutine] = nil;
+		};
+		if(p[\\voiceRoutines].notNil) {
+			p[\\voiceRoutines].do { |r| if(r.notNil and: { r !== thisThread }) { try { r.stop } } };
+			p[\\voiceRoutines] = nil;
+		};
+		if(p[\\clock].notNil) { try { p[\\clock].stop }; p[\\clock] = nil };
 		if(p[\\srcGrp].notNil) { p[\\srcGrp].freeAll };
 		if(p[\\ctrl].notNil and: { p[\\ctrl][\\dynGain].notNil }) { p[\\ctrl][\\dynGain].set(0.0) };
 		p[\\isPlaying] = false;

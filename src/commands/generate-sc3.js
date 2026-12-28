@@ -34,6 +34,22 @@ import {
 import { verifySc3RenderWavs, formatVerificationSummary } from '../sc3/wav-verifier.js';
 
 /**
+ * Emit a machine-readable stage event for the MEDIOCRE Studio UI (`MEDIOCRE_STUDIO_EVENTS=1`)
+ * and atomically persist `<stem>_studio_run.json` in `outDir`.
+ */
+async function updateStudioRunState(studioRunPath, state, stage, detail = {}) {
+  state.stage = stage;
+  state.updatedAt = new Date().toISOString();
+  state.stages.push({ stage, at: state.updatedAt, ...detail });
+  try {
+    await fs.promises.writeFile(studioRunPath, JSON.stringify(state, null, 2), 'utf-8');
+  } catch { /* non-fatal */ }
+  if (process.env.MEDIOCRE_STUDIO_EVENTS === '1') {
+    process.stdout.write(`[STUDIO_EVENT] ${JSON.stringify({ stem: state.stem, stage, at: state.updatedAt, ...detail })}\n`);
+  }
+}
+
+/**
  * Generate the SuperCollider `.scd` patch and executable `.sh` capture/playback script
  * for a single ABC composition using the `abc2midi-llm` compiled MIDI as source of truth.
  *
@@ -64,6 +80,22 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
   const defaultMode = options.mode === 'play' ? 'play' : 'silent';
 
   await fs.promises.mkdir(outDir, { recursive: true });
+  const studioRunPath = path.join(outDir, `${stem}_studio_run.json`);
+  const studioState = {
+    schemaVersion: 1,
+    stem,
+    title: stem,
+    abcPath: absAbc,
+    outDir,
+    startedAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    stage: 'starting',
+    artifacts: {},
+    counts: {},
+    verification: null,
+    stages: [],
+  };
+  await updateStudioRunState(studioRunPath, studioState, 'starting', { abcPath: absAbc });
 
   // 1. Compile / read exact MIDI output from the abc2midi-llm fork
   const targetMidiPath = path.join(outDir, `${stem}.mid`);
@@ -76,6 +108,19 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
     midiPath,
     seed: options.seed,
     reuseExisting: options.reuseExistingMidi !== false,
+  });
+
+  studioState.title = parsedData.title || stem;
+  studioState.artifacts.midiPath = parsedData.midiPath;
+  studioState.counts.voices = parsedData.numVoices;
+  studioState.counts.notes = parsedData.totalEvents;
+  studioState.counts.durationSec = Number(parsedData.durationSec.toFixed(2));
+  studioState.counts.directivesScanned = (parsedData.allDirectives || []).length;
+  await updateStudioRunState(studioRunPath, studioState, 'midi_compiled', {
+    usedFork: parsedData.usedFork,
+    voices: parsedData.numVoices,
+    notes: parsedData.totalEvents,
+    durationSec: studioState.counts.durationSec,
   });
 
   if (!parsedData.usedFork) {
@@ -103,6 +148,16 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
 
   // 4. Write compiled event/CC/pitchbend TSVs + metadata JSON
   const dataFiles = await writeSc3DataFiles(parsedData, outDir, stem);
+  studioState.artifacts.metaPath = dataFiles.metaPath;
+  studioState.counts.customVoices = (mixPlan.customVoiceDefs || []).length;
+  studioState.counts.customFx = (mixPlan.customFxChains || []).length;
+  studioState.counts.automationRamps = (mixPlan.automationRamps || []).length;
+  await updateStudioRunState(studioRunPath, studioState, 'sc3_planned', {
+    customVoices: studioState.counts.customVoices,
+    customFx: studioState.counts.customFx,
+    automationRamps: studioState.counts.automationRamps,
+    fxStyle: mixPlan.globalProfile?.fxStyle || null,
+  });
 
   // 4.5 Unified 3-endpoint ElevenLabs Studio Assets (default: auto — runs whenever API key is present & lyrics/foley exist; non-fatal fallback ladder!)
   const elMode = String(options.elevenLabsMode ?? process.env.SC3_ELEVENLABS ?? 'auto').toLowerCase();
@@ -195,6 +250,19 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
   await fs.promises.writeFile(scriptPath, scriptSource, 'utf-8');
   await fs.promises.chmod(scriptPath, 0o755);
 
+  studioState.artifacts.scdPath = scdPath;
+  studioState.artifacts.scriptPath = scriptPath;
+  studioState.artifacts.bespokeManifestPath = bespokeManifestPath;
+  studioState.artifacts.elevenLabsManifestPath = elevenLabsAssets?.manifestPath || null;
+  studioState.counts.elevenLabsMusicSections = elevenLabsAssets?.vocalSections?.length || 0;
+  studioState.counts.elevenLabsClips = elevenLabsAssets?.vocalClips?.length || 0;
+  await updateStudioRunState(studioRunPath, studioState, 'patch_generated', {
+    scdPath,
+    scriptPath,
+    bespokeManifestPath,
+    elevenLabsMusicSections: studioState.counts.elevenLabsMusicSections,
+  });
+
   console.log(`  🎛️  ${stem}`);
   console.log(`     MIDI source: ${path.basename(parsedData.midiPath)} (${parsedData.usedFork ? 'abc2midi-llm fork' : 'abc2midi'}, ${parsedData.numVoices} voices, ${parsedData.totalEvents} notes, ${parsedData.durationSec.toFixed(1)}s)`);
   console.log(`     SC3 Patch:   ${scdPath} (${parsedData.numChannels} JACK2 outputs, ${mixPlan.neededBanks.length} studio WAV banks, ${mixPlan.timeCues.length} Sec6 cue(s), ${rampsCount} ramp(s))`);
@@ -229,8 +297,18 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
       if (fs.existsSync(stWav)) {
         verification = verifySc3RenderWavs(stWav, mtWav);
         console.log('\n' + formatVerificationSummary(verification));
+        studioState.artifacts.stereoWavPath = stWav;
+        studioState.artifacts.multitrackWavPath = mtWav && fs.existsSync(mtWav) ? mtWav : null;
+        studioState.verification = verification;
       }
     }
+    await updateStudioRunState(studioRunPath, studioState, 'rendered', {
+      stereoWavPath: studioState.artifacts.stereoWavPath || null,
+      multitrackWavPath: studioState.artifacts.multitrackWavPath || null,
+      rmsDb: verification?.stereo?.rmsDb ?? null,
+      peakDb: verification?.stereo?.peakDb ?? null,
+      deadMinutes: verification?.stereo?.deadMinutes ?? null,
+    });
   }
 
   return {
@@ -238,6 +316,7 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
     midiPath: parsedData.midiPath,
     scdPath,
     bespokeManifestPath,
+    studioRunPath,
     scriptPath,
     dataFiles,
     parsedData,
