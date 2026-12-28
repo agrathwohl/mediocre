@@ -1,0 +1,6 @@
+ms-live-line { margin-bottom: 14px; overflow: hidden; }
+ms-live-line .line { position: relative; display: grid; grid-template-columns: 104px minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 10px 16px 12px; } ms-live-line canvas { width: 104px; height: 36px; }
+ms-live-line .what { min-width: 0; } ms-live-line .time { color: var(--soft); font-size: 14px; margin-left: 8px; } ms-live-line .says { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 22px; }
+ms-live-line .done { position: absolute; inset: auto 0 0; height: 3px; background: linear-gradient(90deg, var(--sound) calc(var(--p, 0) * 100%), transparent 0); transition: --p .3s; }
+ms-live-line .big { max-height: 150px; overflow: hidden; padding: 4px 16px 14px 136px; color: #c4cbe0; white-space: pre-wrap; max-width: 1100px; mask-image: linear-gradient(transparent, #000 40px); }
+@media (max-width: 700px) { ms-live-line .line { grid-template-columns: 52px minmax(0, 1fr); gap: 12px; padding-inline: 12px; } ms-live-line canvas { width: 52px; } ms-live-line .big { padding-left: 12px; } ms-live-line .line button { grid-column: 2; justify-self: start; } }

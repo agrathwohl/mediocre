@@ -17,12 +17,35 @@ export class LiveFeed {
     this.file = path.join(rootDir, 'logs', 'live.jsonl');
     this.who = who;
     this.calls = new Map();
+    this.took = {};
     const size = this.size();
+    this.learn(size);
     this.at = fresh ? size : Math.max(0, size - (4 << 20));
     this.read();
   }
 
   size() { try { return fs.statSync(this.file).size; } catch { return 0; } }
+
+  /** How long the calls of earlier runs took, by what they were for */
+  learn(size) {
+    if (!size) return;
+    const fd = fs.openSync(this.file, 'r');
+    const buf = Buffer.alloc(Math.min(size, 24 << 20));
+    try { fs.readSync(fd, buf, 0, buf.length, size - buf.length); } finally { fs.closeSync(fd); }
+    const open = new Map();
+    for (const line of buf.toString('utf-8').split('\n')) {
+      if (!/"k":"(begin|end)"/.test(line)) continue;
+      let e;
+      try { e = JSON.parse(line); } catch { continue; }
+      if (e.k === 'begin') open.set(e.c, e);
+      else if (open.has(e.c) && e.ok) this.time(open.get(e.c), e.t);
+    }
+  }
+
+  time(begin, end) { (this.took[begin.task.kind] ??= []).push((end - begin.t) / 1000); }
+
+  /** The middle of the last twenty, in seconds */
+  usual() { return Object.fromEntries(Object.entries(this.took).map(([k, l]) => { const s = l.slice(-20).sort((a, b) => a - b); return [k, Math.round(s[s.length >> 1])]; })); }
 
   /** The new events since the last look */
   read() {
@@ -44,7 +67,7 @@ export class LiveFeed {
       const call = this.calls.get(e.c);
       if (e.k === 'begin') { e.job = job; this.calls.set(e.c, { c: e.c, t: e.t, task: e.task, job, think: '', write: '' }); }
       else if (!call) continue;
-      else if (e.k === 'end') this.calls.delete(e.c);
+      else if (e.k === 'end') { if (e.ok) this.time(call, e.t); this.calls.delete(e.c); }
       else call[e.k] += e.s;
       events.push(e);
     }

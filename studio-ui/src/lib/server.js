@@ -4,10 +4,10 @@ export async function call(path, body) {
   try { r = await fetch(url, method === 'GET' ? {} : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); } catch { throw new Error('The Studio server does not answer. Is it still running in the terminal?'); }
   const data = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(data.error || `The server answered ${r.status}`), { code: data.code, data }); return data;
 }
-// The server's live news: 'state' when a file changes, 'gate' when a run stops or goes on, 'studio_event' for jobs
+// The server's live news: 'state' when a file changes, 'gate' when a run stops or goes on, 'studio_event' for jobs, 'live' for the words of the model as they come
 export function listen(run, on) {
   const es = new EventSource(`/api/events${run ? `?run=${encodeURIComponent(run)}` : ''}`);
-  for (const what of ['state', 'gate', 'studio_event']) es.addEventListener(what, (e) => on(what, JSON.parse(e.data)));
+  for (const what of ['state', 'gate', 'studio_event', 'live', 'wishes', 'pulse']) es.addEventListener(what, (e) => on(what, JSON.parse(e.data)));
   es.onerror = () => on('lost'); es.onopen = () => on('found'); return () => es.close();
 }
 export { fileUrl } from './studio.js';

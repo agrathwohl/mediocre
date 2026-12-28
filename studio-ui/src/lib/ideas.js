@@ -16,10 +16,10 @@ const PART = [
   ['More air', 'Take notes out here until it breathes.'], ['Bigger contrast', 'Make the difference between this part and the ones next to it much bigger.'], ['Give {a} more to do', '{a} is too plain here. Give it a real line of its own.'], ['Louder and softer', 'Use a much wider range between loud and soft here.'], ['Rougher', 'Make this part rougher and less polite.'], ['Simpler', 'Make this part simpler. One idea is enough.'], ['Cut {a}', 'Take {a} out of this part.'], ['A stronger ending', 'Give this part a stronger ending.'], ['A surprise', 'Put one thing in this part that nobody expects.'], ['More groove', 'Make the rhythm here swing and pull more.'],
 ];
 const SETS = { part: PART, movement: MOVE, sound: SOUND, review: CHANGE };
-// Three ideas. turn: another number gives another three; the same number always gives the same ones, so they do not jump while you read
+// Four ideas. turn: another number gives another four; the same number always gives the same ones, so they do not jump while you read
 export function deal(to, voices = [], turn = 0, seed = 0) {
   const drums = voices.filter((v) => v.clef === 'perc' || /drum|kit|perc/i.test(v.name || v.id)), play = voices.filter((v) => !drums.includes(v)), name = (v) => (v?.name || v?.id || '').replace(/\s*[(/].*$/, '');
   const fits = SETS[to].filter(([a, b]) => { const t = a + b; return (!/\{a\}/.test(t) || play.length) && (!/\{b\}/.test(t) || play.length > 1) && (!/\{d\}/.test(t) || drums.length) && (!/^No drums|^Drums alone/.test(a) || drums.length || to === 'movement'); });
-  const step = 7, n = fits.length, out = []; for (let i = 0; i < 3 && i < n; i++) { const k = (seed * 5 + turn * 3 + i), [short, long] = fits[(k * step) % n === undefined ? 0 : (k * (n % step ? step : step + 4)) % n], a = play[(seed + turn + i) % (play.length || 1)], b = play[(seed + turn + i + 1) % (play.length || 1)], put = (t) => t.replace(/\{a\}/g, name(a)).replace(/\{b\}/g, name(b)).replace(/\{d\}/g, name(drums[0])); out.push({ short: put(short), long: put(long) }); }
+  const step = 7, n = fits.length, out = []; for (let i = 0; i < 4 && i < n; i++) { const k = (seed * 5 + turn * 4 + i), [short, long] = fits[(k * step) % n === undefined ? 0 : (k * (n % step ? step : step + 4)) % n], a = play[(seed + turn + i) % (play.length || 1)], b = play[(seed + turn + i + 1) % (play.length || 1)], put = (t) => t.replace(/\{a\}/g, name(a)).replace(/\{b\}/g, name(b)).replace(/\{d\}/g, name(drums[0])); out.push({ short: put(short), long: put(long) }); }
   return out;
 }

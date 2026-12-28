@@ -1,9 +1,9 @@
 ---
-// The Studio. Plan: how far the run is, and all it writes besides the notes. Then step one, the score: open it, hear it, change bars, answer the composer. Step two, the sounds: what the patch makes, how it moves, and plugins from it.
+// The Studio. The piece: every movement and part as a block, what is written, what is being written now, and what you can still change. Then step one, the score: open it, hear it, change bars, answer the composer. Step two, the sounds: what the patch makes, how it moves, and plugins from it.
 // Between them, forks: two ideas from the same version, compared and joined. Step three, record: make recordings of the patch, hear them voice by voice, set the levels, and take the files.
 // Served by src/console/server.js.
 import '../styles/tokens.css'; import '../styles/base.css'; import '../styles/studio.css';
-import Studio from '../components/Studio.astro'; import ScoreMap from '../components/ScoreMap.astro'; import Notation from '../components/Notation.astro'; import BarEditor from '../components/BarEditor.astro'; import Transport from '../components/Transport.astro'; import Gate from '../components/Gate.astro'; import Ramps from '../components/Ramps.astro'; import Bench from '../components/Bench.astro'; import Recorder from '../components/Recorder.astro'; import Desk from '../components/Desk.astro'; import Brief from '../components/Brief.astro'; import Takes from '../components/Takes.astro'; import RunLine from '../components/RunLine.astro'; import Dossier from '../components/Dossier.astro';
+import Studio from '../components/Studio.astro'; import ScoreMap from '../components/ScoreMap.astro'; import Notation from '../components/Notation.astro'; import BarEditor from '../components/BarEditor.astro'; import Transport from '../components/Transport.astro'; import Gate from '../components/Gate.astro'; import Ramps from '../components/Ramps.astro'; import Bench from '../components/Bench.astro'; import Recorder from '../components/Recorder.astro'; import Desk from '../components/Desk.astro'; import Brief from '../components/Brief.astro'; import Takes from '../components/Takes.astro'; import Piece from '../components/Piece.astro'; import LiveLine from '../components/LiveLine.astro'; import RunLine from '../components/RunLine.astro'; import Dossier from '../components/Dossier.astro';
 ---
 <!doctype html>
 <html lang="en">
@@ -16,10 +16,11 @@ import Studio from '../components/Studio.astro'; import ScoreMap from '../compon
 <body>
   <ms-open>
     <header></header>
+    <LiveLine />
     <div class="news" role="status"></div>
     <main></main>
     <template data-new><Brief /></template>
-    <template data-plan><div class="plan"><RunLine /><Dossier /></div></template>
+    <template data-plan><div class="plan"><Piece /><details class="deep"><summary>Read the plan, and take the files</summary><div class="stack"><RunLine /><Dossier /></div></details></div></template>
     <template data-score><Studio><div class="desk"><div class="left"><ScoreMap /><Notation id="n1" as="sheet" /></div><BarEditor id="e1" /><div class="ask"></div></div><Transport /></Studio></template>
     <template data-forks><Studio><div class="desk forks"><Takes /></div><Transport /></Studio></template>
     <template data-sounds><Studio><div class="desk sounds"><Ramps all /><Bench /></div><Transport /></Studio></template>

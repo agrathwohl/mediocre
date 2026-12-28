@@ -177,7 +177,7 @@ export function startConsoleServer(options = {}) {
   // The words of the model as they come. The run in this process and the jobs of this Studio; without a run here, all that work in this folder
   const jobOf = (pid) => [...jobRunner.jobs.values()].find((j) => j.child?.pid === pid)?.id;
   const feed = new LiveFeed(rootDir, { fresh: runHere, who: (pid) => jobOf(pid) ?? (!runHere || pid === process.pid ? '' : null) });
-  const tellLive = () => { const events = feed.read(); if (events.length) broadcast('live', { now: Date.now(), events }); };
+  const tellLive = () => { const events = feed.read(); if (events.length) broadcast('live', { now: Date.now(), events, ...(events.some((e) => e.k === 'end') && { usual: feed.usual() }) }); };
   const liveTimer = setInterval(() => { if (clients.size) tellLive(); }, 200);
   const tellWishes = () => broadcast('wishes', wishes.list);
   wishes.on('change', tellWishes);
@@ -195,6 +195,7 @@ export function startConsoleServer(options = {}) {
       ...baseState,
       gateStatus: gateBridge.getStatus(),
       wishes: runHere ? wishes.list : null,   // null: no wishes can be made here
+      willMove: runHere ? Number(process.argv[process.argv.indexOf('--movements') + 1]) || 1 : null,   // how many movements were asked for, before there is a plan
       willSound: runHere && (process.argv.includes('--sc3') || features.sc3Output.enabled),
       tree,
       jobs: jobRunner.list(),
@@ -315,7 +316,7 @@ export function startConsoleServer(options = {}) {
         tellLive();   // the others get what is new, and this one all of it
         clients.add(client);
         sendSse(res, 'state', enrichState(buildConsoleState(rootDir, { watchDir, runId, runHere })));
-        sendSse(res, 'live', { now: Date.now(), open: feed.open() });
+        sendSse(res, 'live', { now: Date.now(), open: feed.open(), usual: feed.usual() });
         req.on('close', () => clients.delete(client));
         return;
       }

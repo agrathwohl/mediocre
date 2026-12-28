@@ -5,7 +5,7 @@ const HEAD = 34;
 define('ms-score-map', class extends El {
   start() {
     const s = this.studio, n = s.run.voices.length; this.view0 = [1, s.nBars]; this.h = Math.max(30, Math.min(44, 440 / n));
-    show(this, html`<div class="pad apart"><div><h3 class="title">${s.run.title}</h3><p class="small soft">${n} voices, ${s.nBars} bars. Drag to mark a part of it.</p></div>
+    show(this, html`<div class="pad apart"><div><h3 class="title">${s.run.title}</h3><p class="small soft">${n} voices, ${s.nBars} bars</p></div>
       <div class="row"><div class="join" role="group" aria-label="Zoom"><button class="b" data-do="whole" data-key="m-all">Whole</button><button class="b" data-do="near" data-key="m-near">Marked bars</button></div></div></div>
       <div class="map"><div class="names"></div><div class="field" tabindex="0" role="application" aria-label="Score map. Left and right move the mark, Shift with left and right makes it longer, up and down choose the voice, Enter plays it."><canvas></canvas><canvas class="top"></canvas></div></div><div class="pad under"></div>`);
     this.field = this.$('.field'); [this.c, this.t] = this.$$('canvas'); this.names(); this.under(); this.paint();
@@ -41,7 +41,7 @@ define('ms-score-map', class extends El {
   under() {
     const s = this.studio, sec = s.section(s.sel.from), said = s.run.directions.filter((d) => d.bar >= s.sel.from && d.bar <= s.sel.to && s.marked.includes(d.voice));
     show(this.$('.under'), html`<div class="apart"><p><b>You marked ${s.words()}</b>${sec ? html` <span class="soft">in ${sec.name.replace(/^[A-Z][\d-]*[A-Z]?:\s*/, '')}</span>` : ''}</p><div class="row"><button class="b hear" data-do="play" data-key="m-play" aria-pressed="${String(!!s.playing)}">${s.playing ? I.stop : I.play} ${s.playing ? 'Stop' : 'Hear it'}</button>${s.sel.voices ? html`<button class="b" data-do="alone" data-key="m-alone">${I.play} Hear only ${s.sel.voices.length === 1 ? s.run.voices[s.sel.voices[0]].id : 'these'}</button>` : ''}</div></div>
-    <div class="said small">${said.length ? html`<p class="soft">What the score asks for here</p><ul>${said.slice(0, 4).map((d) => html`<li><i class="lane-dot" style="--c:${hue(d.voice, s.run.voices.length)}"></i> <b>${s.run.voices[d.voice].id}, bar ${d.bar}:</b> ${d.text}</li>`)}</ul>${said.length > 4 ? html`<p class="soft">and ${said.length - 4} more. Mark fewer bars to read them all.</p>` : ''}` : html`<p class="soft">The score has no playing words for this part.</p>`}</div>`);
+    <div class="said small">${said.length ? html`<p class="soft">What the score asks for here</p><ul>${said.slice(0, 4).map((d) => html`<li><i class="lane-dot" style="--c:${hue(d.voice, s.run.voices.length)}"></i> <b>${s.run.voices[d.voice].id}, bar ${d.bar}:</b> ${d.text}</li>`)}</ul>${said.length > 4 ? html`<p class="soft">and ${said.length - 4} more. Mark fewer bars to read them all.</p>` : ''}` : ''}</div>`);
   }
   keepInView() { const { from, to } = this.studio.sel; if (from < this.view0[0] || to > this.view0[1]) this.zoom(this.view0[0] === 1 && this.view0[1] === this.studio.nBars ? null : [from, to]); }
   zoom(v) { this.view0 = v ? [Math.max(1, v[0] - 1), Math.min(this.studio.nBars, Math.max(v[1] + 1, v[0] + 3))] : [1, this.studio.nBars]; this.paint(); }
