@@ -293,7 +293,9 @@ Routine({
 
 	OSCdef(\\\\mcQuit, {
 		">>> [MC-RUNNER] OSC /patch/quit — shutting down cleanly...".postln;
-		Routine({ try { ~patch[\\\\free].value }; 0.3.wait; Server.default.quit; 0.8.wait; 0.exit; }).play(AppClock);
+		try { ~patch[\\\\free].value };
+		AppClock.sched(0.3, { try { Server.default.quit }; nil });
+		AppClock.sched(1.1, { 0.exit; nil });
 	}, '/patch/quit');
 
 	(">>> [MC-RUNNER] READY langPort=" ++ NetAddr.langPort ++ " srvPort=" ++ Server.default.addr.port ++ " client=$CLIENT").postln;

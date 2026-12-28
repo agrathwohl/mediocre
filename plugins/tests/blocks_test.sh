@@ -47,6 +47,11 @@ t.(\Trig, ak, sm, { |r, v, k, x, g| [Trig.perform(r, g.(), k.(0.001, 0.02)), Tri
 t.(\TDelay, ak, sm, { |r, v, k, x, g| TDelay.perform(r, g.(), k.(0.001, 0.02)) });
 t.(\Latch, ak, sm, { |r, v, k, x, g| [Latch.perform(r, x.(), g.()), Latch.perform(r, SinOsc.perform(r, 5), SinOsc.kr(23))] });
 t.(\Gate, ak, sm, { |r, v, k, x, g| [Gate.perform(r, x.(), g.()), Gate.perform(r, SinOsc.perform(r, 5), SinOsc.kr(23))] });
+t.(\LocalK, kr, st, { |r| var p = LocalIn.kr(2, [0.3, -0.2]), n = SinOsc.kr([1.3, 0.7], 0, 0.2) + (p * 0.7) + (p.reverse > 0.1 * 0.1); LocalOut.kr(n); n });
+t.(\PlayBuf, a, all, { |r, v| PlayBuf.ar(2, 1, v.(0.5, 1.6), startPos: 90, loop: 1) });
+t.(\PlayBufBack, a, all, { |r, v| PlayBuf.ar(2, 1, v.(-1.2, 0.9), Impulse.kr(3), 2000) });
+t.(\PlayBufTrig, a, all, { |r, v| PlayBuf.ar(2, 1, v.(0.5, 1.6), Impulse.ar(7), 500) });
+t.(\XFade2K, kr, sm, { |r, v, k, x| XFade2.kr(x.(), SinOsc.kr(9, 0, 0.3), k.(-1, 1), k.(0.4, 1)) }); t.(\LinXFade2K, kr, sm, { |r, v, k, x| LinXFade2.kr(x.(), SinOsc.kr(9, 0, 0.3), k.(-1, 1), k.(0.4, 1)) }); t.(\SelectXK, kr, sm, { |r, v, k| [SelectX.kr(k.(0, 2), [0.3, SinOsc.kr(9), 0.1]), LinSelectX.kr(k.(0, 2), [0.3, SinOsc.kr(9), 0.1])] });
 t.(\Schmidt, ak, sm, { |r, v, k, x, g| Schmidt.perform(r, g.(), k.(-0.4, 0), k.(0.1, 0.4)) });
 t.(\PulseCount, ak, st, { |r, v, k, x, g| [PulseCount.perform(r, g.(), SinOsc.perform(r, 3)), PulseCount.perform(r, g.(), 0)] }); t.(\PulseDivider, ak, st, { |r, v, k, x, g| PulseDivider.perform(r, g.(), 3, 1) });
 t.(\SetResetFF, ak, st, { |r, v, k, x, g| SetResetFF.perform(r, g.(), SinOsc.perform(r, 11)) }); t.(\ToggleFF, ak, st, { |r, v, k, x, g| ToggleFF.perform(r, g.()) }); t.(\Stepper, ak, st, { |r, v, k, x, g| Stepper.perform(r, g.(), SinOsc.perform(r, 1), 2, 9, 3, 4) });
@@ -99,9 +104,10 @@ std::map<std::string, std::string> worst; std::map<std::string, double> level; s
 template <class S> void check(const char* name) {
     std::ifstream f(root + "/defs/" + name + ".scsyndef", std::ios::binary); std::string d((std::istreambuf_iterator<char>(f)), {});
     std::string key(name); key = key.substr(0, key.find('_'));
+    std::vector<float> wav(2 * 9000); for (int i = 0; i < 18000; ++i) wav[(size_t)i] = .4f * (float)std::sin(i * (i % 2 ? .031 : .043)); const rt::Buf bufs[2] = {{}, {wav.data(), 9000, 2, 44100}};
     for (double sr : {44100.0, 48000.0, 96000.0}) {
-        ScEngine e(sr, 1234); e.addDef(d.data(), (int)d.size()); e.newGroup(0, 10, 0); e.synth(0, name, 1000, 10, {});
-        std::vector<float> kb(4096), ab(64 * 64); std::vector<char> kt(4096), at(64); rt::Host h{}; auto s = std::make_unique<S>(); s->init(sr, 1234, nullptr, h);
+        ScEngine e(sr, 1234); e.setSample(1, wav.data(), 9000, 2, 44100); e.addDef(d.data(), (int)d.size()); { float q[64], *o[2] = {q, q}; e.run(o, 2); } e.newGroup(64, 10, 0); e.synth(64, name, 1000, 10, {});   // not in the server's first block: LocalIn.kr ignores its default values there
+        std::vector<float> kb(4096), ab(64 * 64); std::vector<char> kt(4096), at(64); rt::Host h{}; h.bufs = bufs; h.nbufs = 2; auto s = std::make_unique<S>(); s->init(sr, 1234, nullptr, h);
         double dd = 0, xx = 0; for (int b = 0; b < (int)(1.2 * sr / 64); ++b) { float l[64], r[64], L[64] = {}, R[64] = {}, *o[2] = {l, r}; e.run(o, 2); s->process(h, L, R, 64);
             for (int i = 0; i < 64; ++i) { dd += double(l[i] - L[i]) * (l[i] - L[i]) + double(r[i] - R[i]) * (r[i] - R[i]); xx += double(l[i]) * l[i] + double(r[i]) * r[i]; } }
         double q = xx > 0 && std::isfinite(xx) ? std::isfinite(dd) ? 10 * std::log10(dd / xx + 1e-20) : 999 : 998;

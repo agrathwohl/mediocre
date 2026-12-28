@@ -218,11 +218,12 @@ template <int C> inline void cubic(const Buf& b, double p, bool loop, float* con
     if (k == 0 || k >= F - 2) { if (loop) { if (a < 0) a += F; if (c >= F) c -= F; if (d >= F) d -= F; } else { if (a < 0) a = 0; if (c >= F) c = F - 1; if (d >= F) d = F - 1; } }
     int ch = b.channels; const float *A = b.data + a * ch, *B = b.data + k * ch, *G = b.data + c * ch, *D = b.data + d * ch;
     for (int j = 0; j < C; ++j) o[j][i] = j < ch ? hermite(x, A[j], B[j], G[j], D[j]) : 0.f; }
-template <int C> struct Player { double p; float pt; void ctor(float start, float* const* o) { p = start; pt = 0; for (int j = 0; j < C; ++j) o[j][0] = 0; }
-    void next(Ctx& x, float bn, float rate, float trig, float start, float loop, int act, float* const* o) { Buf b = x.buf(bn); bool lp = (int)loop != 0;
+// speed and trigger: one value, or audio
+template <int C> struct Player { static float at(const float* v, int i) { return v[i]; } static float at(float v, int) { return v; } double p; float pt; void ctor(float start, float* const* o) { p = start; pt = 0; for (int j = 0; j < C; ++j) o[j][0] = 0; }
+    template <class R, class T> void next(Ctx& x, float bn, R rate, T trig, float start, float loop, int act, float* const* o) {  Buf b = x.buf(bn); bool lp = (int)loop != 0;
         if (!b.data) { for (int j = 0; j < C; ++j) memset(o[j], 0, sizeof(float) * N); return; }
-        if (trig > 0 && pt <= 0) p = start; pt = trig; double hi = lp ? b.frames : b.frames - 1, q = p; bool end = false;
-        for (int i = 0; i < N; ++i) { if (!lp && (q >= hi || q < 0)) end = true; q = lim(q, hi, lp); cubic<C>(b, q, lp, o, i); q += rate; }
+        double hi = lp ? b.frames : b.frames - 1, q = p; bool end = false;
+        for (int i = 0; i < N; ++i) { const float t = at(trig, i); if (t > 0 && pt <= 0) { q = start; end = false; } pt = t; if (!lp && (q >= hi || q < 0)) end = true; q = lim(q, hi, lp); cubic<C>(b, q, lp, o, i); q += at(rate, i); }
         p = q; if (end) x.act(act); } };
 template <int C> inline void linear(const Buf& b, double p, bool loop, float* const* o, int i) {
     int k = (int)p, c = k + 1; if (k > b.frames - 2) c = loop ? c - b.frames : k; float x = (float)(p - k);

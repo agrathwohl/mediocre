@@ -757,14 +757,16 @@ async function writeSegment(opts) {
   const { label, messages, header, before, segNum, segName, withHeader, expectBars = null, maxBars = null } = opts;
 
   const run = async (msgs) => {
-    let out = cleanAbcNotation(await callSegmentModel({ ...opts, messages: msgs }));
+    let out = cleanAbcNotation(await callSegmentModel({ ...opts, messages: msgs }))
+      .replace(/\r?\n[ \t]*\r?\n+/g, '\n')
+      .trim();
     if (!withHeader) {
       const at = out.search(/^% SEGMENT \d+:/m);
-      if (at > 0) out = out.slice(at);
-      return { header, text: out };
+      if (at > 0) out = out.slice(at).trim();
+      return { header: String(header || '').trimEnd(), text: out };
     }
     const split = splitSegments(out);
-    return { header: split.header, text: split.segments.map((s) => s.text).join('\n') };
+    return { header: split.header.trimEnd(), text: split.segments.map((s) => s.text.trim()).join('\n') };
   };
 
   const inspect = async (result) => {
@@ -784,12 +786,18 @@ async function writeSegment(opts) {
     return { counts, barProblems, otherProblems, crashed: isAbcCrash(now.issues) && !isAbcCrash(known.issues) };
   };
 
+  const scoreFound = (f) => (f.crashed ? 10000 : 0) + f.barProblems.length * 100 + f.otherProblems.length;
+
   let result = await run(messages);
   let found = await inspect(result);
-  const problems = [...found.barProblems, ...found.otherProblems];
-  if (problems.length > 0) {
+  let bestResult = result;
+  let bestFound = found;
+  const maxCorrections = 2;
+  for (let attempt = 1; attempt <= maxCorrections; attempt++) {
+    const problems = [...found.barProblems, ...found.otherProblems];
+    if (problems.length === 0) break;
     const startLine = joinSegments(result.header, before).split('\n').length + 1;
-    console.warn(`⚠️ ${label}: ${problems.length} problem(s) — one correction call:\n${problems.map((p) => `   - ${p}`).join('\n')}`);
+    console.warn(`⚠️ ${label}: ${problems.length} problem(s) — correction call ${attempt}/${maxCorrections}:\n${problems.map((p) => `   - ${p}`).join('\n')}`);
     const fix = `## YOUR OUTPUT FOR THIS SEGMENT HAD PROBLEMS
 Line numbers count from the top of the score; this segment starts at line ${startLine}.
 ${problems.map((p) => `- ${p}`).join('\n')}
@@ -798,10 +806,17 @@ Your output was:
 \`\`\`
 ${withHeader ? joinSegments(result.header, [{ text: result.text }]) : result.text}
 \`\`\`
-Output the corrected segment ${segNum} in full, in the same format.`;
+Output the corrected segment ${segNum} in full, in the same format. Do NOT drop bars in any voice.`;
     result = await run([{ role: 'user', content: [...messages[0].content, { type: 'text', text: fix }] }]);
     found = await inspect(result);
+    if (scoreFound(found) <= scoreFound(bestFound)) {
+      bestResult = result;
+      bestFound = found;
+    }
+    if (found.barProblems.length === 0 && !found.crashed && found.otherProblems.length === 0) break;
   }
+  result = bestResult;
+  found = bestFound;
   if (found.crashed) throw new Error(`abc2midi crashed (SIGSEGV/SIGABRT) on segment ${segNum} "${segName}"`);
   if (found.barProblems.length > 0) throw new Error(`Segment ${segNum} "${segName}": ${found.barProblems.join(' ')}`);
   for (const p of found.otherProblems) console.warn(`   ⚠️ segment ${segNum} still has: ${p}`);

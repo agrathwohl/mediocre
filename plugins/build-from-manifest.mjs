@@ -339,7 +339,6 @@ export function prepareExportFromManifestEntry({ manifest, entry, kind, samplesR
       set: {
         [defName]: {
           bus: 16,
-          sidechainBus: 16,
           amtBus: 'amtBus',
           paramABus: 'paramABus',
           paramBBus: 'paramBBus',

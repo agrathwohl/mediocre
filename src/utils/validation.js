@@ -181,7 +181,7 @@ export function cleanAbcNotation(abcNotation) {
       return `%%MIDI drum ${pattern} ${programs.join(' ')} ${velocities.join(' ')}`;
     }
     return line;
-  }).join('\n');
+  }).filter(line => line.trim().length > 0).join('\n');
 
   return naturalizeMixedChords(cleanedText) + "\n";
 }

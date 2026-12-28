@@ -38,7 +38,11 @@ export function splitSegments(abc) {
 }
 
 export function joinSegments(header, segments) {
-  return [header, ...segments.map((s) => s.text)].filter(Boolean).join('\n');
+  return [header, ...segments.map((s) => s.text)]
+    .map((part) => String(part || '').trim())
+    .filter(Boolean)
+    .join('\n')
+    .replace(/\r?\n[ \t]*\r?\n+/g, '\n');
 }
 
 // One user message as text blocks: a stable lead, the score one block per segment, then the request.
