@@ -56,7 +56,7 @@ Your handler adds what the parts cannot know: `file` for `/api/score/edit-bar`, 
 
 ## Plugins in the browser
 
-`plugins/wasm/build.sh EXPORT_DIR OUT.wasm` compiles one plugin from the same `Engine.h` and `bound.h` as the VST3 and CLAP. Put `plugin.wasm`, `plugin.json` and `face.json` in one folder (samples too, if it has any) and name that folder in `demo.json` under `bench.folders`.
+`plugins/wasm/build.sh EXPORT_DIR OUT.wasm` compiles one plugin from the same `Engine.h` and `bound.h` as the VST3 and CLAP. On Ubuntu it needs three packages, named at the top of the script. With Nix it needs nothing installed: it fetches a ready-made compiler from `<nixpkgs>` the first time (226 MB; tested with nixos-25.11). Put `plugin.wasm`, `plugin.json` and `face.json` in one folder (samples too, if it has any) and name that folder in `demo.json` under `bench.folders`.
 
 ## Limits
 

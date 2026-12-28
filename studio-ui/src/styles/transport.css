@@ -1,3 +1,5 @@
-ms-transport { position: sticky; bottom: 10px; z-index: 5; border-color: var(--line-strong); box-shadow: 0 8px 28px #000a; }
-ms-transport .pad { padding-block: 10px; }
-@media (max-width: 600px) { ms-transport .small > span { display: none; } ms-transport .where { font-size: 14px; } }
+/* The bar stays in view. What scrolls under it fades out, and a part you jump to or tab into stops above it. */
+ms-transport { position: sticky; bottom: 0; z-index: 5; padding: 34px 0 10px; margin-top: -34px; background: linear-gradient(transparent, var(--ground) 34px); border: 0; border-radius: 0; pointer-events: none; }
+ms-transport .pad { padding-block: 10px; pointer-events: auto; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 10px; }
+html:has(ms-transport) { scroll-padding-bottom: 100px; }
+@media (max-width: 600px) { ms-transport .small > span { display: none; } ms-transport .where { font-size: 14px; } html:has(ms-transport) { scroll-padding-bottom: 130px; } }

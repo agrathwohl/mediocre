@@ -11,6 +11,9 @@ float io[6][kMax];   // in left, in right, side left, side right, out left, out 
 // A page has nowhere to throw to: running out of memory stops the plugin.
 extern "C" void* __cxa_allocate_exception(size_t) { __builtin_trap(); }
 extern "C" void __cxa_throw(void*, void*, void*) { __builtin_trap(); }
+// Newer libc++ versions call this one on a failed check and do not always bring it along
+extern "C" [[noreturn, gnu::weak]] void stopOnFailedCheck(const char*, ...) __asm__("_ZNSt3__122__libcpp_verbose_abortEPKcz");
+void stopOnFailedCheck(const char*, ...) { __builtin_trap(); }
 #define OUT(name) extern "C" __attribute__((export_name(#name)))
 
 OUT(zones) int zones() { return (int)bound::zones.size(); }
