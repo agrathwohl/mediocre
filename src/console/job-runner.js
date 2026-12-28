@@ -124,6 +124,17 @@ export class StudioJobRunner {
     });
   }
 
+  /** Has the composer change a fork, a copy of `from`, to fit one idea */
+  runFork({ node, score, from, idea, work, provider = '--claude-code' }) {
+    return this._spawnJob({
+      kind: 'fork',
+      about: { node: node.id, parent: node.parentId },
+      label: `Fork · ${node.label}`,
+      cmd: process.execPath,
+      args: [fileURLToPath(new URL('./fork-job.js', import.meta.url)), provider, score, '--from', from, '--idea', idea, '--work', work],
+    });
+  }
+
   /** The script beside a patch, as `/api/jobs/capture` names it. It records into a folder of its own, so an earlier recording is never replaced. */
   runSc3CaptureScript({ scriptRelPath, mode = 'silent', stereoOnly = false, startSec = null, endSec = null }) {
     const patch = resolveSafeWorkspaceFile(this.rootDir, String(scriptRelPath || '').replace(/_sc3\.sh$/, '.scd'));

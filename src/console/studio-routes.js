@@ -20,7 +20,8 @@
  */
 import fs from 'fs';
 import path from 'path';
-import { buildStudioRun, versionBefore } from './studio-run.js';
+import { buildStudioRun, movementStem, versionBefore } from './studio-run.js';
+import { createForkNode, dropFork, forkFolder, loadOrHydrateTree } from './branch-store.js';
 import { editBarsInFile } from './edit-bars.js';
 import { editRampsInRun } from './ramp-edit.js';
 import { readShelf } from './plugin-shelf.js';
@@ -43,7 +44,7 @@ const headName = (name) => `attachment; filename="${name.replace(/[^\x20-\x7e]|[
 const idsOf = (stem) => (fs.existsSync(`${stem}_sc3_meta.json`) ? JSON.parse(fs.readFileSync(`${stem}_sc3_meta.json`, 'utf-8')).voices.map((v) => String(v.abcV || v.id).replace(/[^\w-]+/g, '_')) : []);
 
 /** Answers one request. Gives false when the path is not one of these. */
-export async function studioRoutes({ req, res, url, rootDir, find, body, reply, mimeOf, jobs }) {
+export async function studioRoutes({ req, res, url, rootDir, find, body, reply, mimeOf, jobs, runOf }) {
   const at = `${req.method} ${url.pathname}`;
   const rel = (abs) => path.relative(rootDir, abs).split(path.sep).join('/');
   const web = (abs) => '/files/' + rel(abs).split('/').map(encodeURIComponent).join('/');
@@ -64,7 +65,8 @@ export async function studioRoutes({ req, res, url, rootDir, find, body, reply, 
     const hasScore = fs.existsSync(abs);
     if (!hasScore && !fs.existsSync(`${stem}_sc3_meta.json`)) throw refuse(404, 'NO_NOTES', 'The notes of this patch are not next to it (the _sc3_meta.json and _sc3_events.tsv files)');
     const run = await buildStudioRun({ stem, abc: hasScore ? abs : undefined, asPatch });
-    const before = versionBefore(abs);
+    const other = url.searchParams.get('before');   // the version to compare with, when it is not the one before this
+    const before = other ? file(other, '.abc', 'The other version') : versionBefore(abs);
     if (before) run.abcBefore = fs.readFileSync(before, 'utf-8');
     const own = (ending) => (fs.existsSync(stem + ending) ? rel(stem + ending) : undefined);
     // Notes older than the score: the patch still plays what the score was before
@@ -131,6 +133,26 @@ export async function studioRoutes({ req, res, url, rootDir, find, body, reply, 
     keepCopies(abs, ...(next.manifest ? [listAbs] : []));
     writeWhole({ [abs]: next.patch, ...(next.manifest && { [listAbs]: next.manifest }) });
     reply(200, { ok: true, trims: next.trims });
+  } else if (at === 'POST /api/forks') {
+    // A fork: a copy of one version, that the composer then changes to fit an idea. Without an idea it is a copy for you to change
+    const b = await body();
+    const { sel, baseState } = runOf(b.run);
+    const idea = String(b.idea || '').trim();
+    const from = loadOrHydrateTree(rootDir, sel.dir, sel.filename, baseState).nodes.find((n) => n.id === b.parent)?.files?.abc;
+    const start = from && file(from, '.abc', 'The version to start from');
+    if (!start) throw refuse(404, 'NO_START', 'The version to start from is not there any more');
+    if (idea && !fs.readdirSync(sel.dir).some((f) => f.endsWith('_description.json') && f.startsWith(movementStem(path.basename(start, '.abc')).replace(/-\d+$/, '')))) throw refuse(409, 'NOT_READY', 'The composer cannot change this movement yet. It needs the text about the score, which is written when the movement is finished. You can make a copy and change it yourself');
+    let made;
+    try { made = createForkNode(rootDir, sel.dir, sel.filename, { parentId: b.parent, label: idea ? idea.split(/\s+/).slice(0, 6).join(' ').slice(0, 40) : 'My own changes', directive: idea || 'A copy to change by hand', runState: baseState }); } catch (e) { throw e.code === 'MAX_FORKS_REACHED' ? refuse(409, e.code, 'There are two forks here already. Join them or let one go first') : e; }
+    const { node } = made;
+    const job = idea ? jobs.runFork({ node, score: file(node.files.abc, '.abc', 'The fork'), from: start, idea, work: forkFolder(sel.dir, node.id) }) : null;
+    reply(200, { ok: true, node, job });
+  } else if (at === 'POST /api/forks/drop') {
+    const b = await body();
+    const { sel, baseState } = runOf(b.run);
+    const job = jobs.list().find((j) => j.kind === 'fork' && j.about.node === b.node && j.status === 'running');
+    if (job) jobs.cancel(job.id);
+    reply(200, { ok: true, copies: dropFork(rootDir, sel.dir, sel.filename, { nodeId: b.node, runState: baseState }).copies });
   } else if (at === 'GET /api/file' && url.searchParams.get('download')) {
     const abs = file(url.searchParams.get('path'), '', 'The file');
     sendFile(res, abs, { mime: mimeOf(abs), download: true });

@@ -190,7 +190,7 @@ export function startConsoleServer(options = {}) {
   };
 
   // Changes with every file, and once a minute without any: 'working' can also end in silence
-  const signature = () => `${computeWorkspaceSignature(rootDir, watchDir)}|${Math.floor(Date.now() / 60_000)}`;
+  const signature = () => `${computeWorkspaceSignature(rootDir, watchDir)}|${Math.floor(Date.now() / 60_000)}|${jobRunner.list().filter((j) => j.kind === 'fork' && j.status !== 'running').length}`;   // the end of a fork is written in a folder that is not watched
   let prevTraceSize = 0;
   let prevTickAt = Date.now();
   try { prevTraceSize = fs.statSync(path.join(rootDir, 'logs', 'trace.log')).size; } catch { prevTraceSize = 0; }
@@ -252,7 +252,7 @@ export function startConsoleServer(options = {}) {
       }
 
       const mimeOf = (f) => MIME_TYPES[path.extname(f).toLowerCase()] || 'application/octet-stream';
-      if (await studioRoutes({ req, res, url: reqUrl, rootDir, find: resolveSafeWorkspaceFile, body: () => readJsonBody(req), reply: (status, obj) => sendJson(res, status, obj), mimeOf, jobs: jobRunner })) return;
+      if (await studioRoutes({ req, res, url: reqUrl, rootDir, find: resolveSafeWorkspaceFile, body: () => readJsonBody(req), reply: (status, obj) => sendJson(res, status, obj), mimeOf, jobs: jobRunner, runOf: resolveRunContext })) return;
 
       // ── Vendor Local Bundles (Zero CDN!) ──
       if (pathname === '/vendor/abcjs-basic-min.js') {
@@ -499,6 +499,7 @@ export function startConsoleServer(options = {}) {
       if (pathname === '/api/tree/fork' && method === 'POST') {
         const body = await readJsonBody(req);
         const { sel, baseState } = resolveRunContext(body.runId);
+        if (body.sourceAbcRel && !resolveSafeWorkspaceFile(rootDir, body.sourceAbcRel)) { sendJson(res, 404, { error: 'The score was not found in this folder', code: 'NO_FILE' }); return; }
         try {
           const result = createForkNode(rootDir, sel.dir, sel.filename, {
             parentId: body.parentId,

@@ -19,3 +19,6 @@ ms-gate .plan ol { display: grid; gap: 18px; } ms-gate .plan li { display: grid;
 .desk.record ms-desk .levels .trial { margin: 0; } ms-desk[data-fixed] .strips { opacity: .35; pointer-events: none; }
 /* Plan */
 ms-open .plan { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding-bottom: 40px; } ms-open .ask-me { display: inline-flex; align-items: center; gap: 8px; } ms-run-line .call { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+/* Forks */
+.desk.forks { grid-template-columns: minmax(0, 1fr); } .desk.forks .kid > :nth-child(2) { flex: 1; min-width: 0; } .desk.forks .kid .b { white-space: nowrap; }
+@media (max-width: 560px) { .desk.forks .kid { flex-wrap: wrap; } .desk.forks .kid > :nth-child(2) { flex-basis: 70%; } }

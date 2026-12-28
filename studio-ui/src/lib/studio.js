@@ -145,7 +145,7 @@ export class Studio extends EventTarget {
 
   // versions side by side
   addVersion(name, abc) {
-    const diff = diffAbcScores(this.abc, abc), places = Object.values(diff.changedBars).filter((c) => c.status === 'modified').map((c) => [this.model.voices.findIndex((v) => v.id === c.voiceId), c.barNum]);
+    const diff = diffAbcScores(this.abc, abc), places = Object.values(diff.changedBars).filter((c) => c.status === 'modified' || c.status === 'directive_only').map((c) => [this.model.voices.findIndex((v) => v.id === c.voiceId), c.barNum]);
     const model = parseScoreModel(abc); this.versions[name] = this.rebuild(model, this.versions.now, places); (this.sides ??= {})[name] = { abc, model, diff, places }; this.say('versions'); return this.sides[name];
   }
 }

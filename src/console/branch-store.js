@@ -14,6 +14,7 @@
 import fs from 'fs';
 import path from 'path';
 import { parseScoreModel } from './abc-service.js';
+import { keepCopies } from './studio-files.js';
 
 function treeFilePath(runDir, runStem) {
   return path.join(runDir, `${runStem}_tree.json`);
@@ -67,7 +68,7 @@ export function loadOrHydrateTree(rootDir, runDir, runStem, runState = null) {
 
   if (fs.existsSync(runDir)) {
     const entries = fs.readdirSync(runDir).sort();
-    const mvtBaseAbcs = entries.filter((f) => f.endsWith('.abc') && !/_iter\d+\.abc$/.test(f) && !/_branch-/.test(f) && !/_1\.abc$/.test(f) && !/_drums_rejected\.abc$/.test(f));
+    const mvtBaseAbcs = entries.filter((f) => f.endsWith('.abc') && !/_iter\d+\.abc$/.test(f) && !/_branch-/.test(f) && !/_1\.abc$/.test(f) && !/_drums_rejected\.abc$/.test(f) && !/_partial\.abc$/.test(f));
 
     for (const f of mvtBaseAbcs) {
       const mvtM = f.match(/_mvt(\d+)-/);
@@ -126,6 +127,18 @@ export function loadOrHydrateTree(rootDir, runDir, runStem, runState = null) {
           existingByFile.add(itRel);
         }
         prevId = itId;
+      }
+
+      // The finished score, so that a fork can start from it too
+      const finalFile = `${baseNoExt}_1.abc`;
+      if (entries.includes(finalFile)) {
+        const finalId = `mvt${mNum}-final`;
+        if (!existingById.has(finalId)) {
+          const node = { id: finalId, parentId: prevId, stage: 'final', movement: mNum, label: `Mvt ${mNum} · Final`, createdAt: new Date(fs.statSync(path.join(runDir, finalFile)).mtimeMs).toISOString(), directive: 'The finished score', files: { abc: toRel(rootDir, path.join(runDir, finalFile)) }, qaAvg: null, isFork: false, synthesizedFrom: null };
+          tree.nodes.push(node);
+          existingById.set(finalId, node);
+        }
+        prevId = finalId;
       }
 
       // Attach SC3 patch + WAV if present for this movement
@@ -187,12 +200,18 @@ export function loadOrHydrateTree(rootDir, runDir, runStem, runState = null) {
     }
   }
 
+  // How far the writing of a fork is. It stays in the fork's own folder, not in the tree file
+  for (const n of tree.nodes) if (n.isFork) { try { n.work = JSON.parse(fs.readFileSync(path.join(forkFolder(runDir, n.id), 'fork.json'), 'utf-8')); } catch { delete n.work; } }
+
   return tree;
 }
 
+/** Where everything stays that was made while a fork was written */
+export const forkFolder = (runDir, nodeId) => path.join(runDir, 'studio_forks', String(nodeId).replace(/[^\w-]+/g, '_'));
+
 export function saveTree(runDir, runStem, tree) {
   tree.updatedAt = new Date().toISOString();
-  fs.writeFileSync(treeFilePath(runDir, runStem), JSON.stringify(tree, null, 2), 'utf-8');
+  fs.writeFileSync(treeFilePath(runDir, runStem), JSON.stringify(tree, (k, v) => (k === 'work' ? undefined : v), 2), 'utf-8');
   return tree;
 }
 
@@ -337,6 +356,26 @@ function collectSubtreeIds(nodes, seedIds) {
   return doomed;
 }
 
+// A deleted fork is out of the way, not lost: its score is copied to studio_history/ first
+function keepForks(rootDir, nodes) {
+  const files = nodes.filter((n) => n.isFork && n.files?.abc?.includes('_branch-')).map((n) => path.resolve(rootDir, n.files.abc)).filter((f) => fs.existsSync(f));
+  return files.length ? keepCopies(...files) : [];
+}
+
+/** Lets one fork go, with every fork made from it */
+export function dropFork(rootDir, runDir, runStem, { nodeId, runState = null }) {
+  const tree = loadOrHydrateTree(rootDir, runDir, runStem, runState);
+  const node = tree.nodes.find((n) => n.id === nodeId && n.isFork);
+  if (!node) throw new Error('This fork is not there any more');
+  const gone = collectSubtreeIds(tree.nodes, [nodeId]);
+  const list = tree.nodes.filter((n) => gone.has(n.id));
+  const copies = keepForks(rootDir, list);
+  for (const n of list) if (n.isFork && n.files?.abc?.includes('_branch-')) fs.rmSync(path.resolve(rootDir, n.files.abc), { force: true });
+  tree.nodes = tree.nodes.filter((n) => !gone.has(n.id));
+  saveTree(runDir, runStem, tree);
+  return { tree, copies: copies.map((f) => toRel(rootDir, f)) };
+}
+
 /**
  * EXPLICIT SYNTHESIS & DESTRUCTION OF PRIOR TWO FORKS:
  * Combines aspects of Fork A and Fork B descending from `parentId` into a new single
@@ -376,6 +415,7 @@ export function synthesizeAndReplaceForks(rootDir, runDir, runStem, { parentId, 
   // Explicitly destroy prior two forks (and any sub-descendants) + delete their branch ABCs
   const doomedIds = collectSubtreeIds(tree.nodes, [forkA.id, forkB.id]);
   const destroyedLabels = [];
+  keepForks(rootDir, tree.nodes.filter((n) => doomedIds.has(n.id)));
   for (const n of tree.nodes) {
     if (!doomedIds.has(n.id)) continue;
     destroyedLabels.push(n.label);

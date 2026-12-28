@@ -6,7 +6,8 @@ import { startConsoleServer } from '../../src/console/server.js';
 import { buildConsoleState } from '../../src/console/state-aggregator.js';
 import { resolveSafeWorkspaceFile } from '../../src/console/safe-file.js';
 import { StudioJobRunner } from '../../src/console/job-runner.js';
-import { synthesizeAbcFromTwoForks } from '../../src/console/branch-store.js';
+import { writeFork } from '../../src/console/fork-job.js';
+import { createForkNode, dropFork, loadOrHydrateTree, synthesizeAbcFromTwoForks, synthesizeAndReplaceForks } from '../../src/console/branch-store.js';
 import { putBars } from '../../src/console/edit-bars.js';
 import { buildSc3DataFromAbcViaFork, writeSc3DataFiles } from '../../src/sc3/midi-to-sc3-data.js';
 import { parseScoreModel } from '../../src/console/abc-service.js';
@@ -256,5 +257,48 @@ describe('Studio: is a run working?', () => {
     jobs.runSc3Generate({ abcRelPath: 'out/a.abc' });
     const kept = path.join(root, 'out', 'studio_history');
     expect(fs.readFileSync(path.join(kept, fs.readdirSync(kept)[0], 'a.scd'), 'utf-8')).toBe('// mine');
+  });
+});
+
+describe('Studio: forks', () => {
+  let root, out;
+  const score = 'a-score1-1700000000000_1.abc';
+  const put = (name, text) => { fs.mkdirSync(path.dirname(path.join(out, name)), { recursive: true }); fs.writeFileSync(path.join(out, name), text); return path.join(out, name); };
+  beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-forks-')); out = path.join(root, 'out'); put(score, ABC); put('a-score1-1700000000000.abc', ABC); put('a-score1-1700000000000_partial.abc', ABC); });
+  afterEach(() => { fs.rmSync(root, { recursive: true, force: true }); });
+  const stem = 'a-score1-1700000000000';
+
+  test('start from the finished score, never from half a one, and a fork that is let go is kept as a copy', () => {
+    const tree = loadOrHydrateTree(root, out, stem);
+    expect(tree.nodes.find((n) => n.id === 'mvt1-final').files.abc).toBe(`out/${score}`);
+    expect(JSON.stringify(tree)).not.toContain('_partial');
+    const { node } = createForkNode(root, out, stem, { parentId: 'mvt1-final', label: 'No drums' });
+    const { copies } = dropFork(root, out, stem, { nodeId: node.id });
+    expect(fs.existsSync(path.join(root, node.files.abc))).toBe(false);
+    expect(fs.readFileSync(path.join(root, copies[0]), 'utf-8')).toBe(ABC);
+    expect(fs.readFileSync(path.join(out, score), 'utf-8')).toBe(ABC);
+  });
+
+  test('joining two forks keeps a copy of both', () => {
+    for (const label of ['One', 'Two']) createForkNode(root, out, stem, { parentId: 'mvt1-final', label });
+    expect(() => createForkNode(root, out, stem, { parentId: 'mvt1-final', label: 'Three' })).toThrow(expect.objectContaining({ code: 'MAX_FORKS_REACHED' }));
+    synthesizeAndReplaceForks(root, out, stem, { parentId: 'mvt1-final', label: 'Joined' });
+    const kept = path.join(out, 'studio_history');
+    expect(fs.readdirSync(path.join(kept, fs.readdirSync(kept)[0]))).toHaveLength(2);
+  });
+
+  test.each([
+    ['changes the fork only when the composer is done', async () => ABC.replace('c8', 'C8'), 'done', ABC.replace('c8', 'C8')],
+    ['says so when the composer changed nothing', async () => ABC, 'same', ABC],
+    ['leaves the copy as it was when the composer fails', async () => { throw new Error('no plan left'); }, 'failed', ABC],
+  ])('%s', async (_, compose, state, text) => {
+    const fork = put(`${stem}_1_branch-x-1.abc`, ABC); const work = path.join(out, 'studio_forks', 'x');
+    const seen = {};
+    await writeFork({ score: fork, from: path.join(out, score), idea: 'an idea', work, compose: (o) => { Object.assign(seen, o); return compose(); } }).catch(() => {});
+    expect(seen.idea).toBe('an idea');
+    expect(path.basename(seen.about)).toBe(`${stem}.abc`);
+    expect(path.dirname(seen.abcFilePath)).toBe(work);
+    expect(JSON.parse(fs.readFileSync(path.join(work, 'fork.json'), 'utf-8')).state).toBe(state);
+    expect(fs.readFileSync(fork, 'utf-8')).toBe(text);
   });
 });
