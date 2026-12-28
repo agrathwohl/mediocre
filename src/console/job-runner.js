@@ -14,7 +14,10 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { getAbc2midiBinary } from '../utils/llm-client.js';
-import { refuse } from './studio-files.js';
+import { keepCopies, refuse } from './studio-files.js';
+import { resolveSafeWorkspaceFile } from './safe-file.js';
+
+const CLI = fileURLToPath(new URL('../index.js', import.meta.url));   // the Studio can run in any folder
 
 export class StudioJobRunner {
   constructor(rootDir, onEvent = () => {}) {
@@ -85,10 +88,16 @@ export class StudioJobRunner {
     return this.list().find((x) => x.id === id);
   }
 
+  /** A score named by the browser, as an absolute path */
+  _score(relPath) {
+    const abs = resolveSafeWorkspaceFile(this.rootDir, relPath);
+    if (!abs || !abs.endsWith('.abc')) throw refuse(404, 'NO_SCORE', `The score was not found: ${relPath}`);
+    return abs;
+  }
+
   runEnhanceBranch({ abcRelPath, maxIterations = 3, providerFlag = '--claude-code' }) {
-    const abs = path.resolve(this.rootDir, abcRelPath);
-    if (!fs.existsSync(abs)) throw new Error(`ABC file not found: ${abcRelPath}`);
-    const args = ['src/index.js'];
+    const abs = this._score(abcRelPath);
+    const args = [CLI];
     if (providerFlag) args.push(providerFlag);
     args.push('enhance', abs, '--max-iterations', String(maxIterations));
     return this._spawnJob({
@@ -100,9 +109,11 @@ export class StudioJobRunner {
   }
 
   runSc3Generate({ abcRelPath, deterministic = false, render = false, mode = 'silent', providerFlag = '--claude-code', paidSinging = false }) {
-    const abs = path.resolve(this.rootDir, abcRelPath);
-    if (!fs.existsSync(abs)) throw new Error(`ABC file not found: ${abcRelPath}`);
-    const args = ['src/index.js', ...(providerFlag ? [providerFlag] : []), 'sc3', abs, '--mode', mode, ...(paidSinging === true ? ['--elevenlabs', 'auto'] : ['--no-elevenlabs'])];   // the sc3 command would use a paid ElevenLabs key by itself
+    const abs = this._score(abcRelPath);
+    const args = [CLI, ...(providerFlag ? [providerFlag] : []), 'sc3', abs, '--mode', mode, ...(paidSinging === true ? ['--elevenlabs', 'auto'] : ['--no-elevenlabs'])];   // the sc3 command would use a paid ElevenLabs key by itself
+    // The sound step writes over its earlier files, and you may have changed those here
+    const made = ['.scd', '_sc3.sh', '_bespoke_manifest.json', '_sc3_meta.json', '_sc3_events.tsv', '_sc3_cc.tsv', '_sc3_pb.tsv', '_studio_run.json'].map((end) => abs.replace(/\.abc$/, end)).filter((f) => fs.existsSync(f));
+    if (made.length) keepCopies(...made);
     if (deterministic) args.push('--deterministic');
     if (render) args.push('--render');
     return this._spawnJob({

@@ -38,4 +38,5 @@ export class El extends HTMLElement {
   tell(name, detail) { this.dispatchEvent(new CustomEvent(name, { bubbles: true, detail })); }
 }
 export const show = (node, view) => { node.innerHTML = put(view); };
+export const markup = put;
 export const define = (tag, C) => customElements.get(tag) || customElements.define(tag, C);

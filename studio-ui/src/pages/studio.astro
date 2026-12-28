@@ -1,8 +1,8 @@
 ---
-// The Studio. Step one, the score: open it, hear it, change bars, answer the composer. Step two, the sounds: what the patch makes, how it moves, and plugins from it.
+// The Studio. Plan: how far the run is, and all it writes besides the notes. Then step one, the score: open it, hear it, change bars, answer the composer. Step two, the sounds: what the patch makes, how it moves, and plugins from it.
 // Served by src/console/server.js.
 import '../styles/tokens.css'; import '../styles/base.css'; import '../styles/studio.css';
-import Studio from '../components/Studio.astro'; import ScoreMap from '../components/ScoreMap.astro'; import Notation from '../components/Notation.astro'; import BarEditor from '../components/BarEditor.astro'; import Transport from '../components/Transport.astro'; import Gate from '../components/Gate.astro'; import Ramps from '../components/Ramps.astro'; import Bench from '../components/Bench.astro';
+import Studio from '../components/Studio.astro'; import ScoreMap from '../components/ScoreMap.astro'; import Notation from '../components/Notation.astro'; import BarEditor from '../components/BarEditor.astro'; import Transport from '../components/Transport.astro'; import Gate from '../components/Gate.astro'; import Ramps from '../components/Ramps.astro'; import Bench from '../components/Bench.astro'; import RunLine from '../components/RunLine.astro'; import Dossier from '../components/Dossier.astro';
 ---
 <!doctype html>
 <html lang="en">
@@ -17,6 +17,7 @@ import Studio from '../components/Studio.astro'; import ScoreMap from '../compon
     <header></header>
     <div class="news" role="status"></div>
     <main></main>
+    <template data-plan><div class="plan"><RunLine /><Dossier /></div></template>
     <template data-score><Studio><div class="desk"><div class="left"><ScoreMap /><Notation id="n1" as="sheet" /></div><BarEditor id="e1" /><div class="ask"></div></div><Transport /></Studio></template>
     <template data-sounds><Studio><div class="desk sounds"><Ramps all /><Bench /></div><Transport /></Studio></template>
     <template data-gate><Gate /></template>

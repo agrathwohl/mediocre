@@ -37,6 +37,7 @@ import {
 } from './branch-store.js';
 import { StudioJobRunner } from './job-runner.js';
 import { studioRoutes, sendFile } from './studio-routes.js';
+import { resolveSafeWorkspaceFile } from './safe-file.js';
 import { Sc3AuditionSession } from './sc3-audition-session.js';
 import { sharedGateBridge } from '../control/web-gate-controller.js';
 import { loadStudioCatalog, DEFAULT_STUDIO_MANIFEST } from '../sc3/voice-mapper.js';
@@ -62,16 +63,6 @@ const MIME_TYPES = {
   '.musicxml': 'application/vnd.recordare.musicxml+xml; charset=utf-8',
   '.txt': 'text/plain; charset=utf-8',
 };
-
-function resolveSafeWorkspaceFile(rootDir, relPath) {
-  if (!relPath || typeof relPath !== 'string') return null;
-  const resolved = path.resolve(rootDir, relPath);
-  const rel = path.relative(rootDir, resolved);
-  if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
-  if (rel.split(path.sep).some((part) => part.startsWith('.'))) return null;   // .env and .git hold keys
-  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) return null;
-  return resolved;
-}
 
 function readBodyBuffer(req, maxBytes = 250 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
@@ -147,6 +138,7 @@ export function startConsoleServer(options = {}) {
   const watchDir = options.watchDir || null;
   const pollMs = Math.max(250, Number(options.pollMs || 500));
   const gateBridge = options.gateBridge || sharedGateBridge;
+  const runHere = options.runHere === true;   // the run is in this same process (--web), so it works for as long as this server answers
 
   const clients = new Set();
   const sendSse = (res, eventName, payload) => {
@@ -193,10 +185,12 @@ export function startConsoleServer(options = {}) {
     const runs = discoverRuns(rootDir, watchDir);
     const sel = (runId && runs.find((r) => r.id === runId)) || runs[0] || null;
     if (!sel) throw new Error('No active run directory found');
-    const baseState = buildConsoleState(rootDir, { watchDir, runId: sel.id });
+    const baseState = buildConsoleState(rootDir, { watchDir, runId: sel.id, runHere });
     return { sel, baseState };
   };
 
+  // Changes with every file, and once a minute without any: 'working' can also end in silence
+  const signature = () => `${computeWorkspaceSignature(rootDir, watchDir)}|${Math.floor(Date.now() / 60_000)}`;
   let prevTraceSize = 0;
   let prevTickAt = Date.now();
   try { prevTraceSize = fs.statSync(path.join(rootDir, 'logs', 'trace.log')).size; } catch { prevTraceSize = 0; }
@@ -226,7 +220,7 @@ export function startConsoleServer(options = {}) {
     }
     prevTraceSize = curTraceSize;
 
-    const sig = computeWorkspaceSignature(rootDir, watchDir);
+    const sig = signature();
     const stateCache = new Map();
 
     for (const client of clients) {
@@ -237,7 +231,7 @@ export function startConsoleServer(options = {}) {
         client.lastSig = sig;
         const key = client.runId || '__default__';
         if (!stateCache.has(key)) {
-          stateCache.set(key, enrichState(buildConsoleState(rootDir, { watchDir, runId: client.runId })));
+          stateCache.set(key, enrichState(buildConsoleState(rootDir, { watchDir, runId: client.runId, runHere })));
         }
         sendSse(client.res, 'state', stateCache.get(key));
       } else {
@@ -291,10 +285,10 @@ export function startConsoleServer(options = {}) {
           'X-Accel-Buffering': 'no',
         });
         res.write(': connected\n\n');
-        const sig = computeWorkspaceSignature(rootDir, watchDir);
+        const sig = signature();
         const client = { res, runId, lastSig: sig };
         clients.add(client);
-        sendSse(res, 'state', enrichState(buildConsoleState(rootDir, { watchDir, runId })));
+        sendSse(res, 'state', enrichState(buildConsoleState(rootDir, { watchDir, runId, runHere })));
         req.on('close', () => clients.delete(client));
         return;
       }
@@ -302,7 +296,7 @@ export function startConsoleServer(options = {}) {
       // ── Full State & Call Detail ──
       if (pathname === '/api/state') {
         const runId = reqUrl.searchParams.get('run') || null;
-        sendJson(res, 200, enrichState(buildConsoleState(rootDir, { watchDir, runId })));
+        sendJson(res, 200, enrichState(buildConsoleState(rootDir, { watchDir, runId, runHere })));
         return;
       }
 

@@ -1,0 +1,7 @@
+---
+// All that a run writes besides the notes, to read while it composes. The page gives it the server's state with feed(state)
+import '../styles/tokens.css'; import '../styles/base.css'; import '../styles/dossier.css';
+const { id } = Astro.props;
+---
+<ms-dossier id={id}></ms-dossier>
+<script>import '../elements/dossier.js';</script>
