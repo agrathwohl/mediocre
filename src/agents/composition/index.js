@@ -512,7 +512,14 @@ ${ABC2MIDI_REFERENCE}${usingFork ? '\n\n' + FORK_DIRECTIVES_REFERENCE + '\n\nThe
 }
 
 // Default instance for backwards compatibility (no drum constraints)
-export const compositionAgent = createCompositionAgent();
+let _compositionAgent = null;
+export const compositionAgent = new Proxy({}, {
+  get(_, prop) {
+    if (!_compositionAgent) _compositionAgent = createCompositionAgent();
+    const val = _compositionAgent[prop];
+    return typeof val === 'function' ? val.bind(_compositionAgent) : val;
+  },
+});
 
 const isAbcCrash = (errs) => errs.some(e => e.includes('crashed') || e.includes('SIGSEGV') || e.includes('SIGABRT'));
 
