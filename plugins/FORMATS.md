@@ -8,10 +8,12 @@ Every folder in `exports/` becomes one plugin (VST3, CLAP, standalone).
 - `kind`: `"synth"` (played by MIDI) or `"fx"` (audio in, audio out)
 - `voice`: SynthDef played for each note (synth only). `fx`: list of SynthDefs run once, in order, on the whole sound
 - `wrap`: true when the voice has no `gate` of its own; the engine then adds the release
-- `hold`: value for `sustain` in seconds. `tail`, `voices`, `amp`, `seed`
+- `hold`: value for `sustain` in seconds. `tail`, `voices`, `amp`, `seed`. `level`: the whole output is multiplied by it (1 if left out)
 - `knobs[]`: `id, name, unit, min, max, def, skew, arg`. `arg` is the SynthDef argument that names the control bus.
   One knob can drive several: `args: [{arg, from, to, exp}]`, where `from`/`to` are the values at the two ends
 - `fixed`: `{arg: value}`, control buses that never move
+- `set`: `{synth: {arg: value}}`, how one synth is set up. A number is used as it is (also for audio buses: 0 is the output, 16 the input, 24 to 44 join two synths, 46 is heard nowhere).
+  A name means: this argument shares the control bus of that argument
 - `morph`: which knob is the morph of the face (`knob` id), and `grow`: seconds it takes while a note is held (number, or a knob id)
 - `samples[]`: `file, root, gain`
 - SynthDefs are in `build/*.scsyndef`, source in `synths.scd`

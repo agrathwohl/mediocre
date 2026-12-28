@@ -387,4 +387,5 @@ inline float peakOf(const float* a) { float m = 0; for (int i = 0; i < N; ++i) i
 struct Quiet { int c; void ctor() { c = -1; } template <class A> void next(Ctx& x, double sr, A a, float th, float t, int act, float* o, int n) { int e = (int)(sr * t); for (int i = 0; i < n; ++i) { o[i] = 0; if (std::fabs(at(a, i)) > th) c = 0; else if (c >= 0 && ++c >= e) { x.act(act); o[i] = 1; } } } };
 struct Once { float p; void ctor() { p = 0; } void next(Ctx& x, float t) { if (t > 0 && p <= 0) x.done = true; p = t; } };
 #include "rt_fx.h"
+#include "dfm1.h"
 }

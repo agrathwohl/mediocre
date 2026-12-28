@@ -1,0 +1,28 @@
+// Runs a patch without sound, as fast as the computer allows, and writes all it would send to the server. Used by record.sh
+(
+var patch = "NRT_PATCH".getenv, out = "NRT_OUT".getenv, s0 = ("NRT_S0".getenv ? "0").asFloat, s1 = ("NRT_S1".getenv ? "-1").asFloat;
+var o = ServerOptions.new, s, src, t0 = Main.elapsedTime;
+o.memSize = 2.pow(19).asInteger; o.numWireBufs = 512; o.maxNodes = 8192; o.numAudioBusChannels = 256;
+o.numControlBusChannels = 4096; o.numBuffers = 2048; o.blockSize = 128; o.numOutputBusChannels = "NRT_CH".getenv.asInteger;
+NRTAddr.reset;
+s = NRTServer(\nrt, NetAddr("127.0.0.1", 57999), o); s.nrtInit; Server.default = s;
+thisThread.randSeed = 42;
+src = File.readAllString(patch).replace("TempoClock.new(", "NRTTempoClock.new(");
+src.interpret;
+Routine({
+	while { try { ~patch[\graphArmed] == true } { false } != true } { 0.05.wait };
+	NRTAddr.now = 0.0;
+	thisThread.randSeed = 42;
+	~patch[\play].value(s0, s1);
+	~patch[\clock].run;
+	{ var l = NRTAddr.list.asArray, idx, end, n = 0;
+		l = l.collect({ |b, i| [b, i] }).sort({ |a, b| (a[0][0] < b[0][0]) or: { (a[0][0] == b[0][0]) and: { a[1] < b[1] } } }).collect(_[0]);
+		end = if(s1 > 0) { s1 - s0 } { ~patch[\durationSec] + 7.0 };
+		l = l.add([end, [\c_set, 0, 0]]);
+		l.do { |b| b[1..].do { |m| if((m[0] == 9) or: { m[0].asString.contains("s_new") }) { n = n + 1 } } };
+		Score.write(l, out, TempoClock.default);
+		("NRTCAP bundles % synths % end % patchDur % sec %".format(l.size, n, end, ~patch[\durationSec], Main.elapsedTime - t0)).postln;
+	}.value;
+	0.exit;
+}).play(AppClock);
+)

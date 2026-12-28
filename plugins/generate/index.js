@@ -67,11 +67,15 @@ async function main() {
   const movement = o.movement && readJson(o.movement);
   const draft = draftPlugin({ defs, patch, from: movement ? `${movement.workTitle}, ${movement.title}` : names[0] });
   const current = () => fillPlugin(draft, readJson(pluginPath));
+  if (readJson(pluginPath)?.tagline === '') run('python3', [path.join(here, '..', 'moves', 'live_knobs.py'), o.output]); // from moves/find.py and not named yet: knobs that do nothing go out before the model reads them
   const plugin = current();
 
   if (movement) {
     const abc = read(o.score), bible = read(o.bible);
+    const exportsFolder = path.join(here, '..', 'exports');
+    const taken = fs.readdirSync(exportsFolder).filter((f) => path.join(exportsFolder, f) !== path.resolve(o.output)).map((f) => readJson(path.join(exportsFolder, f, 'plugin.json'))?.name).filter(Boolean);
     const product = await askForProduct({
+      taken,
       source: names.map((n) => synthSource(patch, n)).join('\n\n'), kind: plugin.kind, knobs: plugin.knobs,
       score: scoreLines(abc, scoreVoice(patch, o.synth)), abc, bible, movement,
     });

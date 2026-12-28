@@ -39,6 +39,7 @@ public:
             const int c = std::min(N - pos, n - i);
             if (inL) { memcpy(in[0] + pos, inL + i, sizeof(float) * c); memcpy(in[1] + pos, inR + i, sizeof(float) * c); }
             memcpy(outL + i, out[0] + pos, sizeof(float) * c); memcpy(outR + i, out[1] + pos, sizeof(float) * c);
+            if constexpr (bound::setup.level != 1.f) for (int k = i; k < i + c; ++k) { outL[k] *= bound::setup.level; outR[k] *= bound::setup.level; }
             pos += c; i += c;
             if (pos == N) { block(); clock += N; pos = 0; }
         }

@@ -1,0 +1,155 @@
+{
+ "work": "Symphony of a Thousand Subwoofers",
+ "movement": "II. Ländler, Dragged and Degraded",
+ "source": "docs/mahler-stott/assets/mvt2.json",
+ "scenes": [
+  {
+   "morph": 0,
+   "label": "Strain 1b - the recording begins, test copy a hair late",
+   "background": "hall-lantern-tape",
+   "text": "live-ghost-copy",
+   "bg": "#0c0906",
+   "fg": "#e0a040",
+   "cursor": "#e0a040",
+   "palette": {
+    "10": "#e0a040",
+    "11": "#d89a3c",
+    "12": "#ff082e",
+    "14": "#002600"
+   }
+  },
+  {
+   "morph": 0.35,
+   "label": "Strain 3 [C] - three keys at once, Tape Ghost II appears, umber",
+   "background": "hall-lantern-tape",
+   "text": "live-ghost-copy",
+   "bg": "#090705",
+   "fg": "#e0a040",
+   "cursor": "#e0a040",
+   "palette": {
+    "10": "#e0a040",
+    "11": "#8a4624",
+    "12": "#e34d4d",
+    "14": "#998000"
+   }
+  },
+  {
+   "morph": 0.7,
+   "label": "Strain 6 [A] - full grotesque, slate tape, limping half-time Sub",
+   "background": "hall-lantern-tape",
+   "text": "live-ghost-copy",
+   "bg": "#070608",
+   "fg": "#e0a040",
+   "cursor": "#e0a040",
+   "palette": {
+    "10": "#e0a040",
+    "11": "#3a3a44",
+    "12": "#bd9e73",
+    "14": "#ccd100"
+   }
+  },
+  {
+   "morph": 1,
+   "label": "Strain 9 - cutoff 200 Hz, unanimous only as it dies",
+   "background": "hall-lantern-tape",
+   "text": "drag-down-stop",
+   "bg": "#040404",
+   "fg": "#e0a040",
+   "cursor": "#e0a040",
+   "palette": {
+    "10": "#e0a040",
+    "11": "#101014",
+    "12": "#8ae6a6",
+    "14": "#e6ff00"
+   }
+  }
+ ],
+ "shaders": {
+  "hall-lantern-tape": "float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}\nfloat reel(vec2 p,float r,float a){\n float d=length(p);\n float an=atan(p.y,p.x)+a;\n float rim=smoothstep(0.006,0.0,abs(d-r));\n float hub=smoothstep(0.005,0.0,abs(d-r*0.22));\n float sp=smoothstep(0.92,1.0,cos(an*3.0))*step(r*0.22,d)*step(d,r*0.95);\n float pack=smoothstep(r*0.72,r*0.70,d)*step(r*0.35,d)*0.18;\n return clamp(max(max(rim,hub),max(sp*0.7,pack)),0.0,1.0);\n}\nvoid mainImage(out vec4 fragColor,in vec2 fragCoord){\n vec2 uv=fragCoord/iResolution.xy;\n vec2 p=(fragCoord-0.5*iResolution.xy)/iResolution.y;\n float t=iTime;\n vec3 live=iPalette[10];\n vec3 tape=iPalette[11]+live*0.07;\n float spd=iPalette[12].r, sink=iPalette[12].g, grain=iPalette[12].b;\n float g2=iPalette[14].r, sub=iPalette[14].g;\n vec3 col=iBackgroundColor;\n vec2 lp=p-vec2(0.0,0.27);\n float fl=0.92+0.08*sin(t*5.3)*sin(t*2.1);\n float glow=0.012/(dot(lp,lp)*4.0+0.012);\n col+=live*glow*0.45*fl;\n float box=abs(max(abs(lp.x)-0.028,abs(lp.y)-0.04));\n col=mix(col,live,smoothstep(0.004,0.0,box)*0.9);\n col=mix(col,live*0.6,smoothstep(0.002,0.0,abs(p.x))*step(0.31,p.y));\n float dy=0.23-p.y;\n float cone=step(0.0,dy)*smoothstep(0.0,0.02,dy*0.55-abs(p.x))*step(-0.04,p.y);\n col+=live*cone*0.06*fl;\n col+=live*0.25*smoothstep(0.003,0.0,abs(p.y+0.04))*smoothstep(0.75,0.3,abs(p.x));\n float sy=-0.24-sink*0.12;\n float dim=1.0-sink*0.35;\n float a=t*spd*1.6;\n float rr=0.13;\n vec2 L=vec2(-0.40,sy), R=vec2(0.40,sy);\n float rl=max(reel(p-L,rr,a),reel(p-R,rr*0.8,a*1.25));\n vec2 p2=p+vec2(0.012,0.06);\n float rl2=max(reel(p2-L,rr,a*0.94),reel(p2-R,rr*0.8,a*1.17));\n float sag=0.01+(1.0-spd)*0.08;\n float xx=clamp(p.x/0.4,-1.0,1.0);\n float yy=sy+rr*0.9-sag*(1.0-xx*xx)+sin(p.x*14.0-t*spd*3.0)*0.003;\n float tp=smoothstep(0.004,0.0,abs(p.y-yy))*step(abs(p.x),0.4);\n float y0=sy+rr*0.9-sag;\n float cap=smoothstep(0.004,0.0,abs(length(p-vec2(0.0,y0-0.02))-0.016));\n float hd=smoothstep(0.004,0.0,abs(max(abs(p.x)-0.035,abs(p.y-y0-0.025)-0.014)));\n vec3 tc=tape*dim;\n col=mix(col,tc*0.45,rl2*g2*0.8);\n col=mix(col,tc,max(max(rl,tp),max(cap,hd)));\n float br=0.5+0.5*sin(t*6.2831/16.0);\n float z=(p.y+0.5)/(0.03+0.07*br*sub+0.001);\n float lung=exp(-z*z)*smoothstep(0.9,0.2,abs(p.x));\n col+=tape*lung*sub*0.6;\n float n=h21(fragCoord+fract(t*13.0)*100.0);\n col+=(n-0.5)*grain*0.08;\n col=max(col,0.0);\n vec4 term=texture(iChannel0,uv);\n float m=clamp(length(term.rgb-iBackgroundColor)*2.0,0.0,1.0);\n fragColor=vec4(mix(col,term.rgb,m),1.0);\n}\n",
+  "live-ghost-copy": "void mainImage(out vec4 fragColor,in vec2 fragCoord){\n vec2 uv=fragCoord/iResolution.xy;\n vec4 c=texture(iChannel0,uv);\n float m=clamp(length(c.rgb-iBackgroundColor)*2.0,0.0,1.0);\n float sink=iPalette[12].g; float g2=iPalette[14].r;\n vec2 px=1.0/iResolution.xy;\n float off=(6.0+sink*26.0)*px.y;\n float w=sin(uv.x*9.0+iTime*0.7)*sink*3.0*px.y;\n vec2 g=uv+vec2(2.0*px.x,off+w);\n float gm=0.0;\n gm+=clamp(length(texture(iChannel0,g).rgb-iBackgroundColor)*2.0,0.0,1.0);\n gm+=clamp(length(texture(iChannel0,g+vec2(3.0*px.x,0.0)).rgb-iBackgroundColor)*2.0,0.0,1.0);\n gm+=clamp(length(texture(iChannel0,g-vec2(3.0*px.x,2.0*px.y)).rgb-iBackgroundColor)*2.0,0.0,1.0);\n gm/=3.0;\n vec2 gu=uv+vec2(-2.0*px.x,off*2.0+w*1.5);\n float gm2=clamp(length(texture(iChannel0,gu).rgb-iBackgroundColor)*2.0,0.0,1.0)*g2;\n vec3 tape=iPalette[11]+iPalette[10]*0.12;\n vec3 o=c.rgb;\n o=mix(o,tape*0.5,gm2*0.5*(1.0-m));\n o=mix(o,tape,gm*0.75*(1.0-m));\n fragColor=vec4(mix(o,c.rgb,m),1.0);\n}\n",
+  "drag-down-stop": "void mainImage(out vec4 fragColor,in vec2 fragCoord){\n vec2 uv=fragCoord/iResolution.xy;\n vec2 px=1.0/iResolution.xy;\n float sink=iPalette[12].g;\n float drop=(2.0+sink*14.0)*px.y;\n float gl=sin(uv.x*4.0+iTime*0.3)*sink*2.0*px.y;\n vec2 s=uv+vec2(0.0,drop+gl);\n vec4 c=texture(iChannel0,s);\n float m=clamp(length(c.rgb-iBackgroundColor)*2.0,0.0,1.0);\n float tr=0.0;\n for(int i=1;i<6;i++){\n  float fi=float(i);\n  vec4 q=texture(iChannel0,s+vec2(0.0,fi*(3.0+sink*6.0)*px.y));\n  tr=max(tr,clamp(length(q.rgb-iBackgroundColor)*2.0,0.0,1.0)*(1.0-fi/6.0));\n }\n vec3 tape=iPalette[11]+iPalette[10]*0.15;\n vec3 o=mix(iBackgroundColor,tape,tr*0.6);\n o=mix(o,c.rgb*(1.0-sink*0.45),m);\n fragColor=vec4(o,1.0);\n}\n"
+ },
+ "art": [
+  {
+   "name": "THE TAPE, the recorder rolling",
+   "shape": [
+    "▄▓▓▓▓▓▄        ▄▒▒▒▒▒▄  ",
+    " ▓╲ ░░░ ╱▓      ▒ ░│░│░ ▒ ",
+    "▓░░╲   ╱░░▓    ▒░░ │ │ ░░▒",
+    "▓───( ◉ )─▓    ▒──( ◉ )──▒",
+    "▓░░╱   ╲░░▓    ▒░░ │ │ ░░▒",
+    " ▓╱ ░░░ ╲▓      ▒ ░│░│░ ▒ ",
+    "  ▀▓▓▓▓▓▀        ▀▒▒▒▒▒▀  ",
+    "     ╲               ╱    ",
+    "      ╲═══▣═══▣═══▣═╱     ",
+    "       ◂ ◂ ◂  ·  ·  ·"
+   ],
+   "color": "#e0a040",
+   "motion": "drift",
+   "morph": [
+    0,
+    1
+   ]
+  },
+  {
+   "name": "The Ländler, the live E-flat clarinet tune",
+   "shape": [
+    "ˎ   ˎ   ▲   ˎ   ˎ",
+    " ▲╲  ▲╲ ╱█╲  ▲╲  ▲",
+    "╱█ ╲╱█ ╲▓▓▓╲╱█ ╲╱█",
+    "▓▓  ▓▓  ▒▒▒ ▓▓  ▓▓",
+    "▒▒  ▒▒  ░░░ ▒▒  ▒▒",
+    "═╤═════╤═════╤════",
+    " ▲     ▲     ▲"
+   ],
+   "color": "#6a5a8a",
+   "motion": "strike",
+   "morph": [
+    0,
+    0.4
+   ]
+  },
+  {
+   "name": "Tape Ghost I, the copy of the dance a semitone down",
+   "shape": [
+    "▲╲  ▲╲ ╱▒╲  ▲╲  ▲      ",
+    "╱▒ ╲╱▒ ╲▒▒▒╲╱▒ ╲╱▒      ",
+    "  ▲╲  ▲╲ ╱░╲  ▲╲  ▲     ",
+    " ╱░ ╲╱░ ╲░░░╲╱░ ╲╱░     ",
+    " ▒┊ ▒┊  ▒┊▒  ▒┊  ▒┊     ",
+    "  ┊╲ ┊╲ ╱┊╲  ┊╲  ┊╲     ",
+    "  ░┊░ ┊░ ░┊░ ┊░  ┊░     ",
+    "   ┊  ┊   ┊  ┊   ┊      ",
+    "   ╎  ╎   ╎  ╎   ╎      ",
+    "   ˙  ˙   ˙  ˙   ˙"
+   ],
+   "color": "#6e3a1e",
+   "motion": "sag",
+   "morph": [
+    0.2,
+    0.75
+   ]
+  },
+  {
+   "name": "Tape Ghost II, the older generation",
+   "shape": [
+    "·  ░   ·   ░░   ·  ░     ",
+    "  ░░ ░░░ ░░ ░░▒▒░ ░░ ░░░    ",
+    " ░▒▒░▒▒▒░▒▒░▒▒▓▓▒░▒▒░▒▒▒░   ",
+    "░▒▓▓▒▓▓▓▒▓▓▒▓▓██▓▒▓▓▒▓▓▓▒░  ",
+    "▒▓███████████████████████▓▒ ",
+    "▓█████████████████████████▓ ",
+    "▓██▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██▓ ",
+    "▒▓▓▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▓▓▒ ",
+    "░▒▒░░░░░░░░░░░░░░░░░░░░░▒▒░ ",
+    " ░░  ░  ░  ░  ░  ░  ░  ░░"
+   ],
+   "color": "#f0ece0",
+   "motion": "sink",
+   "morph": [
+    0.55,
+    1
+   ]
+  }
+ ]
+}
