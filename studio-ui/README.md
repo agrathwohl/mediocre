@@ -45,10 +45,11 @@ The first joined step: open a score of a run, see and hear it, change bars, and 
 
 ```sh
 cd studio-ui && npm install && npm run build     # once, and again after a change here
-node src/index.js console                        # opens on the runs in your folder
-node src/index.js generate ... --web             # the same page, live, while a run is working
+node src/index.js --claude-code console          # opens on the runs in your folder, at http://127.0.0.1:3333
+node src/index.js --claude-code generate ... --web   # the same page, live, while a run is working
 ```
 
+- Your CLI loads only when `ANTHROPIC_API_KEY` is set (also with `--claude-code`, which does not use it).
 - A kept change is written into the score file itself. Before each write, a copy goes to `studio_history/<time>/` next to it.
 - A running composer holds its own copy of the score. Your changed bars reach it only when you send them with your answer.
 - The seven places where a run can stop, and what each button does there, are in `src/lib/answers.js`.
