@@ -342,4 +342,44 @@ describe('Unified 3-Endpoint ElevenLabs Studio Asset Engine', () => {
     expect(src).not.toContain('if(isElOwned.not and: { ccs.notNil }');
     expect(src).toContain('-0.88, 0.88');
   });
+
+  test('buildDeterministicAssetPlan sends extreme harsh screaming styles & blocks clean melisma for screaming vocalists', () => {
+    const plan = buildDeterministicAssetPlan({
+      parsedData: {
+        baseBpm: 184,
+        voices: [
+          { vi: 0, id: 'vox', name: 'Distorted Screaming Vocalist', hasLyrics: true },
+          { vi: 1, id: 'drums', name: 'Blast Kit', hasLyrics: false },
+        ],
+        vocals: {
+          hasLyrics: true,
+          vocalSections: [
+            { seg: 1, vi: 0, title: '1. Column', activeT0: 0, durSec: 12, bpm: 184, lines: ['HRAAA HRAAA', 'KRA ZHAK SKRAE'] },
+            { seg: 2, vi: 0, title: '2. Maximum Mass Collapse', activeT0: 12, durSec: 20, bpm: 184, lines: ['SPLIT SPLIT SPLIT', 'VOR VOR FALL HRAAA'] },
+          ],
+          vocalPhraseEvents: [],
+        },
+        allDirectives: [{ vi: 0, text: 'extreme distorted grindcore screaming' }],
+      },
+      companionCtx: {
+        genre: 'Iannis Xenakis_x_Painkiller',
+        classicalGenre: 'Iannis Xenakis',
+        modernGenre: 'Painkiller',
+        style: 'Highly Eratic Architectural Destruction',
+        section6Text: 'Overdrive and shred the screaming vocal.',
+      },
+      mode: 'music',
+    });
+
+    expect(plan.musicSession).toBeTruthy();
+    expect(plan.musicSession.isExtremeScreamVoice).toBe(true);
+    const glob = plan.musicSession.globalStyles.join(' ').toLowerCase();
+    expect(glob).toContain('scream');
+    expect(glob).toContain('grindcore');
+    expect(glob).not.toContain('crisp articulated english diction');
+    expect(plan.musicSession.negativeGlobalStyles).toContain('clean singing');
+    expect(plan.musicSession.negativeGlobalStyles).toContain('operatic melisma');
+    expect(plan.musicSession.sections[0].dspMode).toBe('distort');
+    expect(plan.musicSession.sections[1].dspMode).toBe('stacked');
+  });
 });
