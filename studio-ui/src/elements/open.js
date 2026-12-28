@@ -120,7 +120,7 @@ define('ms-open', class extends El {
   // The recordings of a patch, and what can be taken away now
   async takes(m = this.$('ms-studio')) {
     this.tellNews(); const s = m.studio, rec = this.$('ms-recorder'); if (!s.run.patch) return; await Promise.resolve();
-    const got = await call(`GET /api/takes?patch=${encodeURIComponent(s.run.patch)}`).catch((e) => ({ trouble: e.message })); if (m !== this.$('ms-studio') || !rec.isConnected) return; if (got.trouble) { this.news.textContent = got.trouble; return; }
+    const got = await call(`GET /api/takes?patch=${encodeURIComponent(s.run.patch)}`).catch((e) => ({ trouble: e.message })); if (m !== this.$('ms-studio') || !rec.isConnected) return; if (got.trouble) { show(this.news, html`<p>${this.state.runHere === undefined ? 'Recording needs the newer Studio server. It starts with your next run, or with the console command.' : got.trouble}</p>`); return; }
     if (s.levels && !s.turned.length) s.levels.trims = got.levels?.trims; else s.levels ??= got.levels; this.shelfNow ??= s.run.manifest ? await this.shelf(s.run).catch(() => null) : null; rec.stock(got); this.work(); this.files();
   }
   files() {

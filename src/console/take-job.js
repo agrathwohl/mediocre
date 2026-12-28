@@ -22,6 +22,12 @@ const stem = path.basename(patch, '.scd');
 const home = takesHome(patch);
 const save = (file, data) => { fs.writeFileSync(`${file}.tmp`, JSON.stringify(data, null, 1)); fs.renameSync(`${file}.tmp`, file); };
 
+/** The samples that SuperCollider did not find, by its own log */
+function samplesGone(log) {
+  const missing = [...new Set([...log.matchAll(/Missing central studio bank: (\S+)/g)].map((m) => m[1]))];
+  return { missing, ...(/Studio sample manifest not found/.test(log) && { noSamples: true }) };
+}
+
 /** Runs a program, shows all it says, and gives it back too */
 function run(cmd, args, onChild = () => {}) {
   return new Promise((ok) => {
@@ -42,6 +48,8 @@ if (what === 'look') {
   const of = fs.statSync(t.multi || t.stereo).mtimeMs;
   const own = id === 'first' ? { of } : { ...JSON.parse(fs.readFileSync(path.join(home, id, 'take.json'), 'utf-8')), state: 'stopped', why: 'The Studio was closed during this recording' };
   const info = { ...own, ...lookAt({ stem: path.join(path.dirname(patch), stem), stereo: t.stereo, multi: t.multi, start: own.start || 0, end: own.end ?? null }) };
+  const log = path.join(home, id, `${stem}-sc3.log`);
+  if (id !== 'first' && fs.existsSync(log)) Object.assign(info, samplesGone(fs.readFileSync(log, 'utf-8')));
   if (t.stereo) {
     const { said } = await run('ffmpeg', ['-hide_banner', '-nostats', '-i', t.stereo, '-filter_complex', 'ebur128=peak=true', '-f', 'null', '-']);   // the same measure as in the script
     const lufs = [...said.matchAll(/\bI:\s*(-?[\d.]+) LUFS/g)].at(-1);
@@ -78,8 +86,7 @@ if (what === 'look') {
   info.lufs = pick(/LUFS=(-?[\d.]+)/);
   info.peak = pick(/TP=(-?[\d.]+)/);
   info.breaks = pick(/xruns=(\d+)/);
-  info.missing = [...new Set([...heard.matchAll(/Missing central studio bank: (\S+)/g)].map((m) => m[1]))];
-  if (/Studio sample manifest not found/.test(heard)) info.noSamples = true;
+  Object.assign(info, samplesGone(heard));
   const t = readTakes(patch).find((x) => x.id === id);
   try {
     if (!t?.stereo && !t?.multi) throw new Error(/ABORT: (.+)/.exec(said)?.[1] || /BOOT FAIL/.test(said) && 'SuperCollider did not start' || 'No WAV file was written');

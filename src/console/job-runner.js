@@ -126,8 +126,8 @@ export class StudioJobRunner {
 
   /** The script beside a patch, as `/api/jobs/capture` names it. It records into a folder of its own, so an earlier recording is never replaced. */
   runSc3CaptureScript({ scriptRelPath, mode = 'silent', stereoOnly = false, startSec = null, endSec = null }) {
-    const patch = path.resolve(this.rootDir, String(scriptRelPath)).replace(/_sc3\.sh$/, '.scd');
-    if (!patch.endsWith('.scd') || !fs.existsSync(patch)) throw refuse(404, 'NO_PATCH', 'The patch of this script was not found');
+    const patch = resolveSafeWorkspaceFile(this.rootDir, String(scriptRelPath || '').replace(/_sc3\.sh$/, '.scd'));
+    if (!patch?.endsWith('.scd') || !fs.existsSync(patch)) throw refuse(404, 'NO_PATCH', 'The patch of this script was not found');
     return this.runTake({ patch, play: mode === 'play', stereoOnly, start: startSec, end: endSec });
   }
 
