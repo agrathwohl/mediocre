@@ -1,0 +1,6 @@
+ms-bar-editor .tools { display: flex; flex-wrap: wrap; gap: 14px 28px; } ms-bar-editor .tools .b { padding: 0 12px; } ms-bar-editor .tools p { margin-bottom: 4px; }
+ms-bar-editor .loud .b { min-width: 34px; padding: 0 11px; align-items: flex-end; padding-bottom: 9px; } ms-bar-editor .loud i { width: 10px; background: currentColor; border-radius: 1px; }
+.trial { background: #1d2010; border: 1px solid #5b641b; border-radius: var(--round); padding: 14px 16px; display: grid; gap: 12px; }
+ms-bar-editor .kept li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; } ms-bar-editor .ask { border-top: 1px solid var(--line); padding-top: 14px; display: grid; gap: 6px; }
+ms-bar-editor .ask textarea { flex-basis: 220px; } ms-bar-editor .ask li .b { padding-inline: 4px 8px; }
+@media (max-width: 460px) { ms-bar-editor .tools .b { padding: 0 8px; min-width: 40px; font-size: 14px; } }

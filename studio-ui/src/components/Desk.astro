@@ -1,0 +1,8 @@
+---
+// Mixer strips and the files you can take. files: [{ id, name, ready, note, when }]
+import '../styles/tokens.css'; import '../styles/base.css'; import '../styles/desk.css';
+const { id, as, open, ...props } = Astro.props;
+const json = Object.keys(props).length ? JSON.stringify(props).replace(/</g, '\\u003c') : null;
+---
+<ms-desk id={id} as={as} open={open}>{json && <script is:inline type="application/json" set:html={json} />}</ms-desk>
+<script>import '../elements/desk.js';</script>

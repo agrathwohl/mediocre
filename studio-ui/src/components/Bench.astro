@@ -1,0 +1,8 @@
+---
+// Plays every new sound with its own plugin code. folders: { id: folder }, needs: { defName: why it cannot play yet }
+import '../styles/tokens.css'; import '../styles/base.css'; import '../styles/bench.css';
+const { id, ...props } = Astro.props;
+const json = Object.keys(props).length ? JSON.stringify(props).replace(/</g, '\\u003c') : null;
+---
+<ms-bench id={id}>{json && <script is:inline type="application/json" set:html={json} />}</ms-bench>
+<script>import '../elements/bench.js';</script>

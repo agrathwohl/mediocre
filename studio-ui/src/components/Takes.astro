@@ -1,0 +1,8 @@
+---
+// Two versions side by side. a, b: their names, ideaA, ideaB: what each tries, from: the version they came from, parent: that version's id on the server
+import '../styles/tokens.css'; import '../styles/base.css'; import '../styles/takes.css';
+const { id, as, open, ...props } = Astro.props;
+const json = Object.keys(props).length ? JSON.stringify(props).replace(/</g, '\\u003c') : null;
+---
+<ms-takes id={id} as={as} open={open}>{json && <script is:inline type="application/json" set:html={json} />}</ms-takes>
+<script>import '../elements/takes.js';</script>

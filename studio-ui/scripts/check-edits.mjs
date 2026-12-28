@@ -1,0 +1,8 @@
+// Moves every bar up and down again and checks that only pitches changed. usage: node scripts/check-edits.mjs run.json
+import fs from 'node:fs'; import { parseScoreModel } from '../src/lib/score.js'; import { drumMap, readBar, rewrite } from '../src/lib/abc-notes.js';
+const run = JSON.parse(fs.readFileSync(process.argv[2])), m = parseScoreModel(run.abc); void drumMap; let n = 0, bad = 0;
+run.voices.forEach((v, i) => { if (!v.drum) m.voices[i].bars.forEach((b, k) => { const o = { key: m.headers.K }, was = readBar(b.rawAbc, o);
+  for (const by of [1, -12, .5, 5]) { const now = readBar(rewrite(b.rawAbc, (x) => x + by, o), o); n++; if (now.total !== was.total || now.length !== was.length || now.some((x, j) => Math.abs(x[2] - was[j][2] - by) > 1e-6 || x[0] !== was[j][0] || x[1] !== was[j][1])) { bad++; if (bad < 4) console.log(v.id, k + 1, by, b.rawAbc, '\n ->', rewrite(b.rawAbc, (x) => x + by, o)); } }
+  if (was.length) { const j = was.length >> 1, one = readBar(rewrite(b.rawAbc, (x, q) => q === j ? x + 1 : x, o), o); n++; if (one.length !== was.length || one.some((x, q) => Math.abs(x[2] - was[q][2] - (q === j ? 1 : 0)) > 1e-6)) { bad++; if (bad < 6) console.log('one note', v.id, k + 1, b.rawAbc); }
+    const gone = readBar(rewrite(b.rawAbc, (x, q) => q === j ? null : x, o), o); n++; if (gone.length !== was.length - 1 || gone.some((x, q) => Math.abs(x[2] - was[q < j ? q : q + 1][2]) > 1e-6) || Math.abs(gone.total - was.total) > 1e-6) { bad++; if (bad < 9) console.log('take out', v.id, k + 1, was.total, gone.total, b.rawAbc, '->', rewrite(b.rawAbc, (x, q) => q === j ? null : x, o)); } } }); });
+console.log(`${n} edits, ${bad} changed something they should not`);

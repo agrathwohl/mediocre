@@ -1,0 +1,8 @@
+---
+// The whole movement: mark bars and voices, solo, mute, play. No props.
+import '../styles/tokens.css'; import '../styles/base.css'; import '../styles/score-map.css';
+const { id, as, open, ...props } = Astro.props;
+const json = Object.keys(props).length ? JSON.stringify(props).replace(/</g, '\\u003c') : null;
+---
+<ms-score-map id={id} as={as} open={open}>{json && <script is:inline type="application/json" set:html={json} />}</ms-score-map>
+<script>import '../elements/score-map.js';</script>

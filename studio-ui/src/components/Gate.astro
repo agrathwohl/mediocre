@@ -1,0 +1,8 @@
+---
+// A stop that waits for you. id: the gate's id from the server, title: what it is about
+import '../styles/tokens.css'; import '../styles/base.css'; import '../styles/gate.css';
+const { id: gateId, ...props } = Astro.props;
+const json = JSON.stringify({ id: gateId, ...props }).replace(/</g, '\\u003c');
+---
+<ms-gate>{json && <script is:inline type="application/json" set:html={json} />}</ms-gate>
+<script>import '../elements/gate.js';</script>

@@ -1,0 +1,13 @@
+ms-score-map .map { display: grid; grid-template-columns: 138px minmax(0, 1fr); border-block: 1px solid var(--line); }
+ms-score-map .names { border-right: 1px solid var(--line); }
+ms-score-map .name { display: flex; align-items: center; gap: 2px; padding-left: 4px; }
+ms-score-map .name.on { background: #1d2010; }
+ms-score-map .name button { font: 500 14px/1 var(--sans); color: var(--ink); background: none; border: 0; height: 100%; cursor: pointer; padding: 0; border-radius: 4px; }
+ms-score-map .who { flex: 1; display: flex; align-items: center; gap: 8px; text-align: left; overflow: hidden; padding-inline: 6px !important; }
+ms-score-map .s { width: 30px; font-weight: 700 !important; font-size: 13px !important; color: #8d96b3 !important; }
+ms-score-map .s:hover { color: var(--ink) !important; }
+ms-score-map .s[aria-pressed=true] { background: var(--you); color: var(--on-you) !important; } ms-score-map .m[aria-pressed=true] { background: var(--soft); color: var(--ground) !important; }
+ms-score-map .field { position: relative; cursor: crosshair; touch-action: pan-y; } ms-score-map .field:focus-visible { outline-offset: -2px; }
+ms-score-map canvas { width: 100%; max-width: none; } ms-score-map .top { position: absolute; inset: 0; pointer-events: none; }
+ms-score-map .said { margin-top: var(--s3); min-height: 118px; } ms-score-map .said ul { display: grid; gap: 4px; margin-top: 4px; }
+@media (max-width: 600px) { ms-score-map .map { grid-template-columns: 122px minmax(0, 1fr); } ms-score-map .name { padding: 0; } ms-score-map .who { gap: 5px; padding-inline: 4px 0 !important; font-size: 13px !important; } ms-score-map .s { width: 26px; } }

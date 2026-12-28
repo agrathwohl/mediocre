@@ -1,0 +1,6 @@
+---
+// Holds one run. Every component inside shares the same marks, sound and changes. src: a run.json made by scripts/make-run.mjs. mark: what is marked at first, like '19-22:Cello,Clock'
+const { src, id, mark } = Astro.props;
+---
+<ms-studio src={src} id={id} mark={mark}><slot /></ms-studio>
+<script>import '../lib/element.js';</script>

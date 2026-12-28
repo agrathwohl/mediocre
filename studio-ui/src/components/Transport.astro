@@ -1,0 +1,8 @@
+---
+// Play bar. No props.
+import '../styles/tokens.css'; import '../styles/base.css'; import '../styles/transport.css';
+const { id, as, open, ...props } = Astro.props;
+const json = Object.keys(props).length ? JSON.stringify(props).replace(/</g, '\\u003c') : null;
+---
+<ms-transport id={id} as={as} open={open}>{json && <script is:inline type="application/json" set:html={json} />}</ms-transport>
+<script>import '../elements/transport.js';</script>

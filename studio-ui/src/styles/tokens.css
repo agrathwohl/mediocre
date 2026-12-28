@@ -1,0 +1,13 @@
+/* The whole look is set here. Colours carry meaning, so use the name for the job, not for the colour. */
+:root {
+  color-scheme: dark;
+  --ground: #08090f;  --panel: #10121b;  --raised: #191c29;  --line: #2a2e42;  --line-strong: #4b5170;
+  --ink: #eef1ff;     --soft: #a9b1cb;
+  --you: #e8ff40;     --on-you: #12140a;      /* what you marked, and the one main button */
+  --sound: #00e0f0;   --on-sound: #00191c;    /* what is playing now */
+  --alert: #ff5a86;   --on-alert: #1d030b;    /* it waits for you, or something is wrong */
+  --good: #7be0a4;
+  --sans: 'Inter', system-ui, sans-serif;  --mono: 'JetBrains Mono', ui-monospace, monospace;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 40px; --s7: 72px;
+  --round: 6px;  --tap: 44px;
+}

@@ -1,0 +1,8 @@
+---
+// What to make, as wishes tied to a player and a place. Any field of the brief may be given to start from.
+import '../styles/tokens.css'; import '../styles/base.css'; import '../styles/brief.css';
+const { id, as, open, ...props } = Astro.props;
+const json = Object.keys(props).length ? JSON.stringify(props).replace(/</g, '\\u003c') : null;
+---
+<ms-brief id={id} as={as} open={open}>{json && <script is:inline type="application/json" set:html={json} />}</ms-brief>
+<script>import '../elements/brief.js';</script>

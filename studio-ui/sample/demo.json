@@ -1,0 +1,111 @@
+{
+ "score": "run/run.json",
+ "patch": "run/run.json",
+ "note": "The music here is a 12-bar sample made by hand. Use your own run with scripts/make-run.mjs.",
+ "gate": {
+  "id": "sample-gate",
+  "title": "The sample piece is ready"
+ },
+ "takes": {
+  "a": "First draft",
+  "b": "After 1 pass",
+  "from": "The plan",
+  "ideaA": "As it was first written",
+  "ideaB": "More hi-hat in the walk"
+ },
+ "brief": {
+  "classical": "",
+  "modern": "",
+  "movements": 1,
+  "passes": 3,
+  "wishes": [
+   {
+    "who": "The lead solo",
+    "kind": "produced",
+    "text": "",
+    "move": "1",
+    "part": "middle"
+   }
+  ]
+ },
+ "run": {
+  "note": "These times are made up.",
+  "open": 0,
+  "movements": [
+   {
+    "title": "Sample",
+    "stages": {
+     "plan": {
+      "state": "done",
+      "minutes": 3
+     },
+     "write": {
+      "state": "work",
+      "minutes": 9,
+      "part": 2,
+      "of": 3,
+      "doing": "Writing “It walks”, bars 5 to 8"
+     }
+    }
+   }
+  ]
+ },
+ "bench": {
+  "open": "soft_duck",
+  "folders": {},
+  "needs": {
+   "mcFx_SoftDuck": "This sample has no plugin files. Build one with plugins/wasm/build.sh and name its folder in demo.json."
+  }
+ },
+ "desk": {
+  "files": [
+   {
+    "id": "abc",
+    "name": "Score",
+    "ready": true,
+    "note": ".abc, opens in any ABC editor"
+   },
+   {
+    "id": "mid",
+    "name": "MIDI",
+    "ready": true,
+    "note": ".mid, one track per voice"
+   },
+   {
+    "id": "xml",
+    "name": "Notation for MuseScore or Dorico",
+    "ready": true,
+    "note": ".musicxml"
+   },
+   {
+    "id": "mix",
+    "name": "Stereo mix",
+    "ready": true,
+    "note": "24-bit, 48 kHz"
+   },
+   {
+    "id": "stems",
+    "name": "One file per voice",
+    "ready": true,
+    "note": "24-bit, 48 kHz, lined up from bar 1"
+   },
+   {
+    "id": "dry",
+    "name": "Dry voice stems",
+    "ready": true,
+    "note": "The singing with no effects"
+   },
+   {
+    "id": "plug",
+    "name": "Plugins",
+    "ready": false,
+    "when": "After you build them on the bench"
+   }
+  ]
+ },
+ "mark": "5-8:Lead,Bass",
+ "patchMark": "9-12",
+ "map": "Hear one voice in a few bars, out of a whole piece",
+ "takesNote": "Here A is the first draft and B is the version after one pass.",
+ "open": "soft_duck"
+}

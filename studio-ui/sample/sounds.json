@@ -1,0 +1,51 @@
+{
+ "customFxChains": [
+  {
+   "id": "soft_duck",
+   "defName": "mcFx_SoftDuck",
+   "targetVis": [
+    1
+   ],
+   "sidechainVi": 2,
+   "description": "Low strings step back each time the bass plays, then swell again.",
+   "scoreQuotes": [
+    "barely there"
+   ],
+   "paramADesc": "Depth: how far the strings step back",
+   "paramBDesc": "Swell: how slowly they return"
+  }
+ ],
+ "customVoiceDefs": [],
+ "automationRamps": [
+  {
+   "targetId": "soft_duck",
+   "param": "paramA",
+   "barStart": 3,
+   "barEnd": 8,
+   "startVal": 0.1,
+   "endVal": 0.5,
+   "curve": "linear",
+   "reason": "The walk gets heavier"
+  },
+  {
+   "targetId": "soft_duck",
+   "param": "paramA",
+   "barStart": 9,
+   "barEnd": 12,
+   "startVal": 0.8,
+   "endVal": 0.3,
+   "curve": "linear",
+   "reason": "Open part, then rest"
+  },
+  {
+   "targetId": "soft_duck",
+   "param": "paramB",
+   "barStart": 9,
+   "barEnd": 12,
+   "startVal": 0.2,
+   "endVal": 0.9,
+   "curve": "linear",
+   "reason": "The end hangs longer"
+  }
+ ]
+}

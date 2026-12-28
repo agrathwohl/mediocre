@@ -1,0 +1,5 @@
+---
+// One entry of the library: what is hard, what the part does about it, and the part itself
+const { id, hard, answer } = Astro.props;
+---
+<section id={id} class="part"><div class="say"><h2>{hard}</h2><p>{answer}</p></div><slot /></section>

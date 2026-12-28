@@ -1,0 +1,78 @@
+X:1
+T:Sample for the studio parts
+C:made by hand for this demo
+M:4/4
+L:1/8
+Q:1/4=96
+K:Am
+%%MIDI drummap C 36
+%%MIDI drummap D 38
+%%MIDI drummap E 46
+%%MIDI drummap F 42
+% SEGMENT 1: Before it starts (bars 1-4)
+[V:Lead name="Lead violin" clef=treble]
+%%MIDI program 40
+z8 |
+z4 !mf!e2 g2 |
+"^close, almost whispered"a4 g2 e2 |
+d6 z2 |
+[V:Strings name="Low strings" clef=bass]
+%%MIDI program 48
+!pp!"^barely there"[A,E]8 |
+[A,E]8 |
+!p![F,C]8 |
+[G,D]8 |
+[V:Bass name="Bass" clef=bass]
+%%MIDI program 38
+z8 |
+!mf!A,,2 z2 A,,2 z2 |
+F,,2 z2 F,,2 z2 |
+G,,2 z2 G,,2 z2 |
+[V:Drums name="Drums" clef=perc]
+%%MIDI channel 10
+z8 |
+z8 |
+!mf!C2 z2 D2 z2 |
+C2 z2 D2 E2 |
+% SEGMENT 2: It walks (bars 5-8)
+[V:Lead]
+!mp!e2 g2 a2 c'2 |
+b4 a2 g2 |
+e6 d2 |
+e4 z4 |
+[V:Strings]
+[A,E]8 |
+[E,B,]8 |
+[F,C]8 |
+[E,B,]8 |
+[V:Bass]
+A,,2 A,,2 z2 A,,2 |
+E,,2 E,,2 z2 E,,2 |
+F,,2 F,,2 z2 F,,2 |
+"^drop out on the last beat"E,,2 E,,2 E,,2 z2 |
+[V:Drums]
+C2 F2 D2 F2 |
+C2 F2 D2 F2 |
+C2 F2 D2 F2 |
+C2 D2 D2 z2 |
+% SEGMENT 3: Open (bars 9-12)
+[V:Lead]
+!f!"^now without fear"e'4 d'2 b2 |
+c'2 a2 b2 g2 |
+a4 e4 |
+e8 |
+[V:Strings]
+!f![A,E]4 [A,E]4 |
+[F,C]4 [F,C]4 |
+[D,A,]4 [E,B,]4 |
+[A,E]8 |
+[V:Bass]
+!f!A,,2 A,,2 A,,2 A,,2 |
+F,,2 F,,2 F,,2 F,,2 |
+D,,2 D,,2 E,,2 E,,2 |
+A,,8 |
+[V:Drums]
+!f![CF]2 F2 [DF]2 F2 |
+[CF]2 F2 [DF]2 F2 |
+C2 C2 D2 D2 |
+C8 |

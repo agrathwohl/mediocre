@@ -1,0 +1,61 @@
+---
+import '../styles/tokens.css'; import '../styles/base.css'; import '../styles/library.css';
+import fs from 'node:fs';
+import Studio from '../components/Studio.astro'; import Transport from '../components/Transport.astro'; import ScoreMap from '../components/ScoreMap.astro'; import Notation from '../components/Notation.astro'; import BarEditor from '../components/BarEditor.astro'; import Gate from '../components/Gate.astro'; import Takes from '../components/Takes.astro'; import RunLine from '../components/RunLine.astro'; import Brief from '../components/Brief.astro'; import Ramps from '../components/Ramps.astro'; import Bench from '../components/Bench.astro'; import Desk from '../components/Desk.astro'; import Part from '../components/Part.astro';
+const demo = JSON.parse(fs.readFileSync('public/run/demo.json', 'utf8'));
+const colours = [['--you', 'What you marked, and the one main button'], ['--sound', 'What you hear now'], ['--alert', 'It waits for you, or something is wrong'], ['--ink', 'Text'], ['--soft', 'Less important text'], ['--raised', 'Buttons'], ['--panel', 'Component'], ['--ground', 'Page']];
+---
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Mediocre studio parts</title>
+  <meta name="claude:search" content="A library of working interface parts for a music studio app. You mark bars on a score map, solo a voice, read sheet music or a piano roll, change a bar and hear it first, compare two versions, answer the composer, and play new plugins in the browser. Dark, with yellow and cyan accents. A component library or design system demo." />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;550;600;650;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+</head>
+<body>
+  <header class="wide"><h1>Studio parts</h1><p>Ten working parts for the studio, each one built around something that is hard to do well. {demo.note}</p>
+    <nav aria-label="Parts" class="links"><a href="#map">Score map</a><a href="#read">Notation and piano roll</a><a href="#change">Change a bar</a><a href="#decide">It stops and asks you</a><a href="#forks">Forks</a><a href="#brief">The brief</a><a href="#run">Progress</a><a href="#moves">Sound moves</a><a href="#bench">Plugin bench</a><a href="#mix">Mix and take away</a><a href="#basics">Colours and buttons</a></nav></header>
+  <Studio src={demo.score} id="score" mark={demo.mark}>
+    <main class="wide zone">
+      <Part id="map" hard={demo.map} answer="Drag across the map. What you mark is what every other part here works on. S plays one voice alone, and you can keep the rest faint so you still hear it in place."><ScoreMap /></Part>
+      <Part id="read" hard="Read the score without reading ABC" answer="The bars you marked, as sheet music, a piano roll or text. They are one score: drag a note in the piano roll and the sheet music and the ABC follow."><Notation id="n1" as="sheet" /><div class="gap"></div><Notation id="n2" as="roll" /></Part>
+      <Part id="change" hard="Change one bar and be sure nothing else moved" answer="You hear the change against what you had, it tells you exactly which bars move, and only then do you keep it. Each kept change is one undo."><BarEditor id="e1" /></Part>
+      <Part id="decide" hard="The run stops and wants an answer. What do you say?" answer="Every point in the review has the bars next to it, so you can hear it. Tick what you agree with, add your own words, and read exactly what the composer will get."><Gate id={demo.gate.id} title={demo.gate.title} /></Part>
+      <Part id="forks" hard="Two good versions, and you want the best of both" answer={"Swap A and B while the music keeps playing. The coloured squares are the bars that differ. Then pick each voice from A or B and join them. " + demo.takesNote}><Takes {...demo.takes} /></Part>
+      <ms-wire></ms-wire>
+      <Transport />
+    </main>
+  </Studio>
+  <main class="wide zone">
+    <Part id="brief" hard="Ask for a producer on one solo, not on the whole piece" answer="A wish has a who, a what and a where. The command is always on screen, and the line you just changed is marked. An empty field is left out, never filled in for you. The wishes below are made-up examples."><Brief {...demo.brief} /></Part>
+    <Part id="run" hard="It runs for hours. Where is it, and what can you already have?" answer={"Take what is finished at any step. Do one step again without writing the music again, and see first what that makes out of date. " + demo.run.note}><RunLine {...demo.run} /></Part>
+    <ms-wire></ms-wire>
+  </main>
+  <Studio src={demo.patch} id="patch" mark={demo.patchMark}>
+    <main class="wide zone">
+      <Part id="moves" hard="See what the sounds do, and why" answer="Each row is one sound over the whole movement. Open one to see its line, the reason for it, and the words in the score it came from. Drag a line to change it."><Ramps open={demo.open} /></Part>
+      <Part id="bench" hard="Try a new plugin before you build it" answer="This is the plugin’s own code running in your browser, not a copy of the sound. Play it with the keys, or put it into the piece and let the score move its knobs."><Bench id="b1" {...demo.bench} /></Part>
+      <Part id="mix" hard="Leave with what you need, when you want" answer="Solo and mute here are the same as on the map. Below is everything that is ready to take now."><Desk {...demo.desk} /></Part>
+      <ms-wire></ms-wire>
+      <Transport />
+    </main>
+  </Studio>
+  <main class="wide zone">
+    <Part id="basics" hard="Colour always means the same thing" answer="Three bright colours, one job each. All of it is set in one file, tokens.css.">
+      <div class="basics"><ul class="swatches">{colours.map(([v, t]) => <li><i style={`background:var(${v})`}></i><span>{t}<small class="num">{v}</small></span></li>)}</ul>
+      <div class="stack"><div class="row"><button class="b main">The next step</button><button class="b">Another choice</button><button class="b no">Stop</button><button class="b" disabled>Not now</button></div><div class="row"><div class="join" role="group" aria-label="Example"><button class="b" aria-pressed="true">One</button><button class="b">of</button><button class="b">these</button></div><button class="b hear" aria-pressed="true">Playing</button></div><div class="row"><span class="tag">Note</span><span class="tag ok">Works</span><span class="tag bad">Waiting for you</span><span class="tag you">Yours</span></div></div></div>
+    </Part>
+  </main>
+  <script>
+    import '../elements/wire.js';
+    // The part of the page you are in owns the space bar
+    const zones = [...document.querySelectorAll('ms-studio')], front = (z) => zones.forEach((x) => x.toggleAttribute('data-front', x === z)); front(zones[0]);
+    const io = new IntersectionObserver((list) => { for (const e of list) if (e.isIntersecting) front(e.target); }, { rootMargin: '-45% 0px -45% 0px' }); zones.forEach((z) => io.observe(z));
+    // No server here: a build takes a few seconds and then says it is done, so you can see both states
+    document.addEventListener('build-plugin', (e) => setTimeout(e.detail.done, 5000));
+  </script>
+</body>
+</html>

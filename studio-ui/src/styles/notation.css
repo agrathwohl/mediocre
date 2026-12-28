@@ -1,0 +1,9 @@
+ms-notation .page { border-block: 1px solid var(--line); background: #0c0e16; }
+ms-notation .sheet { overflow-x: auto; padding: 8px 14px; max-height: 620px; overflow-y: auto; } ms-notation .staff { color: var(--ink); min-width: 300px; } ms-notation .staff svg { display: block; }
+ms-notation .new { fill: var(--you) !important; } ms-notation .now { fill: var(--sound) !important; } ms-notation .staff [class*=abcjs-mm] { cursor: pointer; }
+ms-notation .staff .abcjs-staff path, ms-notation .staff path.abcjs-staff { fill: #59607c; stroke: none; }
+ms-notation .roll { overflow: hidden; } ms-notation .keys { position: relative; touch-action: pan-y; } ms-notation .keys canvas { width: 100%; max-width: none; } ms-notation .head { position: absolute; top: 0; bottom: 26px; width: 2px; background: var(--sound); pointer-events: none; }
+ms-notation .lines { padding: 12px 14px; display: grid; gap: 6px; } ms-notation .lines h4 { margin-top: 8px; }
+ms-notation .line { display: grid; grid-template-columns: 34px minmax(0, 1fr) 96px; align-items: start; gap: 8px; } ms-notation .line label { padding-top: 11px; } ms-notation .line textarea { font: 15px/1.5 var(--mono); border-color: var(--line); } ms-notation .line .sum { padding-top: 11px; color: var(--alert); }
+ms-notation .line.new textarea { border-color: var(--you); } ms-notation .line.off textarea { border-color: var(--alert); } ms-notation .line.playing label { color: var(--sound); font-weight: 700; }
+@media (max-width: 600px) { ms-notation .line { grid-template-columns: 26px minmax(0, 1fr); } ms-notation .line .sum { grid-column: 2; padding: 0; } }

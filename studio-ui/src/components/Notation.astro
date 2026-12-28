@@ -1,0 +1,8 @@
+---
+// The marked bars as sheet music, piano roll or ABC text. as: 'sheet' | 'roll' | 'text'
+import '../styles/tokens.css'; import '../styles/base.css'; import '../styles/notation.css';
+const { id, as, open, ...props } = Astro.props;
+const json = Object.keys(props).length ? JSON.stringify(props).replace(/</g, '\\u003c') : null;
+---
+<ms-notation id={id} as={as} open={open}>{json && <script is:inline type="application/json" set:html={json} />}</ms-notation>
+<script>import '../elements/notation.js';</script>

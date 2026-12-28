@@ -1,0 +1,8 @@
+---
+// What each sound does bar by bar, beside the score's own words. open: id of the sound to start with
+import '../styles/tokens.css'; import '../styles/base.css'; import '../styles/ramps.css';
+const { id, as, open, ...props } = Astro.props;
+const json = Object.keys(props).length ? JSON.stringify(props).replace(/</g, '\\u003c') : null;
+---
+<ms-ramps id={id} as={as} open={open}>{json && <script is:inline type="application/json" set:html={json} />}</ms-ramps>
+<script>import '../elements/ramps.js';</script>

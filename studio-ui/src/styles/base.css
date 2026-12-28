@@ -1,0 +1,40 @@
+*, *::before, *::after { box-sizing: border-box; min-width: 0; }
+html { scroll-padding-top: 88px; -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 16px/1.55 var(--sans); overflow-x: clip; }
+h1, h2, h3, h4, p, ul, ol, dl, dd, figure, blockquote { margin: 0; padding: 0; } ul, ol { list-style: none; }
+h1, h2, h3, h4 { line-height: 1.15; text-wrap: balance; }
+a { color: inherit; } canvas, svg, img { display: block; max-width: 100%; }
+[hidden] { display: none !important; }
+
+/* Every component sits in the same kind of surface */
+:is(ms-transport, ms-score-map, ms-notation, ms-bar-editor, ms-gate, ms-takes, ms-run-line, ms-brief, ms-ramps, ms-bench, ms-desk) { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.pad { padding: var(--s4) clamp(14px, 2.4vw, 24px); }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.apart { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); }
+.stack { display: grid; gap: var(--s3); } .grow { flex: 1 1 0; }
+.small { font-size: 14px; } .soft { color: var(--soft); } .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.title { font-size: 20px; font-weight: 650; } .sub { font-size: 16px; font-weight: 600; }
+
+/* Buttons. .main is the one next step; a component shows at most one. */
+.b { min-height: var(--tap); min-width: var(--tap); padding: 0 14px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; font: 500 15px/1.2 var(--sans); color: var(--ink); background: var(--raised); border: 1px solid var(--line); border-radius: var(--round); cursor: pointer; text-align: center; text-decoration: none; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+.b:hover { border-color: var(--line-strong); } .b:active { translate: 0 1px; }
+.b[aria-pressed=true], .b[aria-checked=true] { background: var(--ink); color: var(--ground); border-color: var(--ink); }
+.b.main { background: var(--you); border-color: var(--you); color: var(--on-you); font-weight: 650; }
+.b.hear[aria-pressed=true] { background: var(--sound); border-color: var(--sound); color: var(--on-sound); }
+.b.no { border-color: var(--alert); color: var(--alert); background: none; } .b.bare { background: none; border-color: transparent; } .b.bare:hover { border-color: var(--line); }
+.b:disabled { opacity: .42; cursor: not-allowed; }
+.b svg { width: 14px; height: 14px; fill: currentColor; flex: none; }
+.join { display: inline-flex; } .join .b { border-radius: 0; margin-left: -1px; } .join .b:first-child { border-radius: var(--round) 0 0 var(--round); margin: 0; } .join .b:last-child { border-radius: 0 var(--round) var(--round) 0; } .join .b[aria-checked=true], .join .b[aria-pressed=true] { z-index: 1; }
+:focus-visible { outline: 2px solid var(--you); outline-offset: 2px; border-radius: var(--round); }
+
+input, textarea, select { font: 16px/1.45 var(--sans); color: var(--ink); background: var(--ground); border: 1px solid var(--line-strong); border-radius: var(--round); padding: 9px 12px; min-height: var(--tap); width: 100%; }
+textarea { resize: vertical; field-sizing: content; } ::placeholder { color: #7d86a3; opacity: 1; }
+input[type=checkbox] { width: 22px; height: 22px; min-height: 0; accent-color: var(--you); margin: 0; flex: none; }
+input[type=range] { padding: 0; border: 0; background: none; accent-color: var(--ink); min-height: 32px; }
+label { font-size: 14px; color: var(--soft); }
+.tag { display: inline-block; padding: 1px 8px; border-radius: 4px; background: var(--raised); color: var(--soft); font-size: 13px; line-height: 1.6; }
+.tag.bad { background: #3a1322; color: #ffb0c5; } .tag.ok { background: #12301f; color: #a5eec3; } .tag.you { background: #34390f; color: #eeff7d; }
+.lane-dot { width: 10px; height: 10px; border-radius: 2px; background: var(--c); flex: none; display: inline-block; }
+pre { margin: 0; overflow-x: auto; font: 14px/1.6 var(--mono); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (prefers-reduced-motion: no-preference) { .b { transition: background .12s, border-color .12s; } }

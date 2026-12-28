@@ -1,0 +1,8 @@
+---
+// Progress of a long run. movements: [{ title, stages: { plan|write|design|sing|record|plugins: { state, minutes, part, of } } }]
+import '../styles/tokens.css'; import '../styles/base.css'; import '../styles/run-line.css';
+const { id, as, open, ...props } = Astro.props;
+const json = Object.keys(props).length ? JSON.stringify(props).replace(/</g, '\\u003c') : null;
+---
+<ms-run-line id={id} as={as} open={open}>{json && <script is:inline type="application/json" set:html={json} />}</ms-run-line>
+<script>import '../elements/run-line.js';</script>
