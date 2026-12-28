@@ -1,0 +1,88 @@
+{
+ "morph": {
+  "knob": "wallCut"
+ },
+ "code": "M3OW",
+ "from": "Mahler x Andy Stott",
+ "kind": "fx",
+ "fx": [
+  "m3OpeningWall",
+  "m3ConcertHall"
+ ],
+ "tail": 12,
+ "knobs": [
+  {
+   "id": "wallGrit",
+   "name": "Wall grit",
+   "min": 0,
+   "max": 1,
+   "def": 0.5,
+   "args": [
+    {
+     "arg": "wallDriveBus",
+     "from": 1,
+     "to": 3.6
+    },
+    {
+     "arg": "wallGritBus",
+     "from": 0,
+     "to": 0.22
+    },
+    {
+     "arg": "wallResBus",
+     "from": 0.1,
+     "to": 0.36
+    },
+    {
+     "arg": "revMixBus",
+     "from": 0,
+     "to": 0.44
+    }
+   ]
+  },
+  {
+   "id": "wallCut",
+   "name": "Wall cut",
+   "arg": "wallCutBus",
+   "min": 400,
+   "max": 18000,
+   "def": 2683,
+   "skew": 0.3394
+  },
+  {
+   "id": "wallWow",
+   "name": "Wall wow",
+   "arg": "wallWowBus",
+   "min": 0,
+   "max": 0.75,
+   "def": 0.375
+  },
+  {
+   "id": "revRt60",
+   "name": "Rev rt60",
+   "arg": "revRt60Bus",
+   "min": 4.5,
+   "max": 12,
+   "def": 8.25
+  }
+ ],
+ "fixed": {
+  "dynGainBus": 1,
+  "hissBus": 0.45
+ },
+ "set": {
+  "m3OpeningWall": {
+   "wallInBus": 16,
+   "masterOut": 0
+  },
+  "m3ConcertHall": {
+   "revInBus": 16,
+   "masterOut": 0,
+   "fxOut": 46
+  }
+ },
+ "name": "Mouths Open",
+ "tagline": "Opens a low-pass filter on your sound from a 400 Hz hum to 18 kHz, with tape wow, grit and a long hall reverb.",
+ "why": "In Build I-b the chorus has been humming with closed lips, then the score says \"mouths open - VE-NI\" and the muffled hum becomes a bright sung word while the tape filter climbs from 900 Hz to 1.8 kHz. The plugin does the same to any track: it starts as a closed-mouth hum at 400 Hz, and turning up the cut opens the mouth.",
+ "level": 0.555
+}

@@ -33,7 +33,7 @@ All 21 SynthDefs of this repository's own generator, all 72 in the Mahler x Stot
 | `engine/` | `Engine.h` plays the voices, `Faceplate.h` draws the window, `Plugin.cpp` joins them to JUCE |
 | `exports/` | one folder for each plugin. The file formats are in [FORMATS.md](FORMATS.md) |
 | `moves/` | finds the ideas of a finished piece, writes `plugin.json` for them, and checks the score's promises: see [its page](moves/README.md) |
-| `film/` | records a plugin's window and sound from a script: build with `-DFILM=ON`, then `film_hammer film/hammer.json out`. The two effects need a wav to work on, named in their script |
+| `film/` | records a plugin's window and sound from a script: build with `-DFILM=ON`, then `film_hammer film/hammer.json out`. The effects need a wav to work on, named in their script |
 | `tests/` | see below |
 
 `exports/*/build/` (compiled SynthDefs and recordings) and `synths.scd` are not in git, because this repository is public. Without them an export cannot be built. On Linux the window needs `libegl-dev` and `libgl-dev`.
@@ -44,6 +44,7 @@ All 21 SynthDefs of this repository's own generator, all 72 in the Mahler x Stot
 |---|---|
 | `blocks_test.sh` | 212 sound blocks and operators against SuperCollider |
 | `engine_test.sh` | no memory allocation while playing, note-off, voice stealing, pedal, block sizes, sample rates |
+| `knobs_test.cpp` | how much each knob changes the sound (used by `moves/live_knobs.py`) |
 | `against_sc.cpp` | the same notes through SuperCollider and through the C++, sample by sample |
 | `clap_test.cpp` | the finished CLAP files, as a host opens them, with allocations counted |
 | `carla_test.py`, `reaper_test.lua` | loading and playing in Carla and Reaper |

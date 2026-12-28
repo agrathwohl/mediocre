@@ -16,7 +16,7 @@ const productSchema = z.object({
   art: z.array(z.object({ id: z.string(), motion: z.enum(MOTIONS), from: z.number(), to: z.number() })),
 });
 
-export function buildPrompt({ source, kind, knobs, score, bible, movement }) {
+export function buildPrompt({ source, kind, knobs, score, bible, movement, taken = [] }) {
   const { events, shapes } = movementParts(movement);
   return `A sound from a finished piece of music is being made into an audio plugin that musicians will load in their DAW. ${kind === 'fx' ? 'It is an effect: audio goes in, changed audio comes out.' : 'It is an instrument played from a keyboard.'} Give the plugin its product name, and choose its window from the piece's own pictures.
 
@@ -42,8 +42,8 @@ TASK 1: THE NAME
 First work out what a player hears when they use this plugin. Then look through the score and the bible for the one exact moment, marking or fact that is coolest about this sound and also says what it does. Make the name from that.
 - 1 to 3 words that a musician would remember, say out loud and buy.
 - It comes from this score. If it could be printed on any other plugin of the same type, it is wrong: no "Tape Dream", no "Sub Synth", no mood words joined to a gear word.
-- No names of composers or artists. Not the name of a plugin, synth, pedal or audio company that already exists.
-- tagline: one plain line that says what the plugin does to a sound.
+- No names of composers or artists. Not the name of a plugin, synth, pedal or audio company that already exists.${taken.length ? ` Also taken, by our own plugins: ${taken.join(', ')}.` : ''}
+- tagline: one plain line that says what the plugin does to a sound. Mention only what its knobs or the source really change.
 - quote: the words from the score or the bible that the name comes from, copied character for character from the text above.
 - why: one or two plain sentences that tell a musician what happens at that moment and why the sound does the same. Contains the quote, unchanged.
 - runnersUp: exactly 5 other names under the same rules, each from a different moment, with one line that says where it comes from.
@@ -64,13 +64,14 @@ export const quoteIsReal = (quote, sources) => squeeze(quote).length >= 8 && sou
 /** Words of the score's C: line, which the name must not use. */
 const composerWords = (abc) => (abc.match(/^C:(.*)$/m)?.[1].replace(/\(.*?\)/g, '').match(/\p{L}{3,}/gu) ?? []).map((w) => w.toLowerCase());
 
-export function productErrors(product, { abc, bible, knobs, movement }) {
+export function productErrors(product, { abc, bible, knobs, movement, taken = [] }) {
   const errors = [];
   const composers = composerWords(abc);
   if (!quoteIsReal(product.quote, [abc, bible])) errors.push(`this quote is not in the score or the bible: "${product.quote}"`);
   if (!squeeze(product.why).includes(squeeze(product.quote))) errors.push('why does not contain the quote unchanged');
   for (const { name } of [product, ...product.runnersUp]) {
     if (!name.trim() || name.trim().split(/\s+/).length > 3) errors.push(`"${name}" is not 1 to 3 words`);
+    if (taken.some((t) => t.toLowerCase() === name.trim().toLowerCase())) errors.push(`"${name}" is already the name of another of our plugins`);
     if (composers.some((c) => name.toLowerCase().includes(c))) errors.push(`"${name}" uses a composer's name`);
   }
   if (product.runnersUp.length !== 5) errors.push('give exactly 5 runners-up');

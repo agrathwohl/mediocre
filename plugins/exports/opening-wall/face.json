@@ -1,0 +1,179 @@
+{
+ "work": "Symphony of a Thousand Subwoofers",
+ "movement": "III. The Long Ascent",
+ "source": "docs/mahler-stott/assets/mvt3.json",
+ "scenes": [
+  {
+   "morph": 0,
+   "label": "Preludes: cathedral dark, G pedal, the dry horn",
+   "background": "cathedral-ascent",
+   "text": null,
+   "bg": "#2a3440",
+   "fg": "#c8ccd4",
+   "cursor": "#5a6a80",
+   "palette": {
+    "8": "#000a00"
+   }
+  },
+  {
+   "morph": 0.3,
+   "label": "Build I-b: C-sharp by tape speed",
+   "background": "cathedral-ascent",
+   "text": "text-rise",
+   "bg": "#3e3a3a",
+   "fg": "#e0d8c8",
+   "cursor": "#a8843c",
+   "palette": {
+    "8": "#6173b3"
+   }
+  },
+  {
+   "morph": 0.55,
+   "label": "Build I-c: Accende lumen sensibus",
+   "background": "cathedral-ascent",
+   "text": "text-rise",
+   "bg": "#3a2e1c",
+   "fg": "#f0e0c0",
+   "cursor": "#c89a3c",
+   "palette": {
+    "8": "#99a6cc"
+   }
+  },
+  {
+   "morph": 0.8,
+   "label": "Build I-d: Infirma nostri corporis",
+   "background": "cathedral-ascent",
+   "text": "text-rise",
+   "bg": "#5a4622",
+   "fg": "#fff4dc",
+   "cursor": "#e8c070",
+   "palette": {
+    "8": "#ccd9e6"
+   }
+  },
+  {
+   "morph": 1,
+   "label": "FIRST SUMMIT: E-flat, suspended",
+   "background": "cathedral-ascent",
+   "text": "text-rise",
+   "bg": "#7a6438",
+   "fg": "#fffaf0",
+   "cursor": "#fff0d0",
+   "palette": {
+    "8": "#ffffff"
+   }
+  }
+ ],
+ "shaders": {
+  "cathedral-ascent": "float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}\nfloat arch(vec2 q,float w){float dx=abs(q.x);if(q.y<0.62)return 0.0;if(q.y<0.84)return step(dx,w);return step(length(vec2(dx,q.y-0.84)),w);}\nvoid mainImage(out vec4 fragColor,in vec2 fragCoord){\n vec2 uv=fragCoord/iResolution.xy;\n vec4 term=texture(iChannel0,uv);\n vec3 P=iPalette[8];\n float lv=P.r,sp=P.g,tr=P.b,t=iTime;\n vec3 base=iBackgroundColor,lit=iCursorColor;\n float ar=iResolution.x/iResolution.y;\n vec2 q=vec2((uv.x-0.5)*ar,uv.y);\n float fill=mix(0.1,0.98,lv);\n float below=smoothstep(fill+0.1,fill-0.15,uv.y);\n vec3 col=base*(0.5+0.5*uv.y);\n col=mix(col,mix(base,lit,0.3),below*(0.25+0.4*lv));\n float pil=0.0;\n for(int i=1;i<=4;i++){float x=float(i)*0.32;pil=max(pil,smoothstep(0.045,0.025,abs(abs(q.x)-x)));}\n pil*=step(uv.y,0.9);\n col=mix(col,mix(base*0.6,lit,0.15+0.7*below*(0.3+lv)),pil*0.75);\n float hw=mix(0.6,0.11,clamp(uv.y/0.62,0.0,1.0));\n float st=step(abs(q.x),hw)*step(uv.y,0.62);\n float ln=smoothstep(0.85,1.0,fract(uv.y*18.0+t*sp*0.3));\n col=mix(col,mix(base*0.8,lit,0.1+0.4*below)+lit*ln*0.25*(0.3+lv),st*0.6);\n float inner=arch(q,0.11);\n float rim=arch(q,0.135)-inner;\n float halo=exp(-length(q-vec2(0.0,0.76))*5.0)*(0.15+0.6*lv);\n col+=lit*halo*(1.0-inner)*0.6;\n col=mix(col,lit*(0.4+0.6*lv),rim);\n col=mix(col,base*0.25,inner);\n vec2 g=vec2(uv.x*48.0,uv.y*26.0-t*(0.1+sp*0.8));\n vec2 id=floor(g);vec2 f=fract(g)-0.5;\n float mo=step(0.94,h21(id))*smoothstep(0.15,0.0,length(f));\n col+=lit*mo*0.3*(0.2+lv)*(1.0-inner);\n float per=mix(16.0,8.0,lv);\n float br=0.5+0.5*sin(6.2832*t/per);\n float band=smoothstep(0.05+0.08*br,0.0,uv.y);\n col=mix(col,mix(base,lit,0.25)*1.1,band*0.55);\n col+=lit*tr*0.35*exp(-length(vec2(q.x*2.5,uv.y))*9.0);\n col+=(h21(fragCoord+fract(t*7.0)*91.0)-0.5)*0.045;\n float m=clamp(length(term.rgb-iBackgroundColor)*2.0,0.0,1.0);\n fragColor=vec4(mix(clamp(col,0.0,1.0),term.rgb,m),1.0);\n}\n",
+  "text-rise": "void mainImage(out vec4 fragColor,in vec2 fragCoord){\n vec2 uv=fragCoord/iResolution.xy;\n vec2 px=1.0/iResolution.xy;\n float lv=iPalette[8].r,sp=iPalette[8].g;\n float w=sin(uv.y*50.0-iTime*(0.8+3.0*sp))*px.x*(0.4+1.2*lv);\n vec4 term=texture(iChannel0,uv+vec2(w,-lv*2.0*px.y));\n float m=clamp(length(term.rgb-iBackgroundColor)*2.0,0.0,1.0);\n float sh=0.92+0.08*sin(uv.x*40.0+uv.y*25.0-iTime*(1.0+2.0*sp));\n vec3 c=mix(term.rgb,min(term.rgb+iCursorColor*0.5,vec3(1.0)),lv*0.6)*mix(1.0,sh,lv);\n fragColor=vec4(mix(term.rgb,c,m),1.0);\n}\n"
+ },
+ "art": [
+  {
+   "name": "THE HISS at 400 Hz",
+   "shape": [
+    "▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁",
+    " ·  ░ · ·  ░ ·  · ",
+    "░ · · ░  · ░ · ░ ·",
+    " ░·░ · ░░ · ░·░ · ",
+    "░░·░░·░▒░·░░·░▒░░░",
+    "▒░▒░▒▒░▒▒░▒░▒▒░▒░▒",
+    "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔"
+   ],
+   "color": "#c8ccd4",
+   "motion": "drift",
+   "morph": [
+    0,
+    0.4
+   ]
+  },
+  {
+   "name": "THE TAPE, as the motor engages and starts speeding up",
+   "shape": [
+    "╭──────╮        ",
+    "   ╭╯ ╲ │ ╱╰╮       ",
+    "   │ ── ◉ ──│ ▸     ",
+    "   ╰╮ ╱ │ ╲╭╯ ▸▸    ",
+    "    ╰──────╯ ▸▸▸    ",
+    "░░▒▒▓▓██████▶▶▶▶▶"
+   ],
+   "color": "#8a7a5a",
+   "motion": "sag",
+   "morph": [
+    0.1,
+    0.5
+   ]
+  },
+  {
+   "name": "The Chorus singing Veni Creator in block chords",
+   "shape": [
+    "╔══════╗          ",
+    "  ╔══════╗║██████║╔══════╗  ",
+    "  ║██████║║██▀▀██║║██████║  ",
+    "  ║██▀▀██║║██  ██║║██▀▀██║  ",
+    "  ║██  ██║║██▄▄██║║██  ██║  ",
+    "  ║██▄▄██║║██████║║██▄▄██║  ",
+    "  ║██████║║▓▓▓▓▓▓║║██████║  ",
+    "  ║▓▓▓▓▓▓║║▒▒▒▒▒▒║║▓▓▓▓▓▓║  ",
+    "  ║▒▒▒▒▒▒║║░░░░░░║║▒▒▒▒▒▒║  ",
+    "  ╚══════╝╚══════╝╚══════╝  ",
+    "░░▒▒▓▓████████████████▓▓▒▒░░"
+   ],
+   "color": "#ffffff",
+   "motion": "breathe",
+   "morph": [
+    0.25,
+    1
+   ]
+  },
+  {
+   "name": "Accende lumen, the rising block chords",
+   "shape": [
+    "╲ ✶ ╱ ",
+    "                     ░░░░░ ",
+    "                ▒▒▒▒▒░░░░░ ",
+    "                ▒▒▒▒▒░░░░░ ",
+    "           ▓▓▓▓▓▒▒▒▒▒░░░░░ ",
+    "           ▓▓▓▓▓▒▒▒▒▒░░░░░ ",
+    "      █████▓▓▓▓▓▒▒▒▒▒░░░░░ ",
+    "      █████▓▓▓▓▓▒▒▒▒▒░░░░░ ",
+    " ██████████▓▓▓▓▓▒▒▒▒▒░░░░░ ",
+    " ██████████▓▓▓▓▓▒▒▒▒▒░░░░░ ",
+    "▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀"
+   ],
+   "color": "#fff0d0",
+   "motion": "still",
+   "morph": [
+    0.45,
+    0.8
+   ]
+  },
+  {
+   "name": "The First Summit, with the destination arriving",
+   "shape": [
+    "╲   ║   ╱               ",
+    "                ▄▄█████▄▄               ",
+    "          ───  ▐█████████▌  ───         ",
+    "                ▀▀█████▀▀               ",
+    "                · ·  ·  · ·             ",
+    "                    ▲                   ",
+    "                   ◢█◣                  ",
+    "                  ◢▓█▓◣                 ",
+    "                 ◢▒▓█▓▒◣                ",
+    "               ◢░▒▓███▓▒░◣              ",
+    "             ◢░░▒▓█████▓▒░░◣            ",
+    "           ◢░░▒▒▓███████▓▒▒░░◣          ",
+    "         ◢░░░▒▒▓▓███████▓▓▒▒░░░◣        ",
+    "      ◢░░░▒▒▒▓▓▓█████████▓▓▓▒▒▒░░░◣     ",
+    "   ◢░░░░▒▒▒▒▓▓▓▓█████████▓▓▓▓▒▒▒▒░░░░◣  ",
+    "▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀"
+   ],
+   "color": "#8fb0a4",
+   "motion": "breathe",
+   "morph": [
+    0.78,
+    1
+   ]
+  }
+ ]
+}

@@ -1,0 +1,132 @@
+{
+ "morph": {
+  "knob": "tapeCut"
+ },
+ "code": "M2TW",
+ "from": "Mahler x Andy Stott",
+ "kind": "fx",
+ "fx": [
+  "m2VoiceStrip",
+  "m2TapeWall",
+  "m2EtherealDub",
+  "m2GrowingHall"
+ ],
+ "tail": 12,
+ "knobs": [
+  {
+   "id": "tapeCut",
+   "name": "Tape cut",
+   "min": 0,
+   "max": 1,
+   "def": 0.5,
+   "args": [
+    {
+     "arg": "tapeWobbleBus",
+     "from": 0.06,
+     "to": 1
+    },
+    {
+     "arg": "revRt60Bus",
+     "from": 3.2,
+     "to": 14.5
+    },
+    {
+     "arg": "tapeCutBus",
+     "from": 16000,
+     "to": 100,
+     "exp": true
+    }
+   ]
+  },
+  {
+   "id": "tapeGrit",
+   "name": "Tape grit",
+   "min": 0,
+   "max": 1,
+   "def": 0.5,
+   "args": [
+    {
+     "arg": "tapeGritBus",
+     "from": 0,
+     "to": 0.34
+    },
+    {
+     "arg": "tapeDriveBus",
+     "from": 1,
+     "to": 5.45
+    },
+    {
+     "arg": "drumCrushBus",
+     "from": 0,
+     "to": 1
+    },
+    {
+     "arg": "tapeResBus",
+     "from": 0.18,
+     "to": 0.45
+    }
+   ]
+  },
+  {
+   "id": "dryBypass",
+   "name": "Dry bypass",
+   "min": 0,
+   "max": 1,
+   "def": 0,
+   "args": [
+    {
+     "arg": "dryBypassBus",
+     "from": 0,
+     "to": 1
+    },
+    {
+     "arg": "revMixBus",
+     "from": 0.55,
+     "to": 0
+    }
+   ]
+  }
+ ],
+ "fixed": {
+  "dynGainBus": 1,
+  "directModeBus": 0,
+  "directGainBus": 0.9,
+  "ccVolBus": 1,
+  "ccExprBus": 1,
+  "ccFiltBus": 1,
+  "ccResBus": 0,
+  "ccRevBus": 0
+ },
+ "set": {
+  "m2VoiceStrip": {
+   "inBus": 16,
+   "tapeOut": 24,
+   "masterOut": 0,
+   "revOut": 26,
+   "dubOut": 28,
+   "directOut": 46,
+   "revSend": 0.64,
+   "dubSend": 0.62,
+   "onTape": 1
+  },
+  "m2TapeWall": {
+   "tapeInBus": 24,
+   "masterOut": 0
+  },
+  "m2EtherealDub": {
+   "dubInBus": 28,
+   "masterOut": 0,
+   "revOut": 26,
+   "fxOut": 46
+  },
+  "m2GrowingHall": {
+   "revInBus": 26,
+   "masterOut": 0,
+   "fxOut": 46
+  }
+ },
+ "name": "Test Copy",
+ "tagline": "Puts your sound on wobbling tape and darkens it from full range down to a low rumble, with grit to add and a dry bypass to cut back to the original.",
+ "why": "When the recorder first rolls under the dance, the score marks the tape part \"test copy - tape at full speed, same pitch, a hair late\", and from there each strain's copy gets darker and dirtier. The plugin does the same to your track: it makes a slightly late, wavering tape copy at the same pitch, then dulls and roughens it as you turn the knobs.",
+ "level": 0.599
+}

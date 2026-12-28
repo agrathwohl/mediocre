@@ -1,7 +1,7 @@
 """Turns moves that live in the patch into plugin.json files for the compiler: the synths, how they are joined, and the knobs that were measured.
 
 One plugin holds all moves of a movement that share effects. Nothing is invented: every setting comes from the recording."""
-import json, os, re
+import math, re
 from moves import silent, unit
 
 IN, OUT, JOIN, NOWHERE = 16, 0, 24, 46
@@ -27,6 +27,15 @@ def chain(p, cast):
 
 def value(p, bus, t): return next((v for s, v in reversed(p.rec.sets.get(bus, [])) if s <= t), 0.0)
 
+def usual(p, bus, a, b):
+    """the value a setting has for most of the time between a and b"""
+    ev = [(a, value(p, bus, a))] + [(t, v) for t, v in p.rec.sets.get(bus, []) if a < t < b] + [(b, 0.0)]; hold = {}
+    for (t, v), (u, _) in zip(ev, ev[1:]): hold[v] = hold.get(v, 0) + u - t
+    half = sum(hold.values()) / 2; k = 0.0
+    for v in sorted(hold):
+        k += hold[v]
+        if k >= half: return v
+
 def plugin(p, group, work, movement):
     """group: [Move]. Returns plugin.json as a dict, or the reason why these moves are not a plugin"""
     fx = chain(p, sorted({u for m in group for u in m.cast}, key=lambda u: -p.new[u[0]])); links = [m for m in group if m.kind == 'link']; voice = None
@@ -35,7 +44,7 @@ def plugin(p, group, work, movement):
         _, name, writers = min(((min(map(waits, w)), -p.alone.get(n, 0)), n, [u for u in w if waits(u) == min(map(waits, w))]) for n, w, _ in m.links)     # one that needs no other sound to start it
         hits = [n for n in p.rec.nodes if n.synth in {u[0] for u in writers} and t[1] <= n.time < t[2]]; voice = hits[len(hits) // 2] if hits else None
     if not fx: return 'no effect in it: only synths that play notes'
-    nodes = fx + ([voice] if voice else []); when = max((m.test[0] for m in group), default=0); own = {}; wire = {}
+    nodes = fx + ([voice] if voice else []); when = max((m.test[0] for m in group), default=0); own = {}; wire = {}; k = max(group, key=lambda m: m.score).sections[0]; stretch = p.secs[k][1:3]
     made = {int(n.args[c]) for n in fx for c in ports(p.rec.synths[n.synth], 'writes', 'ar')}; read = {int(n.args[c]) for n in fx for c in ports(p.rec.synths[n.synth], 'reads', 'ar')}
     names = {}                                                                            # control bus -> one name used by all synths
     for n in nodes:
@@ -54,9 +63,11 @@ def plugin(p, group, work, movement):
     def knob(controls, start=.5):
         args = [{'arg': names[b], 'from': short(a), 'to': short(z), **({'exp': True} if c == 'exponential' else {})} for b, a, z, c in controls if b in names and b not in used]
         if not args: return
-        used.update(b for b, *_ in controls); lead = max(args, key=lambda a: abs(a['to'] - a['from']) / max(abs(a['to']), abs(a['from']), 1e-9)); i = re.sub(r'Bus$', '', lead['arg'])
+        used.update(b for b, *_ in controls); lead = max(args, key=lambda a: 1 + math.log10(max(a['to'], a['from']) / min(a['to'], a['from'])) if a.get('exp') and min(a['to'], a['from']) > 0 else abs(a['to'] - a['from']) / max(abs(a['to']), abs(a['from']), 1e-9)); i = re.sub(r'Bus$', '', lead['arg'])
         k = {'id': i, 'name': word(lead['arg'])}
         knobs.append({**k, 'min': 0, 'max': 1, 'def': start, 'args': args} if len(args) > 1 else {**k, 'arg': args[0]['arg'], 'min': min(args[0]['from'], args[0]['to']), 'max': max(args[0]['from'], args[0]['to']), 'def': short(args[0]['from'] + (args[0]['to'] - args[0]['from']) * start)})
+        q = knobs[-1]; lo, hi = q['min'], q['max']
+        if len(args) == 1 and lo > 0 and hi / lo > 8: mid = math.sqrt(lo * hi); q['skew'] = short(math.log(.5) / math.log((mid - lo) / (hi - lo))); q['def'] = short(mid) if start == .5 else q['def']     # the ear hears ratios: the middle of the knob is the middle to the ear
     number = {v[0]: k[1] for k, v in ((k, (n,)) for k, n in p.rec.names.items() if k[0] == 'kr')}
     for m in group:
         if m.kind == 'path':
@@ -69,9 +80,10 @@ def plugin(p, group, work, movement):
         if b not in used and b not in linked and b not in p.links and len({short(x) for x in v}) >= 3 and p.rec.names.get(('kr', b), '').startswith(('cc', 'dyn', 'direct')) is False: knob([(b, min(v), max(v), 'straight')])
     main = max(fx, key=lambda n: p.new[n.synth]).synth; out = {'code': 'M%d%s' % (movement, ''.join(w[0] for w in re.findall('[A-Z][a-z]+', main))[:2].ljust(2, 'x')), 'from': work, 'kind': 'fx'}
     if voice: out.update(voice=voice.synth, wrap=False, strike='every', voices=6, hold=short(voice.args[p.rec.synths[voice.synth].params['sustain']]) if 'sustain' in p.rec.synths[voice.synth].params else 4); knobs.insert(0, {'id': 'every', 'name': 'Every', 'min': 0, 'max': 8, 'def': 2, 'step': 1, 'unit': 'bars'})
-    fixed = {k: short(value(p, b, when if len(p.reads[b]) > 1 else .05)) for b, k in names.items() if b not in used and b not in linked and b not in p.links}
+    fixed = {k: short(value(p, b, when) if len(p.reads[b]) > 1 else usual(p, b, *stretch)) for b, k in names.items() if b not in used and b not in linked and b not in p.links}
     out.update(fx=[n.synth for n in fx], tail=12, knobs=knobs[:12], fixed=fixed, set={k: v for k, v in own.items() if v}, name=word(re.sub(r'^m\d', '', main)), tagline='', why='')
-    if knobs: out['morph'] = {'knob': next((k['id'] for k in knobs if 'args' in k), knobs[-1]['id'])}
+    if not knobs: return 'nothing in it to turn: its settings stand still in the piece'
+    out['morph'] = {'knob': next((k['id'] for k in knobs if 'args' in k), knobs[-1]['id'])}
     return out
 
 def specs(p, moves, work, movement):

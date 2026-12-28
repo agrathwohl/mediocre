@@ -52,8 +52,8 @@ def main(ex, out):
     L.append(table('int', 'written', [str(b(a)) for a in sorted(writes)]).replace('{{{', '{{').replace('}}}', '}}').replace('}, {', ', '))
     L.append(table('Zone', 'zones', ['%s, %s, %s' % (q(z['file']), lit(z['root']), lit(z.get('gain', 1))) for z in j.get('samples') or []]))
     ids = [k['id'] for k in j['knobs']]; m = j.get('morph') or {}; g = m.get('grow', 0)
-    L.append('inline constexpr Setup setup{%s, %s, %s, %d, %s, %s, %d, %d, %d, %d, %d, %s};' % (q(j['name']), q(j.get('from', '')), 'true' if fx else 'false', j.get('voices', 16), lit(j.get('hold', 300)), lit(j.get('amp', .5)), j.get('seed', 1234),
-        ids.index(j['strike']) if j.get('strike') else -1, ids.index(m['knob']) if m.get('knob') else -1, bus[m['bus']] if m.get('bus') else -1, ids.index(g) if isinstance(g, str) else -1, lit(0 if isinstance(g, str) else g)))
+    L.append('inline constexpr Setup setup{%s, %s, %s, %d, %s, %s, %d, %d, %d, %d, %d, %s, %s};' % (q(j['name']), q(j.get('from', '')), 'true' if fx else 'false', j.get('voices', 16), lit(j.get('hold', 300)), lit(j.get('amp', .5)), j.get('seed', 1234),
+        ids.index(j['strike']) if j.get('strike') else -1, ids.index(m['knob']) if m.get('knob') else -1, bus[m['bus']] if m.get('bus') else -1, ids.index(g) if isinstance(g, str) else -1, lit(0 if isinstance(g, str) else g), lit(j.get('level', 1))))
     L.append('inline constexpr float tail = %s, latency = %s;' % (lit(j.get('tail', 4)), lit(j.get('latency', 0)))); L.append('}')
     open(out + '/bound.h', 'w').write('\n'.join(L) + '\n')
 if __name__ == '__main__': main(sys.argv[1], sys.argv[2])

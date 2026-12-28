@@ -18,6 +18,8 @@ node promises.mjs work.json out --again                   # measures the same pr
 
 `work.json` names the files of the piece; the top of `find.py` lists them. Needs Python 3 with numpy, and `scsynth`.
 
+To make a finished plugin, copy `out/plugins/NAME` to `plugins/exports/`, then run the printed command with that folder as `-o`, plus `--score`, `--bible`, `--movement` and `--claude-code`. The Mahler x Stott plugins "Test Copy" and "Mouths Open" were made this way.
+
 ## Good to know
 
 - `render.py` renders a place twice: as it is, and with one thing taken out. It fixes the random numbers and also renders the same thing twice. A change counts only if it is at least 0.5 dB and at least twice the difference between two equal renders.
@@ -29,6 +31,7 @@ node promises.mjs work.json out --again                   # measures the same pr
 |---|---|
 | `find.py`, `moves.py`, `paths.py`, `notes.py` | find the ideas |
 | `spec.py` | writes `plugin.json` |
+| `live_knobs.py` | builds the sound engine of a new plugin, turns every knob, and takes out the ones that do nothing. `generate/index.js` runs it before a plugin of `find.py` gets its name |
 | `reason.mjs` | names the ideas that were found, with a quote for each |
 | `promises.mjs`, `measure.py` | list and check the promises |
 | `record.py`, `render.py`, `words.py` | read the recording, compare sounds, read the score's written lines |
