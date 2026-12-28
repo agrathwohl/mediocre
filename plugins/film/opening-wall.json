@@ -1,1 +1,1 @@
-{"seconds":16,"input":"opening-wall.wav","tempo":120,"notes":[],"knobs":[[0,0,"wallCut",0,0],[0,0,"wallGrit",0.4,0.4],[0,0,"wallWow",0.7,0.7],[2.5,12,"wallCut",0,1]]}
+{"seconds":16,"input":"opening-wall.wav","tempo":120,"notes":[],"knobs":[[0,0,"wallCut",400,400],[0,0,"wallGrit",0.4,0.4],[0,0,"wallWow",0.5,0.5],[2.5,6,"wallCut",400,1200],[6,9.5,"wallCut",1200,4500],[9.5,13,"wallCut",4500,18000]]}

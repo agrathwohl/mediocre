@@ -3,7 +3,7 @@
   "knob": "wallCut"
  },
  "code": "M3OW",
- "from": "Mahler x Andy Stott",
+ "from": "Mahler x Andy Stott, movement 3",
  "kind": "fx",
  "fx": [
   "m3OpeningWall",
@@ -47,7 +47,8 @@
    "min": 400,
    "max": 18000,
    "def": 2683,
-   "skew": 0.3394
+   "skew": 0.3394,
+   "unit": "Hz"
   },
   {
    "id": "wallWow",
@@ -59,11 +60,12 @@
   },
   {
    "id": "revRt60",
-   "name": "Rev rt60",
+   "name": "Reverb time",
    "arg": "revRt60Bus",
    "min": 4.5,
    "max": 12,
-   "def": 8.25
+   "def": 8.25,
+   "unit": "s"
   }
  ],
  "fixed": {

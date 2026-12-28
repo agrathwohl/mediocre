@@ -3,7 +3,7 @@
   "knob": "tapeCut"
  },
  "code": "M2TW",
- "from": "Mahler x Andy Stott",
+ "from": "Mahler x Andy Stott, movement 2",
  "kind": "fx",
  "fx": [
   "m2VoiceStrip",

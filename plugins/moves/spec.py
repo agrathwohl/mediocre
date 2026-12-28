@@ -27,6 +27,11 @@ def chain(p, cast):
 
 def value(p, bus, t): return next((v for s, v in reversed(p.rec.sets.get(bus, [])) if s <= t), 0.0)
 
+PLAIN = {'Rev rt60': ('Reverb time', 's'), 'Rev mix': ('Reverb', '')}
+def label(arg, hi):
+    """name and unit that a person can read"""
+    n, unit = PLAIN.get(word(arg), (word(arg), '')); return {'name': n, 'unit': unit or ('Hz' if hi > 1000 else '')}
+
 def usual(p, bus, a, b):
     """the value a setting has for most of the time between a and b"""
     ev = [(a, value(p, bus, a))] + [(t, v) for t, v in p.rec.sets.get(bus, []) if a < t < b] + [(b, 0.0)]; hold = {}
@@ -64,7 +69,7 @@ def plugin(p, group, work, movement):
         args = [{'arg': names[b], 'from': short(a), 'to': short(z), **({'exp': True} if c == 'exponential' else {})} for b, a, z, c in controls if b in names and b not in used]
         if not args: return
         used.update(b for b, *_ in controls); lead = max(args, key=lambda a: 1 + math.log10(max(a['to'], a['from']) / min(a['to'], a['from'])) if a.get('exp') and min(a['to'], a['from']) > 0 else abs(a['to'] - a['from']) / max(abs(a['to']), abs(a['from']), 1e-9)); i = re.sub(r'Bus$', '', lead['arg'])
-        k = {'id': i, 'name': word(lead['arg'])}
+        k = {'id': i, **label(lead['arg'], max(args[0]['from'], args[0]['to']) if len(args) == 1 else 0)}
         knobs.append({**k, 'min': 0, 'max': 1, 'def': start, 'args': args} if len(args) > 1 else {**k, 'arg': args[0]['arg'], 'min': min(args[0]['from'], args[0]['to']), 'max': max(args[0]['from'], args[0]['to']), 'def': short(args[0]['from'] + (args[0]['to'] - args[0]['from']) * start)})
         q = knobs[-1]; lo, hi = q['min'], q['max']
         if len(args) == 1 and lo > 0 and hi / lo > 8: mid = math.sqrt(lo * hi); q['skew'] = short(math.log(.5) / math.log((mid - lo) / (hi - lo))); q['def'] = short(mid) if start == .5 else q['def']     # the ear hears ratios: the middle of the knob is the middle to the ear
@@ -78,7 +83,7 @@ def plugin(p, group, work, movement):
     for b, k in names.items():                                                            # any other setting that moves in the piece has its own knob
         v = [x for _, x in p.rec.sets.get(b, [])]
         if b not in used and b not in linked and b not in p.links and len({short(x) for x in v}) >= 3 and p.rec.names.get(('kr', b), '').startswith(('cc', 'dyn', 'direct')) is False: knob([(b, min(v), max(v), 'straight')])
-    main = max(fx, key=lambda n: p.new[n.synth]).synth; out = {'code': 'M%d%s' % (movement, ''.join(w[0] for w in re.findall('[A-Z][a-z]+', main))[:2].ljust(2, 'x')), 'from': work, 'kind': 'fx'}
+    main = max(fx, key=lambda n: p.new[n.synth]).synth; out = {'code': 'M%d%s' % (movement, ''.join(w[0] for w in re.findall('[A-Z][a-z]+', main))[:2].ljust(2, 'x')), 'from': f'{work}, movement {movement}', 'kind': 'fx'}
     if voice: out.update(voice=voice.synth, wrap=False, strike='every', voices=6, hold=short(voice.args[p.rec.synths[voice.synth].params['sustain']]) if 'sustain' in p.rec.synths[voice.synth].params else 4); knobs.insert(0, {'id': 'every', 'name': 'Every', 'min': 0, 'max': 8, 'def': 2, 'step': 1, 'unit': 'bars'})
     fixed = {k: short(value(p, b, when) if len(p.reads[b]) > 1 else usual(p, b, *stretch)) for b, k in names.items() if b not in used and b not in linked and b not in p.links}
     out.update(fx=[n.synth for n in fx], tail=12, knobs=knobs[:12], fixed=fixed, set={k: v for k, v in own.items() if v}, name=word(re.sub(r'^m\d', '', main)), tagline='', why='')
