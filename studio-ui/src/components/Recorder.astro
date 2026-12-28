@@ -1,0 +1,7 @@
+---
+// Records a patch and lists its recordings. The page gives it news with stock({ takes, lacks }) and feed(jobs)
+import '../styles/tokens.css'; import '../styles/base.css'; import '../styles/recorder.css';
+const { id } = Astro.props;
+---
+<ms-recorder id={id}></ms-recorder>
+<script>import '../elements/recorder.js';</script>

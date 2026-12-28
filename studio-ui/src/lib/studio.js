@@ -3,6 +3,7 @@
 import { parseScoreModel, diffAbcScores } from './score.js';
 import { drumMap, readBar, rewrite } from './abc-notes.js';
 import { Player } from './player.js';
+import { Tape } from './tape.js';
 
 export const fileUrl = (path) => `/api/file?download=1&path=${encodeURIComponent(path)}`;
 export class Studio extends EventTarget {
@@ -18,7 +19,7 @@ export class Studio extends EventTarget {
   // With a server it waits for the answer and throws when the server refuses. Without one (the library page) it goes on at once.
   send(path, body) { this.dispatchEvent(new CustomEvent('request', { detail: { path, body } })); return this.sendTo?.(path, body); }
   // Downloads finished files. paths come from the server; without one the library page only shows the call
-  take(paths) { for (const [i, p] of paths.entries()) { this.dispatchEvent(new CustomEvent('request', { detail: { path: `GET ${fileUrl(p)}` } })); if (this.sendTo) setTimeout(() => Object.assign(document.createElement('a'), { href: fileUrl(p), download: '' }).click(), i * 400); } }
+  take(paths) { for (const [i, p] of paths.entries()) { const href = p.startsWith('/api/') ? p : fileUrl(p); this.dispatchEvent(new CustomEvent('request', { detail: { path: `GET ${href}` } })); if (this.sendTo) setTimeout(() => Object.assign(document.createElement('a'), { href, download: '' }).click(), i * 400); } }
   // Sends a change and gives the server's answer when it is saved. When it is not, trouble holds the reason, and nothing here has changed.
   async save(path, body) {
     this.trouble = null; const wait = this.send(path, body); if (!wait) return true;
@@ -49,7 +50,7 @@ export class Studio extends EventTarget {
   setSolo(i, on = !this.solo.has(i), only = false) { if (only) this.solo.clear(); on ? this.solo.add(i) : this.solo.delete(i); this.mixed(); }
   soloOnly(list) { this.solo = new Set(list); this.mixed(); }
   setMute(i, on = !this.mute.has(i)) { on ? this.mute.add(i) : this.mute.delete(i); this.mixed(); }
-  setGain(i, g) { this.gains[i] = g; this.mixed(); }
+  setGain(i, g) { this.gains[i] = g; if (this.tape) this.live = true; this.mixed(); }
   setFaint(on) { this.faint = on; this.mixed(); }
   hearAll() { this.solo.clear(); this.mute.clear(); this.mixed(); }
   mixed() { this.player.mix(); this.say('mix'); }
@@ -124,7 +125,23 @@ export class Studio extends EventTarget {
   markSent() { this.sent = this.edits.length; this.asks = []; this.say('asks'); }
 
   // A trial that is not kept yet: bars, or how far a sound moves
-  get unsaved() { return !!this.draft || !!this.moves?.size; }
+  get unsaved() { return !!this.draft || !!this.moves?.size || this.turned.length > 0; }
+
+  // A recording takes the place of the sketch sounds. now: the levels in the patch. It goes on playing at the same place in the music.
+  setTape(take, now = this.levels) {
+    const on = this.playing, at = this.player.on ? this.player.pos() : this.at; if (on) this.stop(); this.levels = now; this.sketch ??= this.player; this.tape = take; this.player = take ? new Tape(this, take, now) : this.sketch; this.say('tape'); this.say('mix'); if (on) this.play(at);
+  }
+  // Hear the recording as it is, or with the levels that are on the faders
+  setLive(on) { this.live = on; this.mixed(); }
+
+  // Faders you moved while a recording is open: [{ voice, was, trim }], as the patch counts levels. The patch itself stays between .02 and 3.5.
+  get turned() { return this.tape && this.levels ? this.gains.map((g, voice) => ({ voice, was: this.levels.trims[voice], trim: +Math.max(.02, Math.min(3.5, this.levels.trims[voice] * g)).toFixed(4) })).filter((c) => c.trim !== c.was) : []; }
+  putBack() { this.gains = this.gains.map(() => 1); this.mixed(); }
+  async keepLevels(changes = this.turned, undo = false) {
+    if (!changes.length || this.saving) return; const got = await this.save('POST /api/sc3/levels', { patch: this.run.patch, changes }); if (!got) return this.say('mix');
+    if (got.trims) this.levels.trims = got.trims; else for (const c of changes) this.levels.trims[c.voice] = c.trim; const kept = (this.keptLevels ??= []); undo ? kept.pop() : kept.push(changes.map((c) => ({ voice: c.voice, was: c.trim, trim: c.was }))); this.live = true; this.putBack(); this.say('levels');
+  }
+  undoLevels() { const last = this.keptLevels?.at(-1); if (last) return this.keepLevels(last, true); }
 
   // versions side by side
   addVersion(name, abc) {

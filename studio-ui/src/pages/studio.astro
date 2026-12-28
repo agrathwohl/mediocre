@@ -1,8 +1,9 @@
 ---
 // The Studio. Step one, the score: open it, hear it, change bars, answer the composer. Step two, the sounds: what the patch makes, how it moves, and plugins from it.
+// Step three, record: make recordings of the patch, hear them voice by voice, set the levels, and take the files.
 // Served by src/console/server.js.
 import '../styles/tokens.css'; import '../styles/base.css'; import '../styles/studio.css';
-import Studio from '../components/Studio.astro'; import ScoreMap from '../components/ScoreMap.astro'; import Notation from '../components/Notation.astro'; import BarEditor from '../components/BarEditor.astro'; import Transport from '../components/Transport.astro'; import Gate from '../components/Gate.astro'; import Ramps from '../components/Ramps.astro'; import Bench from '../components/Bench.astro';
+import Studio from '../components/Studio.astro'; import ScoreMap from '../components/ScoreMap.astro'; import Notation from '../components/Notation.astro'; import BarEditor from '../components/BarEditor.astro'; import Transport from '../components/Transport.astro'; import Gate from '../components/Gate.astro'; import Ramps from '../components/Ramps.astro'; import Bench from '../components/Bench.astro'; import Recorder from '../components/Recorder.astro'; import Desk from '../components/Desk.astro';
 ---
 <!doctype html>
 <html lang="en">
@@ -19,6 +20,7 @@ import Studio from '../components/Studio.astro'; import ScoreMap from '../compon
     <main></main>
     <template data-score><Studio><div class="desk"><div class="left"><ScoreMap /><Notation id="n1" as="sheet" /></div><BarEditor id="e1" /><div class="ask"></div></div><Transport /></Studio></template>
     <template data-sounds><Studio><div class="desk sounds"><Ramps all /><Bench /></div><Transport /></Studio></template>
+    <template data-record><Studio><div class="desk record"><div class="left"><ScoreMap /><Desk id="desk" /></div><Recorder id="rec" /></div><Transport /></Studio></template>
     <template data-gate><Gate /></template>
   </ms-open>
   <script>import '../elements/open.js';</script>

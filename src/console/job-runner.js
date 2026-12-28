@@ -5,7 +5,7 @@
  *   - Fork enhancement (`node src/index.js enhance <branch.abc> ...`)
  *   - Regenerate SC3 patch (`node src/index.js sc3 <file.abc> ...`)
  *   - Make plugins from the new sounds (`plugin-shelf.js web | native <manifest> ...`)
- *   - Record 24-bit/48 kHz WAVs (`<stem>_sc3.sh --silent | --play`)
+ *   - Record 24-bit/48 kHz WAVs (`take-job.js record <patch>`, which runs `<stem>_sc3.sh`)
  * Clean SIGINT teardown guarantees zero orphan processes.
  */
 
@@ -113,19 +113,35 @@ export class StudioJobRunner {
     });
   }
 
+  /** The script beside a patch, as `/api/jobs/capture` names it. It records into a folder of its own, so an earlier recording is never replaced. */
   runSc3CaptureScript({ scriptRelPath, mode = 'silent', stereoOnly = false, startSec = null, endSec = null }) {
-    const abs = path.resolve(this.rootDir, scriptRelPath);
-    if (!fs.existsSync(abs)) throw new Error(`Capture script not found: ${scriptRelPath}`);
-    const args = [abs, mode === 'play' ? '--play' : '--silent'];
-    if (stereoOnly) args.push('--stereo-only');
-    if (startSec !== null && startSec !== undefined) args.push('--start', String(startSec));
-    if (endSec !== null && endSec !== undefined) args.push('--end', String(endSec));
+    const patch = path.resolve(this.rootDir, String(scriptRelPath)).replace(/_sc3\.sh$/, '.scd');
+    if (!patch.endsWith('.scd') || !fs.existsSync(patch)) throw refuse(404, 'NO_PATCH', 'The patch of this script was not found');
+    return this.runTake({ patch, play: mode === 'play', stereoOnly, start: startSec, end: endSec });
+  }
+
+  /** Makes one recording. start and end are song seconds; bars is only kept for the list. */
+  runTake({ patch, patchRel = path.relative(this.rootDir, patch).split(path.sep).join('/'), play = false, stereoOnly = false, start = null, end = null, bars = null }) {
+    if (!fs.existsSync(patch.replace(/\.scd$/, '_sc3.sh'))) throw refuse(404, 'NO_SCRIPT', 'The recording script (_sc3.sh) is not next to this patch');
+    // Recording runs in real time. Two at once would make both of them break up
+    if ([...this.jobs.values()].some((j) => j.kind === 'take' && j.status === 'running')) throw refuse(409, 'BUSY', 'Another recording is running. Start this one when it is done');
+    const id = new Date().toISOString().replace(/[:.]/g, '-');
     return this._spawnJob({
-      kind: 'capture',
-      label: `Capture 24-bit WAV (${mode}) · ${path.basename(scriptRelPath)}`,
-      cmd: 'bash',
-      args,
+      kind: 'take',
+      about: { patch: patchRel, take: id, start: start ?? 0, end, bars, play },
+      label: `Recording · ${path.basename(patch)}`,
+      cmd: process.execPath,
+      args: [fileURLToPath(new URL('./take-job.js', import.meta.url)), 'record', patch, '--id', id,
+        ...(start != null ? ['--start', String(start)] : []), ...(end != null ? ['--end', String(end)] : []),
+        ...(bars ? ['--from', String(bars[0]), '--to', String(bars[1])] : []), ...(play ? ['--play'] : []), ...(stereoOnly ? ['--stereo-only'] : [])],
     });
+  }
+
+  /** Measures a recording that was made in the terminal (`first`) or was broken off */
+  runLook({ patch, patchRel, take = 'first' }) {
+    const same = [...this.jobs.values()].find((j) => j.kind === 'take-look' && j.about.patch === patchRel && j.about.take === take && j.status === 'running');
+    if (same) return this.list().find((j) => j.id === same.id);
+    return this._spawnJob({ kind: 'take-look', about: { patch: patchRel, take }, label: `Measuring · ${path.basename(patch)}`, cmd: process.execPath, args: [fileURLToPath(new URL('./take-job.js', import.meta.url)), 'look', patch, '--id', take] });
   }
 
   runPlugins({ manifest, manifestRel, defs, native = false, install = false }) {

@@ -15,3 +15,5 @@ ms-gate .plan ol { display: grid; gap: 18px; } ms-gate .plan li { display: grid;
 .desk.sounds { grid-template-columns: repeat(2, minmax(0, 1fr)); } .desk.sounds ms-bench .shell { grid-template-columns: minmax(0, 1fr); } .desk.sounds ms-bench nav { display: none; } .desk.sounds ms-bench .apart { align-items: start; } .desk.sounds ms-bench pre { max-height: 240px; overflow: auto; background: var(--ground); padding: 12px; border-radius: var(--round); }
 .none { padding: 40px 24px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; } .none p { margin-top: 6px; color: var(--soft); }
 @media (max-width: 1180px) { .desk.sounds { grid-template-columns: minmax(0, 1fr); } }
+/* Record and mix */
+.desk.record ms-desk .levels .trial { margin: 0; } ms-desk[data-fixed] .strips { opacity: .35; pointer-events: none; }

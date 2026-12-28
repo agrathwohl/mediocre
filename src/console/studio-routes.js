@@ -8,6 +8,11 @@
  *   GET  /api/plugins?manifest=FILE          the new sounds, what plays in the browser, finished files
  *   POST /api/plugins/wasm                   { manifest, defs }                                            job: playable in the browser
  *   POST /api/plugins/build                  { manifest, defs, install }                                   job: VST3 and CLAP
+ *   GET  /api/takes?patch=SCD                the recordings of a patch, its levels, and what this computer lacks for recording
+ *   POST /api/takes/record                   { patch, start, end, bars, play }                             job: one new recording
+ *   GET  /api/takes/voice?patch=&take=&voice=N   one voice of a recording as a WAV file (voice=echo: the echo of all)
+ *   GET  /api/takes/voices?patch=&take=      all voices as WAV files in one ZIP
+ *   POST /api/sc3/levels                     { patch, changes: [{ voice, was, trim }] }                    the patch, and its list when that names levels
  *   GET  /api/file?path=FILE&download=1      the file itself
  *   GET  /files/PATH                         the file itself, shown in place (plugins and their samples)
  *
@@ -19,7 +24,9 @@ import { buildStudioRun, versionBefore } from './studio-run.js';
 import { editBarsInFile } from './edit-bars.js';
 import { editRampsInRun } from './ramp-edit.js';
 import { readShelf } from './plugin-shelf.js';
-import { refuse } from './studio-files.js';
+import { keepCopies, writeWhole, refuse } from './studio-files.js';
+import { cutOut, cutSize, putLevels, readLevels, readTakes, streamOf, zip, zipSize } from './takes.js';
+import { lacks } from './can-record.js';
 
 export function sendFile(res, abs, { mime, download = false }) {
   const name = path.basename(abs);
@@ -27,10 +34,13 @@ export function sendFile(res, abs, { mime, download = false }) {
     'Content-Type': mime,
     'Content-Length': fs.statSync(abs).size,
     'Cache-Control': 'no-cache',
-    ...(download && { 'Content-Disposition': `attachment; filename="${name.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}` }),
+    ...(download && { 'Content-Disposition': headName(name) }),
   });
   fs.createReadStream(abs).on('error', () => res.destroy()).pipe(res);
 }
+
+const headName = (name) => `attachment; filename="${name.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+const idsOf = (stem) => (fs.existsSync(`${stem}_sc3_meta.json`) ? JSON.parse(fs.readFileSync(`${stem}_sc3_meta.json`, 'utf-8')).voices.map((v) => String(v.abcV || v.id).replace(/[^\w-]+/g, '_')) : []);
 
 /** Answers one request. Gives false when the path is not one of these. */
 export async function studioRoutes({ req, res, url, rootDir, find, body, reply, mimeOf, jobs }) {
@@ -42,6 +52,7 @@ export async function studioRoutes({ req, res, url, rootDir, find, body, reply, 
     if (!abs || !abs.endsWith(ending)) throw refuse(404, 'NO_FILE', `${what} was not found in this folder`);
     return abs;
   };
+  const patchOf = (given) => file(given, '.scd', 'The patch');
   const list = (given) => file(given, '_bespoke_manifest.json', 'The list of new sounds');
 
   if (at === 'GET /api/studio/run') {
@@ -73,6 +84,53 @@ export async function studioRoutes({ req, res, url, rootDir, find, body, reply, 
     const known = new Set(readShelf(manifest).map((x) => x.defName));
     if (!Array.isArray(b.defs) || !b.defs.length || b.defs.some((d) => !known.has(d))) throw refuse(400, 'NO_SUCH_SOUND', 'Name at least one sound of this run');
     reply(200, { ok: true, job: jobs.runPlugins({ manifest, manifestRel: rel(manifest), defs: b.defs, native: at.endsWith('build'), install: b.install === true }) });
+  } else if (at === 'GET /api/takes') {
+    const abs = patchOf(url.searchParams.get('patch'));
+    const running = jobs.list().filter((j) => j.kind === 'take' && j.status === 'running').map((j) => j.about.take);
+    const takes = readTakes(abs, running);
+    for (const t of takes) if (t.unread && t.file && !jobs.list().some((j) => j.kind === 'take-look' && j.status === 'error' && j.about.take === t.id && j.about.patch === rel(abs))) jobs.runLook({ patch: abs, patchRel: rel(abs), take: t.id });
+    const script = fs.existsSync(abs.replace(/\.scd$/, '_sc3.sh'));
+    reply(200, {
+      levels: readLevels(fs.readFileSync(abs, 'utf-8')), lacks: script ? await lacks() : ['script'],
+      takes: takes.map((t) => ({ ...t, folder: rel(t.folder), stereo: t.stereo && rel(t.stereo), multi: t.multi && rel(t.multi), patch: t.patch && rel(t.patch) })),
+    });
+  } else if (at === 'POST /api/takes/record') {
+    const b = await body();
+    const abs = patchOf(b.patch);
+    const time = (x) => (x == null ? null : Number.isFinite(x) && x >= 0 ? x : NaN);
+    const [start, end] = [time(b.start), time(b.end)];
+    if (Number.isNaN(start) || Number.isNaN(end) || (end != null && end <= (start ?? 0))) throw refuse(400, 'BAD_TIMES', 'The end must come after the start');
+    const missing = await lacks();
+    if (missing.length) throw refuse(409, 'NOT_READY', `This computer cannot record yet. Missing: ${missing.join(', ')}`);
+    const bars = Array.isArray(b.bars) && b.bars.length === 2 && b.bars.every(Number.isInteger) ? b.bars : null;
+    reply(200, { ok: true, job: jobs.runTake({ patch: abs, patchRel: rel(abs), start, end, bars, play: b.play === true }) });
+  } else if (at === 'GET /api/takes/voice' || at === 'GET /api/takes/voices') {
+    const abs = patchOf(url.searchParams.get('patch'));
+    const take = readTakes(abs).find((t) => t.id === url.searchParams.get('take'));
+    if (!take?.multi || !take.file) throw refuse(404, 'NO_VOICES', 'This recording has no file with the single voices');
+    const w = take.file;
+    const n = w.channels - 4;
+    const ids = idsOf(abs.replace(/\.scd$/, ''));
+    const short = path.basename(abs, '.scd');
+    const parts = Array.from({ length: n + 1 }, (_, i) => ({ name: i === n ? 'echo-of-all.wav' : `${String(i + 1).padStart(2, '0')}-${ids[i] || `voice-${i + 1}`}.wav`, first: 2 + i, wide: i === n ? 2 : 1 }))
+      .map((p) => ({ ...p, size: cutSize(w, p.wide), parts: () => cutOut(take.multi, w, p.first, p.wide) }));
+    const all = at.endsWith('voices');
+    const which = url.searchParams.get('voice');
+    const one = all ? null : parts[which === 'echo' ? n : /^\d+$/.test(which || '') && Number(which) < n ? Number(which) : -1];
+    if (!all && !one) throw refuse(404, 'NO_SUCH_VOICE', 'This recording has no such voice');
+    if (all && zipSize(parts) > 0xffffffff) throw refuse(413, 'TOO_BIG', 'Together the voices are over 4 GB. Take them one by one, or take the file with all channels');
+    res.writeHead(200, { 'Content-Type': all ? 'application/zip' : 'audio/wav', 'Content-Length': all ? zipSize(parts) : one.size, 'Cache-Control': 'no-cache', 'Content-Disposition': headName(all ? `${short}-voices.zip` : `${short}-${one.name}`) });
+    const out = streamOf(all ? zip(parts) : one.parts());
+    out.on('error', () => res.destroy()).pipe(res);
+    res.on('close', () => out.destroy());
+  } else if (at === 'POST /api/sc3/levels') {
+    const b = await body();
+    const abs = patchOf(b.patch);
+    const listAbs = abs.replace(/\.scd$/, '_bespoke_manifest.json');
+    const next = putLevels(fs.readFileSync(abs, 'utf-8'), fs.existsSync(listAbs) ? fs.readFileSync(listAbs, 'utf-8') : null, b.changes);
+    keepCopies(abs, ...(next.manifest ? [listAbs] : []));
+    writeWhole({ [abs]: next.patch, ...(next.manifest && { [listAbs]: next.manifest }) });
+    reply(200, { ok: true, trims: next.trims });
   } else if (at === 'GET /api/file' && url.searchParams.get('download')) {
     const abs = file(url.searchParams.get('path'), '', 'The file');
     sendFile(res, abs, { mime: mimeOf(abs), download: true });
