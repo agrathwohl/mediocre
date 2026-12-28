@@ -32,12 +32,12 @@ define('ms-brief', class extends El {
   }
   // The start button, and what the started piece does. jobs: the server's list
   feed(jobs = this.jobs || []) {
-    this.jobs = jobs; const at = this.$('.begin'); if (!at) return; const j = jobs.findLast((x) => x.kind === 'piece' && x.id === this.mine) , up = j?.recentLogs.some((l) => /Studio live at/.test(l)) || this.up === this.mine && !!j; if (up) this.up = this.mine; const ready = this.b.classical.trim() && this.b.modern.trim(), said = j?.recentLogs.filter((l) => /error/i.test(l)).at(-1) || j?.recentLogs.at(-1);
+    this.jobs = jobs; const at = this.$('.begin'); if (!at) return; const j = jobs.findLast((x) => x.kind === 'piece' && x.id === this.mine) , up = j?.recentLogs.some((l) => /Studio live at/.test(l)) || this.up === this.mine && !!j; if (up) this.up = this.mine; const ready = this.b.classical.trim() && this.b.modern.trim(), said = j?.recentLogs.filter((l) => /error/i.test(l)).at(-1) || j?.recentLogs.at(-1), none = j?.recentLogs.some((l) => /Generated 0 composition/.test(l));   // a run that fails still ends with code 0
     show(at, this.wrong ? html`<p role="alert"><span class="tag bad">Not started</span> ${this.wrong}</p><button class="b main" data-do="begin" data-key="b-begin">Try again</button>`
       : !this.mine ? html`<button class="b main" data-do="begin" data-key="b-begin" ${ready && !this.busy ? '' : 'disabled'}>${this.busy ? 'Starting' : 'Start this piece'}</button><p class="small soft">It runs for hours and uses your ${this.b.provider === '--agy' ? 'agy' : 'Claude'} plan. It goes on when you close this page.</p>`
       : !j || j.status === 'running' && !up ? html`<p role="status"><b>Starting.</b> This takes a few seconds.</p>`
       : j.status === 'running' ? html`<p role="status"><b>${j.label} is being made.</b> It has a page of its own, where it asks you and shows all it writes.</p><a class="b main" href="http://${location.hostname}:${j.about.port}/studio/">Open its page</a>`
-      : html`<p role="status">${up && !j.exitCode ? html`<b>${j.label} has ended.</b>` : html`<b>It stopped before it began.</b> ${said || ''}`} All it said is in ${j.about.log}.</p><button class="b" data-do="anew" data-key="b-anew">Start another</button>`);
+      : html`<p role="status">${!up ? html`<b>It stopped before it began.</b> ${said || ''}` : j.exitCode || none ? html`<b>${j.label} stopped${none ? ' and made no music' : ''}.</b> ${said || ''}` : html`<b>${j.label} has ended.</b>`} All it said is in ${j.about.log}.</p><button class="b" data-do="anew" data-key="b-anew">Start another</button>`);
   }
   async begin() { const b = this.b; this.wrong = null; this.busy = true; this.feed(); try { const { job } = await this.call('POST /api/jobs/piece', { ...b, instruments: b.instruments.join(','), instructions: this.instructions }); this.mine = job.id; } catch (e) { this.wrong = e.message; } this.busy = false; this.feed(); }
   anew() { this.mine = null; this.feed(); }
