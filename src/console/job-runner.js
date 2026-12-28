@@ -14,6 +14,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { getAbc2midiBinary } from '../utils/llm-client.js';
+import { refuse } from './studio-files.js';
 
 export class StudioJobRunner {
   constructor(rootDir, onEvent = () => {}) {
@@ -28,6 +29,7 @@ export class StudioJobRunner {
       id: j.id,
       kind: j.kind,
       label: j.label,
+      about: j.about,
       status: j.status,
       startedAt: j.startedAt,
       endedAt: j.endedAt || null,
@@ -36,13 +38,14 @@ export class StudioJobRunner {
     }));
   }
 
-  _spawnJob({ kind, label, cmd, args, cwd = this.rootDir, env = { ...process.env, MEDIOCRE_ABC2MIDI: getAbc2midiBinary() } }) {
+  _spawnJob({ kind, label, about, cmd, args, cwd = this.rootDir, env = { ...process.env, MEDIOCRE_ABC2MIDI: getAbc2midiBinary() } }) {
     const id = `job-${kind}-${Date.now()}-${this.jobs.size}`;
     const child = spawn(cmd, args, { cwd, env });
     const job = {
       id,
       kind,
       label,
+      about,
       status: 'running',
       startedAt: new Date().toISOString(),
       endedAt: null,
@@ -62,8 +65,9 @@ export class StudioJobRunner {
       this.onEvent({ type: 'jobs', jobs: this.list() });
     };
 
-    child.stdout.on('data', push);
-    child.stderr.on('data', push);
+    // The browser shows the last lines. The terminal shows all of them, so no error is hidden
+    child.stdout.on('data', (d) => { process.stdout.write(d); push(d); });
+    child.stderr.on('data', (d) => { process.stderr.write(d); push(d); });
     child.on('close', (code) => {
       job.status = code === 0 ? 'completed' : 'error';
       job.exitCode = code;
@@ -124,9 +128,13 @@ export class StudioJobRunner {
     });
   }
 
-  runPlugins({ manifest, defs, native = false, install = false }) {
+  runPlugins({ manifest, manifestRel, defs, native = false, install = false }) {
+    const kind = native ? 'plugin' : 'plugin-web';
+    // Builds share one folder, so two at once would write into each other
+    if ([...this.jobs.values()].some((j) => j.kind === kind && j.status === 'running')) throw refuse(409, 'BUSY', 'Another plugin is being built. Start this one when it is done');
     return this._spawnJob({
-      kind: native ? 'plugin' : 'plugin-web',
+      kind,
+      about: { manifest: manifestRel, defs },
       label: `${native ? 'VST3 and CLAP' : 'Browser version'} · ${defs.join(', ')}`,
       cmd: process.execPath,
       args: [fileURLToPath(new URL('./plugin-shelf.js', import.meta.url)), native ? 'native' : 'web', manifest, ...defs.flatMap((d) => ['--def', d]), ...(install ? ['--install'] : [])],

@@ -23,10 +23,10 @@ export function versionBefore(abcAbs) {
   return file && fs.existsSync(file) ? file : null;
 }
 
-async function compiled(stem, abcAbs) {
+async function compiled(stem, abcAbs, asPatch) {
   const meta = `${stem}_sc3_meta.json`;
   const events = `${stem}_sc3_events.tsv`;
-  const fresh = fs.existsSync(meta) && fs.existsSync(events) && (!abcAbs || fs.statSync(meta).mtimeMs >= fs.statSync(abcAbs).mtimeMs);
+  const fresh = fs.existsSync(meta) && fs.existsSync(events) && (!abcAbs || asPatch || fs.statSync(meta).mtimeMs >= fs.statSync(abcAbs).mtimeMs);
   if (fresh) return { meta: json(meta), events: text(events) };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mediocre-studio-'));
   try {
@@ -43,12 +43,13 @@ async function compiled(stem, abcAbs) {
  * @param {Object} from
  * @param {string} [from.abc] - the score. Without it, `stem` must have its `_sc3_meta.json` and `_sc3_events.tsv`
  * @param {string} [from.stem] - path without ending, default: the score's own
+ * @param {boolean} [from.asPatch] - take the notes that the patch plays, even when the score was changed after it was made
  * @param {string} [from.session] - default: `<movement>_session.json`
  * @param {string} [from.bespoke] - default: `<stem>_bespoke_manifest.json`
  */
 export async function buildStudioRun(from) {
   const stem = from.stem || from.abc.replace(/\.abc$/, '');
-  const { meta, events: rows } = await compiled(stem, from.abc);
+  const { meta, events: rows } = await compiled(stem, from.abc, from.asPatch);
   while (meta.barTimes.length > 1 && meta.barTimes.at(-1).t0 >= meta.durationSec - 0.001) meta.barTimes.pop();   // an empty bar after the last bar line
   const abc = text(from.abc);
   const session = json(from.session || path.join(path.dirname(stem), `${movementStem(path.basename(stem))}_session.json`));

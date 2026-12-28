@@ -5,20 +5,18 @@
 import fs from 'fs';
 import path from 'path';
 
-/** Copies files as they are now into `studio_history/<time>/`. Returns the copies. */
+/** Copies files as they are now into one new `studio_history/<time>/` next to them, so files that belong together stay together. Returns the copies. */
 export function keepCopies(...files) {
-  const kept = [];
-  for (const abs of files) {
-    const home = path.join(path.dirname(abs), 'studio_history');
-    const time = new Date().toISOString().replace(/[:.]/g, '-');
-    let dir = path.join(home, time);
-    for (let n = 2; fs.existsSync(path.join(dir, path.basename(abs))); n++) dir = path.join(home, `${time}-${n}`);
-    fs.mkdirSync(dir, { recursive: true });
-    const copy = path.join(dir, path.basename(abs));
+  const time = new Date().toISOString().replace(/[:.]/g, '-');
+  const at = (abs, name) => path.join(path.dirname(abs), 'studio_history', name, path.basename(abs));
+  let name = time;
+  for (let n = 2; files.some((abs) => fs.existsSync(at(abs, name))); n++) name = `${time}-${n}`;
+  return files.map((abs) => {
+    const copy = at(abs, name);
+    fs.mkdirSync(path.dirname(copy), { recursive: true });
     fs.copyFileSync(abs, copy);
-    kept.push(copy);
-  }
-  return kept;
+    return copy;
+  });
 }
 
 /** Writes all files or none: every text is on disk before the first old file is replaced. */

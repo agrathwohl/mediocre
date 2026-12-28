@@ -41,7 +41,12 @@ To see your own run in the library, make a folder with `demo.json` (copy `sample
 
 ## The Studio page (`/studio/`)
 
-The first joined step: open a score of a run, see and hear it, change bars, and answer when the run waits for you. The other parts are connected (they send the right calls) but have no page yet.
+Two steps are joined, with a switch at the top of the page:
+
+- **Score**: open a score of a run, see and hear it, change bars, and answer when the run waits for you.
+- **Sounds**: see what each sound of the patch does bar by bar, drag a line to change it, make a sound playable in the browser, play it, and build it as VST3 and CLAP. It needs the `.scd` with its `_bespoke_manifest.json`, `_sc3_meta.json` and `_sc3_events.tsv`; the score itself may be missing.
+
+The other parts are connected (they send the right calls) but have no page yet.
 
 ```sh
 cd studio-ui && npm install && npm run build     # once, and again after a change here
@@ -50,7 +55,9 @@ node src/index.js --claude-code generate ... --web   # the same page, live, whil
 ```
 
 - Your CLI loads only when `ANTHROPIC_API_KEY` is set (also with `--claude-code`, which does not use it).
-- A kept change is written into the score file itself. Before each write, a copy goes to `studio_history/<time>/` next to it.
+- A kept change is written into the run's own files: a bar into the score, a sound's line into the patch and its `_bespoke_manifest.json`. Before each write, copies go to `studio_history/<time>/` next to them.
+- Plugins go to `studio_plugins/` next to the run. One browser build and one VST3/CLAP build can run at a time. The first VST3/CLAP build fetches JUCE and can take 10 minutes or more.
+- A changed line does not change recordings you already have. Record the patch again to hear it there.
 - A running composer holds its own copy of the score. Your changed bars reach it only when you send them with your answer.
 - The seven places where a run can stop, and what each button does there, are in `src/lib/answers.js`.
 
@@ -61,14 +68,14 @@ node src/index.js --claude-code generate ... --web   # the same page, live, whil
 | Part | Call | Give it |
 | --- | --- | --- |
 | BarEditor, Notation | `POST /api/score/edit-bars` | `file` in the run (`GET /api/studio/run` adds it) |
-| Ramps | `POST /api/sc3/ramps` | `manifest` in the run |
-| Bench | `POST /api/plugins/build` | `manifest` in the run, `folders` and `files` from `GET /api/plugins` |
+| Ramps | `POST /api/sc3/ramps` | `manifest` in the run; `all` also lists sounds that never move |
+| Bench | `POST /api/plugins/wasm`, `/api/plugins/build` | `manifest` in the run, `folders`, `files` and `silent` from `GET /api/plugins`; later `bench.stock(...)` and `bench.feed(jobs)` |
 | Takes | `POST /api/tree/fork`, `/api/tree/synthesize` | props `run`, `parent` |
 | Gate | `POST /api/gate/resolve`, `/api/gate/mode` | the pending gate, and `live: true` |
 | RunLine | `POST /api/jobs/...` | `abc` and `script` per movement |
 | Desk | `GET /api/file?download=1` | `paths` per file |
 
-`Bench` also sends `build-plugin` with `done([{ name, path }])` and `failed(why)` for the end of the job. For news from the server: `runLine.feed({ movement, stage, state, minutes, part, of, doing })` and `takes.arrived('b', abc)`.
+Without a server, `Bench` sends `build-plugin` with `done([{ name, path }])` and `failed(why)` for the end of the job. For news from the server: `runLine.feed({ movement, stage, state, minutes, part, of, doing })` and `takes.arrived('b', abc)`.
 
 Jobs always use `--claude-code`, and never paid singing unless the call says `paidSinging: true`.
 

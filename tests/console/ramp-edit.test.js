@@ -6,6 +6,7 @@ import { buildSc3DataFromAbcViaFork } from '../../src/sc3/midi-to-sc3-data.js';
 import { buildDeterministicMixPlan } from '../../src/sc3/voice-mapper.js';
 import { generateSc3PatchSource } from '../../src/sc3/sc3-patch-generator.js';
 import { putRamps } from '../../src/console/ramp-edit.js';
+import { keepCopies } from '../../src/console/studio-files.js';
 
 const ABC = `X:1
 T:Test Ramps
@@ -60,5 +61,17 @@ describe('Studio: changing how far a sound moves', () => {
     expect(() => putRamps(list(RAMPS), patch(RAMPS), [{ index: 0, was: { startVal: 0.3, endVal: 0.9 }, startVal: 0, endVal: 1 }])).toThrow(expect.objectContaining({ code: 'CHANGED_ELSEWHERE' }));
     expect(() => putRamps(list(RAMPS), 'nothing', [{ index: 0, startVal: 0, endVal: 1 }])).toThrow(expect.objectContaining({ code: 'NOT_IN_PATCH' }));
     expect(() => putRamps(list(RAMPS), patch(RAMPS), [{ index: 9, startVal: 0, endVal: 1 }])).toThrow(expect.objectContaining({ code: 'NO_SUCH_RAMP' }));
+  });
+});
+
+describe('Studio: copies before a change', () => {
+  test('files changed together are copied into one folder, and a second change gets its own', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'copies-'));
+    const files = ['a.scd', 'a.json'].map((f) => path.join(dir, f));
+    for (const f of files) fs.writeFileSync(f, 'old');
+    const homes = [keepCopies(...files), keepCopies(...files)].map((kept) => [...new Set(kept.map((f) => path.dirname(f)))]);
+    expect(homes.map((h) => h.length)).toEqual([1, 1]);
+    expect(homes[0][0]).not.toBe(homes[1][0]);
+    expect(fs.readdirSync(homes[0][0]).sort()).toEqual(['a.json', 'a.scd']);
   });
 });

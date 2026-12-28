@@ -19,10 +19,10 @@ export class Studio extends EventTarget {
   send(path, body) { this.dispatchEvent(new CustomEvent('request', { detail: { path, body } })); return this.sendTo?.(path, body); }
   // Downloads finished files. paths come from the server; without one the library page only shows the call
   take(paths) { for (const [i, p] of paths.entries()) { this.dispatchEvent(new CustomEvent('request', { detail: { path: `GET ${fileUrl(p)}` } })); if (this.sendTo) setTimeout(() => Object.assign(document.createElement('a'), { href: fileUrl(p), download: '' }).click(), i * 400); } }
-  // Sends a change and gives true when it is saved. When it is not, trouble holds the reason, and nothing here has changed.
+  // Sends a change and gives the server's answer when it is saved. When it is not, trouble holds the reason, and nothing here has changed.
   async save(path, body) {
     this.trouble = null; const wait = this.send(path, body); if (!wait) return true;
-    this.saving = true; this.say('draft'); try { await wait; return true; } catch (e) { this.trouble = e.message; return false; } finally { this.saving = false; this.say('draft'); }
+    this.saving = true; this.say('draft'); try { return await wait || true; } catch (e) { this.trouble = e.message; return false; } finally { this.saving = false; this.say('draft'); }
   }
 
   // time and bars
@@ -122,6 +122,9 @@ export class Studio extends EventTarget {
 
   // The composer has your changed bars and pinned notes, so the next question starts without them
   markSent() { this.sent = this.edits.length; this.asks = []; this.say('asks'); }
+
+  // A trial that is not kept yet: bars, or how far a sound moves
+  get unsaved() { return !!this.draft || !!this.moves?.size; }
 
   // versions side by side
   addVersion(name, abc) {

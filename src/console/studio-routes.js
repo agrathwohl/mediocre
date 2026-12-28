@@ -2,6 +2,7 @@
  * MEDIOCRE Studio — the calls that the parts in studio-ui/ make.
  *
  *   GET  /api/studio/run?file=ABC            one score with its notes, review, sounds and moves
+ *   GET  /api/studio/run?file=SCD            the same from the patch: the notes it plays, with or without the score next to it
  *   POST /api/score/edit-bars                { file, edits: [{ voiceId, barNum, newBarAbc, was }] }        all or none
  *   POST /api/sc3/ramps                      { manifest, changes: [{ index, was, startVal, endVal }] }     manifest and patch together
  *   GET  /api/plugins?manifest=FILE          the new sounds, what plays in the browser, finished files
@@ -44,12 +45,20 @@ export async function studioRoutes({ req, res, url, rootDir, find, body, reply, 
   const list = (given) => file(given, '_bespoke_manifest.json', 'The list of new sounds');
 
   if (at === 'GET /api/studio/run') {
-    const abs = file(url.searchParams.get('file'), '.abc', 'The score');
-    const run = await buildStudioRun({ abc: abs });
+    const given = url.searchParams.get('file') || '';
+    const asPatch = given.endsWith('.scd');
+    const at0 = asPatch ? file(given, '.scd', 'The patch') : file(given, '.abc', 'The score');
+    const stem = at0.replace(/\.(abc|scd)$/, '');
+    const abs = `${stem}.abc`;
+    const hasScore = fs.existsSync(abs);
+    if (!hasScore && !fs.existsSync(`${stem}_sc3_meta.json`)) throw refuse(404, 'NO_NOTES', 'The notes of this patch are not next to it (the _sc3_meta.json and _sc3_events.tsv files)');
+    const run = await buildStudioRun({ stem, abc: hasScore ? abs : undefined, asPatch });
     const before = versionBefore(abs);
     if (before) run.abcBefore = fs.readFileSync(before, 'utf-8');
-    const manifest = abs.replace(/\.abc$/, '_bespoke_manifest.json');
-    reply(200, { ...run, file: rel(abs), ...(fs.existsSync(manifest) && { manifest: rel(manifest) }) });
+    const own = (ending) => (fs.existsSync(stem + ending) ? rel(stem + ending) : undefined);
+    // Notes older than the score: the patch still plays what the score was before
+    const behind = hasScore && own('.scd') && own('_sc3_meta.json') && fs.statSync(`${stem}_sc3_meta.json`).mtimeMs < fs.statSync(abs).mtimeMs;
+    reply(200, { ...run, file: own('.abc'), patch: own('.scd'), manifest: own('_bespoke_manifest.json'), behind: behind || undefined });
   } else if (at === 'POST /api/score/edit-bars') {
     const b = await body();
     reply(200, { ok: true, ...(await editBarsInFile(file(b.file, '.abc', 'The score'), b.edits)) });
@@ -63,7 +72,7 @@ export async function studioRoutes({ req, res, url, rootDir, find, body, reply, 
     const manifest = list(b.manifest);
     const known = new Set(readShelf(manifest).map((x) => x.defName));
     if (!Array.isArray(b.defs) || !b.defs.length || b.defs.some((d) => !known.has(d))) throw refuse(400, 'NO_SUCH_SOUND', 'Name at least one sound of this run');
-    reply(200, { ok: true, job: jobs.runPlugins({ manifest, defs: b.defs, native: at.endsWith('build'), install: b.install === true }) });
+    reply(200, { ok: true, job: jobs.runPlugins({ manifest, manifestRel: rel(manifest), defs: b.defs, native: at.endsWith('build'), install: b.install === true }) });
   } else if (at === 'GET /api/file' && url.searchParams.get('download')) {
     const abs = file(url.searchParams.get('path'), '', 'The file');
     sendFile(res, abs, { mime: mimeOf(abs), download: true });

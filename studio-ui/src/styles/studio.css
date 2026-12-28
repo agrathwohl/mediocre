@@ -11,3 +11,7 @@ ms-open main { display: grid; gap: 16px; } ms-open main > ms-gate { max-width: 9
 ms-gate .plan ol { display: grid; gap: 18px; } ms-gate .plan li { display: grid; gap: 6px; } ms-gate .plan label { color: var(--ink); font-size: 15px; } ms-gate .plan textarea { max-height: 260px; } ms-gate .plan details li { display: block; padding: 4px 0; font-size: 14px; }
 /* In the narrow column every point gets its button on its own line */
 .ask ms-gate .points li { grid-template-columns: 22px minmax(0, 1fr); } .ask ms-gate .points li > :last-child { grid-column: 2; justify-self: start; text-align: left; }
+/* Sounds: the rows are the list, so the bench does not repeat it */
+.desk.sounds { grid-template-columns: repeat(2, minmax(0, 1fr)); } .desk.sounds ms-bench .shell { grid-template-columns: minmax(0, 1fr); } .desk.sounds ms-bench nav { display: none; } .desk.sounds ms-bench .apart { align-items: start; } .desk.sounds ms-bench pre { max-height: 240px; overflow: auto; background: var(--ground); padding: 12px; border-radius: var(--round); }
+.none { padding: 40px 24px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; } .none p { margin-top: 6px; color: var(--soft); }
+@media (max-width: 1180px) { .desk.sounds { grid-template-columns: minmax(0, 1fr); } }

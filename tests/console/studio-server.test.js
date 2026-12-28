@@ -6,6 +6,7 @@ import { startConsoleServer } from '../../src/console/server.js';
 import { StudioJobRunner } from '../../src/console/job-runner.js';
 import { synthesizeAbcFromTwoForks } from '../../src/console/branch-store.js';
 import { putBars } from '../../src/console/edit-bars.js';
+import { buildSc3DataFromAbcViaFork, writeSc3DataFiles } from '../../src/sc3/midi-to-sc3-data.js';
 import { parseScoreModel } from '../../src/console/abc-service.js';
 
 const ABC = `X:1
@@ -69,6 +70,14 @@ describe('Studio: joining two forks', () => {
 });
 
 describe('Studio: jobs', () => {
+  test('only one plugin build of a kind runs at a time', () => {
+    const jobs = new StudioJobRunner(os.tmpdir());
+    jobs.jobs.set('x', { kind: 'plugin', status: 'running', logs: [] });
+    jobs._spawnJob = (j) => j.kind;
+    expect(() => jobs.runPlugins({ manifest: 'm', defs: ['a'], native: true })).toThrow(expect.objectContaining({ code: 'BUSY', status: 409 }));
+    expect(jobs.runPlugins({ manifest: 'm', defs: ['a'] })).toBe('plugin-web');
+  });
+
   test('a sound job uses the CLI provider and never paid singing by itself', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-jobs-'));
     fs.writeFileSync(path.join(root, 'a.abc'), ABC);
@@ -84,6 +93,13 @@ describe('Studio: jobs', () => {
     fs.rmSync(root, { recursive: true });
   });
 });
+
+async function compileOnce(dir) {
+  const abc = path.join(dir, 'tmp.abc');
+  fs.writeFileSync(abc, ABC);
+  await writeSc3DataFiles(await buildSc3DataFromAbcViaFork(abc, { seed: 42 }), dir, 'tmp');
+  return { meta: fs.readFileSync(path.join(dir, 'tmp_sc3_meta.json'), 'utf-8'), events: fs.readFileSync(path.join(dir, 'tmp_sc3_events.tsv'), 'utf-8') };
+}
 
 describe('Studio: server calls', () => {
   let root, server, url;
@@ -129,6 +145,25 @@ describe('Studio: server calls', () => {
       expect((await fetch(`${url}/files/${encodeURIComponent(p)}`)).status).toBe(404);
     }
     expect(await (await fetch(`${url}/api/file?path=.env`)).text()).not.toContain('NOT_A_KEY');
+  });
+
+  test('opens a patch with the notes it plays, and says when the score is newer', async () => {
+    const at = (f) => path.join(root, 'out', f);
+    const { meta, events } = await compileOnce(root);
+    fs.writeFileSync(at('song_1.scd'), '// patch');
+    fs.writeFileSync(at('song_1_sc3_meta.json'), meta);
+    fs.writeFileSync(at('song_1_sc3_events.tsv'), events);
+    const open = async () => (await fetch(`${url}/api/studio/run?file=out/song_1.scd`)).json();
+    let run = await open();   // no score next to it
+    expect(run).toMatchObject({ title: 'Test Walk', patch: 'out/song_1.scd' });
+    expect(run.file).toBeUndefined();
+    fs.writeFileSync(at('song_1.abc'), ABC.replace('C,4 G,4', 'E,8'));
+    fs.utimesSync(at('song_1.abc'), new Date(), new Date(Date.now() + 60000));
+    run = await open();
+    expect(run.behind).toBe(true);
+    expect(run.voices[1].events[0][2]).toBe(48);   // still the old C, not the new E
+    fs.writeFileSync(at('bare_1.scd'), '// patch');
+    expect((await fetch(`${url}/api/studio/run?file=out/bare_1.scd`)).status).toBe(404);
   });
 
   test('refuses a change that another website asks for', async () => {
