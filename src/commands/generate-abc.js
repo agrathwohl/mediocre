@@ -264,7 +264,7 @@ export async function generateAbc(options) {
       if (movementCount > 1) {
         console.log(`\n🎬 Multi-movement mode: composing ${movementCount} movement(s) as separate files...`);
 
-        const sharedResearch = await researchGenresForComposition(
+        const sharedResearch = savedStep('movement_plan')?.research ?? await researchGenresForComposition(
           genreComponents.classical,
           genreComponents.modern,
           { solo: includeSolo, recordLabel, producer, instruments: requestedInstruments, style, userInstructions, refreshResearch }
@@ -283,7 +283,7 @@ export async function generateAbc(options) {
           userInstructions,
           genreResearch: sharedResearch,
         });
-        if (!savedStep('movement_plan')?.plan) await logStep('movement_plan', { count: plan.movements.length, arc: plan.overallArc, plan, drums: sharedDrums });
+        if (!savedStep('movement_plan')?.plan) await logStep('movement_plan', { count: plan.movements.length, arc: plan.overallArc, plan, drums: sharedDrums, research: sharedResearch });
 
         const planOverview = plan.movements.map(mv =>
           `  ${mv.number}. ${mv.character} — key ${mv.key}, ${mv.tempo}, form ${mv.form}, target ${mv.durationTarget}`
