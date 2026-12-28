@@ -12,6 +12,6 @@ const serverOnly = {
 };
 export default defineConfig({
   devToolbar: { enabled: false },
-  build: { inlineStylesheets: 'never' },
+  build: { inlineStylesheets: 'never', assets: 'parts' },
   vite: { plugins: [serverOnly], server: { fs: { allow: ['..'] } }, build: { assetsInlineLimit: 0 } },
 });
