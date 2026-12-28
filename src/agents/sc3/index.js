@@ -165,7 +165,7 @@ const SC3_MIX_PLAN_SCHEMA = z.object({
   customFxChains: z
     .array(CUSTOM_FX_CHAIN_SCHEMA)
     .max(8)
-    .describe('Bespoke persistent insert FX / cross-voice sidechain SynthDefs for instrumental/choral voices and master bus (NEVER target ElevenLabs lyrical vocal voices!)'),
+    .describe('Bespoke persistent insert FX / cross-voice sidechain SynthDefs for any voice (including post-ElevenLabs vocal processing!) or master bus when the score or production calls for it'),
   automationRamps: z
     .array(AUTOMATION_RAMP_SCHEMA)
     .max(80)
@@ -287,10 +287,11 @@ CORE PHILOSOPHY — NEVER LAZILY FALL BACK TO STOCK SYNTHS WHEN THE SCORE DEMAND
 2. BESPOKE VOICE SYNTHDEFS (\`customVoiceSpecs\`, up to 6 per movement):
    - Keep pure traditional acoustic instruments (orchestral strings, brass, choir, marimba, kit drums) on clean 48 kHz studio WAV banks UNLESS the score calls for an extended/hybrid transformation (e.g., cello melting into warped tape, contact-miked steel/I-beams, Partch glass carboys, hyperpop metallic chrome leads, glitching granular synths, stochastic noise/feedback masses, screaming formant shredders).
    - For ANY voice whose sonic identity transcends the 15 stock archetypes (or hybrid sample+DSP morphs), emit a \`customVoiceSpecs\` entry! Set \`usesSampleBank\` to a verbatim studio WAV bank if it should morph real recorded audio through custom DSP, or \`null\` for pure core-UGen synthesis.
-   - ELEVENLABS VOCALS ARE HANDS-OFF & ALWAYS \\dry:
-     * NEVER override lyrical solo vocal voices (\`LYRICS\`) with a \`customVoiceSpecs\` SynthDef, AND NEVER insert any \`customFxChains\` onto an ElevenLabs lyrical vocal voice! ElevenLabs specializes in vocal synthesis and plays 100% \\dry — do NOT slather SC3 insert FX on top of ElevenLabs vocals.
-     * Instead, when lyrics exist, author \`elevenLabsVocalPrompt\` (\`globalStyles\`, \`negativeGlobalStyles\`, \`sectionStyles\`) directly from the score's vocal persona, lyrics, directives, and style so ElevenLabs itself synthesizes the exact voice performance required (e.g., raw harsh screaming, guttural shrieks, intimate whisper, operatic soprano, etc. — never generic polite singing unless the score wants polite singing!).
-3. BESPOKE INSERT FX & SIDECHAIN CHAINS (\`customFxChains\`, up to 8 per movement — INSTRUMENTAL / CHORAL / MASTER ONLY):
+   - ELEVENLABS API CALLS ARE ALWAYS DRY; SC3 HANDLES ALL POST-PRODUCTION FX:
+     * NEVER override lyrical solo vocal voices (\`LYRICS\`) with a \`customVoiceSpecs\` SynthDef — ElevenLabs synthesizes the vocal stem.
+     * In \`elevenLabsVocalPrompt\` (\`globalStyles\`, \`negativeGlobalStyles\`, \`sectionStyles\`), ALWAYS ask ElevenLabs for a raw, dry, unaccompanied studio vocal performance (never ask ElevenLabs to bake reverb, delay, or FX into the API audio!) while specifying the exact vocal performance/delivery the score requires (e.g., raw harsh screaming, guttural shrieks, intimate whisper, operatic soprano, etc.).
+     * THEN, once SC3 receives that clean dry vocal stem back onto its voice bus, SC3 CAN AND SHOULD process it with \`customFxChains\` (overdrive/distortion, formant/chrome warping, dub delay throws, megaphone/bandpass, spatialization, sidechain, etc.) whenever the score or proper production calls for it!
+3. BESPOKE INSERT FX & SIDECHAIN CHAINS (\`customFxChains\`, up to 8 per movement — ANY VOICE INCLUDING VOCALS, OR MASTER):
    - Read EVERY extracted inline score directive (\`% ...\` and \`"^..."\`) AND Section 6 Audio Processing note below!
    - Turn real sonic instructions from the score (tape sag/wow/flutter, bitcrush/sample-rate reduction, wavefolding/overdrive, dub delay throws, ring-modulation, spectral pitch-shift clouds, resonant filtering, cross-voice sidechain ducking where one voice ducks others via \`sidechainVi\`, stereo width/orbit sweeps) into concrete \`customFxChains\`!
    - When an FX chain only engages during specific bars/sections, set \`defaultAmt: 0.0\` and animate \`amt\`, \`paramA\`, \`paramB\` with bar-locked \`automationRamps\`.
@@ -459,18 +460,11 @@ ${companionCtx.section6Text || '(None provided — honor the inline score direct
         }
       }
 
-      // 2. Bespoke Insert FX & Sidechain SynthDefs (NEVER attach insert FX onto ElevenLabs-owned lyrical voices — keep EL 100% \dry!)
-      const lyricalVoicesAll = mergedVoices.filter((v) => v.hasLyrics);
-      const choralNameRe = /\b(soprano|sopranos|alto|altos|tenor|tenors|bass|basses|basso|baritone|mezzo|choir|chorus|satb|cantor)\b/i;
-      const isPolyChoir = lyricalVoicesAll.filter((v) => choralNameRe.test(`${v.id || ''} ${v.name || ''}`)).length >= 2;
-      const elLyricalViSet = new Set(isPolyChoir ? [] : lyricalVoicesAll.map((v) => v.vi));
-
-      const validFxSpecs = (output.customFxChains || [])
-        .map((fx) => ({
-          ...fx,
-          targetVis: (fx.targetVis || []).filter((t) => !elLyricalViSet.has(t) && (t === -1 || (t >= 0 && t < mergedVoices.length))),
-        }))
-        .filter((fx) => fx.targetVis.length > 0);
+      // 2. Bespoke Insert FX & Sidechain SynthDefs (any voice including dry ElevenLabs vocal stems, or master bus -1)
+      const validFxSpecs = (output.customFxChains || []).filter((fx) => {
+        const cleanTargets = (fx.targetVis || []).filter((t) => t === -1 || (t >= 0 && t < mergedVoices.length));
+        return cleanTargets.length > 0;
+      });
 
       if (validFxSpecs.length > 0) {
         console.log(`  🔬 Authoring & NRT-proving ${validFxSpecs.length} bespoke FX/sidechain SynthDef(s)...`);
