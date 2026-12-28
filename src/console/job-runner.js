@@ -14,6 +14,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { getAbc2midiBinary } from '../utils/llm-client.js';
+import { SETTINGS } from './compose.js';
 import { keepCopies, refuse } from './studio-files.js';
 import { resolveSafeWorkspaceFile } from './safe-file.js';
 
@@ -41,9 +42,12 @@ export class StudioJobRunner {
     }));
   }
 
-  _spawnJob({ kind, label, about, cmd, args, cwd = this.rootDir, env = { ...process.env, MEDIOCRE_ABC2MIDI: getAbc2midiBinary() } }) {
+  // log: a file for all it says. Such a job is on its own: it goes on when the Studio is closed
+  _spawnJob({ kind, label, about, cmd, args, log = null, cwd = this.rootDir, env = { ...process.env, ...SETTINGS, MEDIOCRE_ABC2MIDI: getAbc2midiBinary() } }) {
     const id = `job-${kind}-${Date.now()}-${this.jobs.size}`;
-    const child = spawn(cmd, args, { cwd, env });
+    const fd = log && fs.openSync(log, 'a');
+    const child = spawn(cmd, args, { cwd, env, ...(log && { detached: true, stdio: ['ignore', fd, fd] }) });
+    if (log) { fs.closeSync(fd); child.unref(); }
     const job = {
       id,
       kind,
@@ -69,9 +73,18 @@ export class StudioJobRunner {
     };
 
     // The browser shows the last lines. The terminal shows all of them, so no error is hidden
-    child.stdout.on('data', (d) => { process.stdout.write(d); push(d); });
-    child.stderr.on('data', (d) => { process.stderr.write(d); push(d); });
-    child.on('close', (code) => {
+    let read = () => {};
+    if (log) {
+      let at = 0;
+      read = () => { const { size } = fs.statSync(log); if (size <= at) return; const b = Buffer.alloc(Math.min(size - at, 1 << 20)); const f = fs.openSync(log, 'r'); at += fs.readSync(f, b, 0, b.length, at); fs.closeSync(f); process.stdout.write(b); push(b); };
+      job.reader = setInterval(() => { try { read(); } catch { /* the next look finds it */ } }, 500);
+      job.reader.unref();
+    } else {
+      child.stdout.on('data', (d) => { process.stdout.write(d); push(d); });
+      child.stderr.on('data', (d) => { process.stderr.write(d); push(d); });
+    }
+    child.on(log ? 'exit' : 'close', (code) => {
+      if (log) { clearInterval(job.reader); try { read(); } catch { /* the file is there to read */ } }
       job.status = code === 0 ? 'completed' : 'error';
       job.exitCode = code;
       job.endedAt = new Date().toISOString();
@@ -122,6 +135,11 @@ export class StudioJobRunner {
       cmd: process.execPath,
       args,
     });
+  }
+
+  /** A whole new piece, with the command that the page shows */
+  runPiece({ args, port, label, log }) {
+    return this._spawnJob({ kind: 'piece', about: { port, log: path.relative(this.rootDir, log).split(path.sep).join('/') }, label, cmd: process.execPath, args: [CLI, ...args], log });
   }
 
   /** Has the composer change a fork, a copy of `from`, to fit one idea */
@@ -188,7 +206,8 @@ export class StudioJobRunner {
 
   shutdownAll() {
     for (const j of this.jobs.values()) {
-      if (j.status === 'running') {
+      if (j.reader) clearInterval(j.reader);
+      if (j.status === 'running' && j.kind !== 'piece') {
         try { j.child.kill('SIGINT'); } catch { /* ignore */ }
       }
     }

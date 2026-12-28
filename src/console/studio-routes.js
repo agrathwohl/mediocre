@@ -21,6 +21,7 @@
 import fs from 'fs';
 import path from 'path';
 import { buildStudioRun, movementStem, versionBefore } from './studio-run.js';
+import { briefBase, commandOf, freePort, logFile } from './compose.js';
 import { createForkNode, dropFork, forkFolder, loadOrHydrateTree } from './branch-store.js';
 import { editBarsInFile } from './edit-bars.js';
 import { editRampsInRun } from './ramp-edit.js';
@@ -44,7 +45,7 @@ const headName = (name) => `attachment; filename="${name.replace(/[^\x20-\x7e]|[
 const idsOf = (stem) => (fs.existsSync(`${stem}_sc3_meta.json`) ? JSON.parse(fs.readFileSync(`${stem}_sc3_meta.json`, 'utf-8')).voices.map((v) => String(v.abcV || v.id).replace(/[^\w-]+/g, '_')) : []);
 
 /** Answers one request. Gives false when the path is not one of these. */
-export async function studioRoutes({ req, res, url, rootDir, find, body, reply, mimeOf, jobs, runOf }) {
+export async function studioRoutes({ req, res, url, rootDir, find, body, reply, mimeOf, jobs, runOf, watchDir }) {
   const at = `${req.method} ${url.pathname}`;
   const rel = (abs) => path.relative(rootDir, abs).split(path.sep).join('/');
   const web = (abs) => '/files/' + rel(abs).split('/').map(encodeURIComponent).join('/');
@@ -133,6 +134,13 @@ export async function studioRoutes({ req, res, url, rootDir, find, body, reply, 
     keepCopies(abs, ...(next.manifest ? [listAbs] : []));
     writeWhole({ [abs]: next.patch, ...(next.manifest && { [listAbs]: next.manifest }) });
     reply(200, { ok: true, trims: next.trims });
+  } else if (at === 'GET /api/brief') {
+    reply(200, briefBase(watchDir));
+  } else if (at === 'POST /api/jobs/piece') {
+    const b = await body();
+    const port = await freePort();
+    const args = commandOf(b, briefBase(watchDir), port);
+    reply(200, { ok: true, job: jobs.runPiece({ args, port, label: `${b.classical.trim()} × ${b.modern.trim()}`, log: logFile(rootDir) }) });
   } else if (at === 'POST /api/forks') {
     // A fork: a copy of one version, that the composer then changes to fit an idea. Without an idea it is a copy for you to change
     const b = await body();

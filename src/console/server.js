@@ -252,7 +252,7 @@ export function startConsoleServer(options = {}) {
       }
 
       const mimeOf = (f) => MIME_TYPES[path.extname(f).toLowerCase()] || 'application/octet-stream';
-      if (await studioRoutes({ req, res, url: reqUrl, rootDir, find: resolveSafeWorkspaceFile, body: () => readJsonBody(req), reply: (status, obj) => sendJson(res, status, obj), mimeOf, jobs: jobRunner, runOf: resolveRunContext })) return;
+      if (await studioRoutes({ req, res, url: reqUrl, rootDir, find: resolveSafeWorkspaceFile, body: () => readJsonBody(req), reply: (status, obj) => sendJson(res, status, obj), mimeOf, jobs: jobRunner, runOf: resolveRunContext, watchDir })) return;
 
       // ── Vendor Local Bundles (Zero CDN!) ──
       if (pathname === '/vendor/abcjs-basic-min.js') {

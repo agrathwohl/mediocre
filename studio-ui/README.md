@@ -44,6 +44,7 @@ To see your own run in the library, make a folder with `demo.json` (copy `sample
 
 The parts are joined in steps, with a switch at the top of the page:
 
+- **New piece**: the form for a run, with the exact command always on screen. Start runs that command (plus a free `--web-port`) in a process of its own with its own Studio page, so it goes on when you close this one; all it says is in `studio_runs/`. Singing with ElevenLabs is off until you press it. Only in the `console` command, not on the page of a run. Start the console with your own `--abc2midi`, and the form uses it.
 - **Plan**: how far the run is, movement by movement, and all it writes besides the notes: the text about the two styles, the drum kit, the movements, the parts, its text about the score and the sound plan. It opens first while there are no notes yet. Data: `/api/state`, which reads `_process.json`, `logs/trace.log` and `_studio_run.json`.
 - **Score**: open a score of a run, see and hear it, change bars, and answer when the run waits for you. Each new part comes in by itself while the run writes it; your place, marks and solos stay.
 - **Forks**: two ideas from the same version. Type an idea and the run's composer changes a copy to fit it (one round, with `--claude-code`), or take a copy and change its bars yourself. Swap the two while they play, then join them voice by voice. A fork that you join or let go is copied to `studio_history/` first. The work files are in `studio_forks/`.
@@ -51,8 +52,6 @@ The parts are joined in steps, with a switch at the top of the page:
 - **Record and mix**: record the patch with its own `_sc3.sh`, all of it or the marked bars, into a new folder in `studio_takes/`. Then hear the recording: each voice of the multitrack file is a track of its own in Web Audio, so you can solo, mute and set levels while it plays. Keep writes the levels into the `.scd`, after a copy. Take the mix, one file per voice, all channels, or the patch. Recording needs `sclang`, `supernova`, `jack_capture` and a running JACK on the computer where the server runs. A very loud voice is held back by the limiter that the patch has on each voice, so alone it can be a bit quieter than in the mix.
 
 **Ask me**, at the top, sets how often the run stops and asks. You can change it at any time of the run.
-
-The other parts are connected (they send the right calls) but have no page yet.
 
 ```sh
 cd studio-ui && npm install && npm run build     # once, and again after a change here
@@ -77,6 +76,7 @@ node src/index.js --claude-code generate ... --web   # the same page, live, whil
 | Ramps | `POST /api/sc3/ramps` | `manifest` in the run; `all` also lists sounds that never move |
 | Bench | `POST /api/plugins/wasm`, `/api/plugins/build` | `manifest` in the run, `folders`, `files` and `silent` from `GET /api/plugins`; later `bench.stock(...)` and `bench.feed(jobs)` |
 | Takes | `POST /api/forks`, `/api/forks/drop`, `/api/tree/synthesize` | props `run`, `parent`, `from`, `kids`; later `takes.feed(kids)`. The run needs the other version as `abcBefore` (`GET /api/studio/run?file=B&before=A`) |
+| Brief | `POST /api/jobs/piece` | `brief.call = call`, props `abc2midi`, `out` from `GET /api/brief`; later `brief.feed(jobs)` |
 | Gate | `POST /api/gate/resolve`, `/api/gate/mode` | the pending gate, and `live: true` |
 | RunLine | `POST /api/jobs/...` | `abc` and `script` per movement |
 | Desk | `GET /api/file?download=1` | `paths` per file |

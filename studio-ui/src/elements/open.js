@@ -8,9 +8,9 @@ const show = (node, view) => { const t = markup(view); if (node.drawn === t && n
 // Opens one score, or the sounds of one patch, and keeps it live. When the run stops and waits, it goes to that version by itself, unless you are in the middle of something.
 define('ms-open', class extends El {
   start() {
-    this.head = this.$('header'); this.news = this.$('.news'); this.main = this.$('main'); const q = new URLSearchParams(location.search); this.file = null; this.step = ['plan', 'forks', 'sounds', 'record'].includes(q.get('step')) ? q.get('step') : 'score'; this.first = q.get('file'); this.picked = q.has('step') || !!this.first; this.follow = !this.first; this.top();
+    this.head = this.$('header'); this.news = this.$('.news'); this.main = this.$('main'); const q = new URLSearchParams(location.search); this.file = null; this.step = ['new', 'plan', 'forks', 'sounds', 'record'].includes(q.get('step')) ? q.get('step') : 'score'; this.first = q.get('file'); this.picked = q.has('step') || !!this.first; this.follow = !this.first; this.top();
     this.stopListening = listen(q.get('run'), (what, data) => {
-      if (what === 'lost') this.lost = true; else if (what === 'found') this.lost = false; else if (what === 'state') { this.state = data; this.gates = data.gateStatus; this.jobs = data.jobs; } else if (what === 'gate') this.gates = data; else if (what === 'studio_event') { if (data.type === 'jobs') { this.jobs = data.jobs; this.work(); this.plan(); this.forks(); } return; } else return;
+      if (what === 'lost') this.lost = true; else if (what === 'found') this.lost = false; else if (what === 'state') { this.state = data; this.gates = data.gateStatus; this.jobs = data.jobs; } else if (what === 'gate') this.gates = data; else if (what === 'studio_event') { if (data.type === 'jobs') { this.jobs = data.jobs; this.work(); this.plan(); this.forks(); this.$('ms-brief')?.feed?.(this.jobs); } return; } else return;
       this.top(); if (this.state) this.settle();
     });
     this.addEventListener('go-to', (e) => this.jump(e.detail.step, e.detail.file)); this.addEventListener('again', (e) => this.again(e.detail));
@@ -20,12 +20,13 @@ define('ms-open', class extends El {
     this.addEventListener('change', (e) => { if (e.target.id === 'o-ask') this.often(e.target.value); if (e.target.id === 'o-run') location.search = `?run=${encodeURIComponent(e.target.value)}`; if (e.target.id === 'o-file') this.go(e.target.value); });
   }
   get patches() { return ['sounds', 'record'].includes(this.step); }
-  get studio() { return this.$('ms-studio')?.studio; } get list() { const s = this.state; if (!s || this.step === 'plan') return []; const l = versions(s, this.step === 'forks' ? 'score' : this.step); return this.step === 'forks' ? l.filter((v) => this.node(v.file)) : l; }
+  get studio() { return this.$('ms-studio')?.studio; } get list() { const s = this.state; if (!s || ['plan', 'new'].includes(this.step)) return []; const l = versions(s, this.step === 'forks' ? 'score' : this.step); return this.step === 'forks' ? l.filter((v) => this.node(v.file)) : l; }
   node(file) { return this.state.tree?.nodes.find((n) => n.files?.abc === file); } get gate() { return this.gates?.pendingGate; }
   // The path of the version the gate is about, as the server's lists write it
   get asked() { const p = versionOf(this.gate); return p && this.state && versions(this.state).find((v) => p === v.file || p.endsWith(`/${v.file}`))?.file || null; }
   settle() {
-    this.often(); if (!this.picked && this.state) { this.picked = true; this.step = this.list.length || this.asked ? 'score' : 'plan'; this.top(); }
+    this.often(); if (!this.picked && this.state) { this.picked = true; this.step = this.list.length || this.asked ? 'score' : this.state.runHere === false && !this.state.runs.length ? 'new' : 'plan'; this.top(); }
+    if (this.step === 'new') { this.brief(); return this.tellNews(); }
     if (this.step === 'plan') { this.plan(); this.ask(); return this.tellNews(); }
     if (this.step === 'forks') { this.forks(); return this.tellNews(); }
     if (this.patches) { if (!this.file) { const l = this.list, f = l.find((v) => v.file === this.first) || l.at(-1); if (f) return this.open(f.file); } return this.tellNews(); }
@@ -57,13 +58,14 @@ define('ms-open', class extends El {
   top() {
     const s = this.state, name = (t) => (t || '').replace(/_x_/g, ' × ').replace(/_/g, ' '), groups = [...new Set(this.list.map((v) => v.movement))];
     document.title = `${this.gate ? 'Waiting for you · ' : ''}${s?.run ? name(s.run.genre) : 'Mediocre Studio'}`;
-    show(this.head, html`<h1>${s?.run ? name(s.run.genre) : 'Mediocre Studio'}</h1>
+    show(this.head, html`<h1>${this.step === 'new' ? 'New piece' : s?.run ? name(s.run.genre) : 'Mediocre Studio'}</h1>
+      ${s?.runHere === false ? html`<button class="b" data-do="walk" data-s="new" data-key="o-new" aria-pressed="${String(this.step === 'new')}">New piece</button>` : ''}
       ${s ? html`<div class="join" role="radiogroup" aria-label="Step">${[['plan', 'Plan'], ['score', 'Score'], ['forks', 'Forks'], ['sounds', 'Sounds'], ['record', 'Record and mix']].map(([k, w]) => html`<button class="b" role="radio" data-do="walk" data-s="${k}" data-key="o-${k}" aria-checked="${String(this.step === k)}" ${k === 'plan' ? '' : k === 'forks' ? s.runHere === undefined ? 'disabled title="Forks need the newer Studio server. It starts with your next run"' : !versions(s).some((v) => this.node(v.file)) ? 'disabled title="A fork starts from a finished draft"' : '' : k === 'score' ? !versions(s).length ? 'disabled title="No notes are written yet"' : '' : !s.artifacts.scd.length ? 'disabled title="The run has not made a sound patch yet"' : ''}>${w}</button>`)}</div>` : ''}
       ${s && s.runs.length > 1 ? html`<label class="sr" for="o-run">Run</label><select id="o-run">${s.runs.map((r) => html`<option value="${r.id}" ${r.id === s.selectedRunId ? 'selected' : ''}>${name(r.genre)}, ${r.startedAt ? new Date(r.startedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : r.relDir}</option>`)}</select>` : ''}
       ${groups.length ? html`<label class="sr" for="o-file">Version</label><select id="o-file">${this.file ? '' : html`<option selected disabled>Choose a version</option>`}${groups.map((m) => { const own = this.list.filter((v) => v.movement === m); return html`<optgroup label="Movement ${m}${own[0].title ? `: ${own[0].title}` : ''}">${own.map((v) => html`<option value="${v.file}" ${v.file === this.file ? 'selected' : ''}>${groups.length > 1 ? `${m}. ` : ''}${v.label}</option>`)}</optgroup>`; })}</select>` : ''}
       ${s && s.runHere !== false && (s.isLive || (s.runHere === undefined && s.run?.status === 'in_progress')) && !this.lost ? html`<label class="ask-me" for="o-ask">Ask me <select id="o-ask" data-key="o-ask">${[['autopilot', 'never'], ['copilot', 'at the big steps'], ['step', 'at every step']].map(([k, w]) => html`<option value="${k}" ${(this.sureNever ? 'autopilot' : this.gates?.autonomyMode) === k ? 'selected' : ''}>${w}</option>`)}</select></label>` : ''}
       ${!this.lost && this.gate ? html`<button class="b no" data-do="toGate" data-key="o-gate">Waiting for you</button>` : ''}<span class="tag ${this.lost ? 'bad' : ''}" ${!this.lost && this.gate ? 'hidden' : ''}>${this.lost ? 'No contact with the server' : !s ? 'Connecting' : s.isLive ? nowText(progress({ ...s, gateStatus: this.gates }, this.jobs)) : ['failed', 'crashed', 'error'].includes(s.run?.status) ? 'The run ended early' : 'Nothing is running'}</span>
-      ${this.file && ['record', 'forks'].includes(this.step) ? '' : this.file && this.step === 'sounds' ? html`<div class="row take"><span class="small soft">Take the patch</span><a class="b" href="${fileUrl(this.file)}">${I.down} SuperCollider</a></div>` : this.file ? html`<div class="row take"><span class="small soft">Take the score</span><a class="b" href="${fileUrl(this.file)}">${I.down} ABC</a><a class="b" href="/api/score/export?format=mid&file=${encodeURIComponent(this.file)}">${I.down} MIDI</a><a class="b" href="/api/score/export?format=musicxml&file=${encodeURIComponent(this.file)}">${I.down} MusicXML</a></div>` : ''}`);
+      ${this.file && ['record', 'forks', 'new'].includes(this.step) ? '' : this.file && this.step === 'sounds' ? html`<div class="row take"><span class="small soft">Take the patch</span><a class="b" href="${fileUrl(this.file)}">${I.down} SuperCollider</a></div>` : this.file ? html`<div class="row take"><span class="small soft">Take the score</span><a class="b" href="${fileUrl(this.file)}">${I.down} ABC</a><a class="b" href="/api/score/export?format=mid&file=${encodeURIComponent(this.file)}">${I.down} MIDI</a><a class="b" href="/api/score/export?format=musicxml&file=${encodeURIComponent(this.file)}">${I.down} MusicXML</a></div>` : ''}`);
   }
   // What the run plans and does. It stays open while you read, also when the first notes arrive
   plan() {
@@ -73,6 +75,11 @@ define('ms-open', class extends El {
   jump(step, file) { if (this.studio?.unsaved) return this.hold(); this.step = step; this.leave(); this.picked = true; this.follow = step === 'score' && file === this.asked; const f = this.list.find((v) => v.file === file) || this.list.at(-1); f ? this.open(f.file) : (this.top(), this.settle()); }
   // Starts the sound step again. The files it replaces are copied first by the server
   async again({ abc }) { try { await call('POST /api/jobs/sc3', { abcRelPath: abc }); } catch (e) { show(this.news, html`<p>${e.message}</p>`); } }
+  // The form for a new piece. Only in a Studio that is not itself the page of a run
+  async brief() {
+    if (this.$('ms-brief') || this.asking) return; this.asking = true; const base = await call('GET /api/brief').catch((e) => ({ trouble: e.message })); this.asking = false; if (this.step !== 'new' || this.$('ms-brief')) return; if (base.trouble) return show(this.news, html`<p>${base.trouble}</p>`);
+    const page = document.importNode(this.$('template[data-new]').content, true), n = page.querySelector('ms-brief'), data = document.createElement('script'); data.type = 'application/json'; data.textContent = JSON.stringify({ abc2midi: base.abc2midi, out: base.out, settings: base.settings }); n.replaceChildren(data); n.call = call; n.jobs = this.jobs; this.main.replaceChildren(page); const q = new URLSearchParams(location.search); q.set('step', 'new'); q.delete('file'); history.replaceState(null, '', `?${q}`);
+  }
   // Two ideas from the version that is chosen at the top. Opens again when a fork is done, joined or let go; other news only changes the words
   async forks() {
     if (this.step !== 'forks' || !this.state) return; const l = this.list, at = this.from = l.find((v) => v.file === (this.from?.file || this.first)) || l.findLast((v) => v.order < 3e6) || l.at(-1); if (!at) { this.main.replaceChildren(); return; }
@@ -111,7 +118,7 @@ define('ms-open', class extends El {
   // Goes to the other step at the same movement, and the same version when it has one
   walk(b) {
     const to = b.dataset.s; if (to === this.step) return; if (this.studio?.unsaved) return this.hold(); const was = this.list.find((v) => v.file === this.file), stem = this.file?.replace(/\.\w+$/, '');
-    this.step = to; this.picked = true; this.leave(); if (to === 'plan') { this.top(); return this.settle(); } const l = this.list, f = l.find((v) => v.file.replace(/\.\w+$/, '') === stem) || l.findLast((v) => v.movement === was?.movement && v.order >= 0) || l.at(-1); this.follow = to === 'score' && f?.file === this.asked; if (to === 'forks') { this.from = f; this.top(); return this.settle(); } f ? this.open(f.file) : (this.top(), this.settle());
+    this.step = to; this.picked = true; this.leave(); if (to === 'plan' || to === 'new') { this.top(); return this.settle(); } const l = this.list, f = l.find((v) => v.file.replace(/\.\w+$/, '') === stem) || l.findLast((v) => v.movement === was?.movement && v.order >= 0) || l.at(-1); this.follow = to === 'score' && f?.file === this.asked; if (to === 'forks') { this.from = f; this.top(); return this.settle(); } f ? this.open(f.file) : (this.top(), this.settle());
   }
   hold() { this.held = true; this.top(); this.tellNews(); this.studio.addEventListener('change', (e) => { if (/draft|moves|mix/.test(e.detail.what) && !this.studio?.unsaved && this.held) { this.held = false; this.tellNews(); } }); }
   go(file) { if (this.studio?.unsaved) return this.hold(); if (this.step === 'forks') { this.from = this.list.find((v) => v.file === file); return this.forks(); } this.follow = file === this.asked; this.open(file); }
