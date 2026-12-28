@@ -39,20 +39,37 @@ node scripts/make-run.mjs OUT.json --stem dir/piece_1      # after the sc3 step:
 
 To see your own run in the library, make a folder with `demo.json` (copy `sample/demo.json`) and the run files, then `node scripts/demo.mjs FOLDER`. `private/` and `public/run/` are ignored by git.
 
-## Connecting it to `src/console/server.js`
+## The Studio page (`/studio/`)
 
-Every action that the server must hear about leaves as a `request` event with `{ path, body }`, in the server's own shape:
+The first joined step: open a score of a run, see and hear it, change bars, and answer when the run waits for you. The other parts are connected (they send the right calls) but have no page yet.
 
-```js
-document.querySelector('ms-studio').studio.addEventListener('request', async ({ detail: { path, body } }) => {
-  const [method, url] = path.split(' ');
-  await fetch(url, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-});
+```sh
+cd studio-ui && npm install && npm run build     # once, and again after a change here
+node src/index.js console                        # opens on the runs in your folder
+node src/index.js generate ... --web             # the same page, live, while a run is working
 ```
 
-Your handler adds what the parts cannot know: `file` for `/api/score/edit-bar`, `runId` for the two `/api/tree` calls. Kept changes go out one bar at a time, because the server has no call that changes several bars at once.
+- A kept change is written into the score file itself. Before each write, a copy goes to `studio_history/<time>/` next to it.
+- A running composer holds its own copy of the score. Your changed bars reach it only when you send them with your answer.
+- The seven places where a run can stop, and what each button does there, are in `src/lib/answers.js`.
 
-`no endpoint yet: change a ramp` means the server has nothing for this today (`/api/sc3/param` only sets one live value). `GET /api/file` and `plugin <manifest> --def` are placeholders: a download, and the plugin command. `Bench` also sends `build-plugin`, with a `done()` to call when the files exist. For server events: `runLine.feed({ movement, stage, state, minutes, part, of, doing })` and `takes.arrived('b', abc)`.
+## Connecting the parts
+
+`<ms-studio>` has a `send(path, body)` property. Give it `call` from `src/lib/server.js` and every action goes to `src/console/server.js`; when the server refuses, the part shows the reason and changes nothing. Without it (the library page) actions leave only as `request` events.
+
+| Part | Call | Give it |
+| --- | --- | --- |
+| BarEditor, Notation | `POST /api/score/edit-bars` | `file` in the run (`GET /api/studio/run` adds it) |
+| Ramps | `POST /api/sc3/ramps` | `manifest` in the run |
+| Bench | `POST /api/plugins/build` | `manifest` in the run, `folders` and `files` from `GET /api/plugins` |
+| Takes | `POST /api/tree/fork`, `/api/tree/synthesize` | props `run`, `parent` |
+| Gate | `POST /api/gate/resolve`, `/api/gate/mode` | the pending gate, and `live: true` |
+| RunLine | `POST /api/jobs/...` | `abc` and `script` per movement |
+| Desk | `GET /api/file?download=1` | `paths` per file |
+
+`Bench` also sends `build-plugin` with `done([{ name, path }])` and `failed(why)` for the end of the job. For news from the server: `runLine.feed({ movement, stage, state, minutes, part, of, doing })` and `takes.arrived('b', abc)`.
+
+Jobs always use `--claude-code`, and never paid singing unless the call says `paidSinging: true`.
 
 ## Plugins in the browser
 

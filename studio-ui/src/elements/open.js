@@ -26,7 +26,7 @@ define('ms-open', class extends El {
     show(this.head, html`<h1>${s?.run ? name(s.run.genre) : 'Mediocre Studio'}</h1>
       ${s && s.runs.length > 1 ? html`<label class="sr" for="o-run">Run</label><select id="o-run">${s.runs.map((r) => html`<option value="${r.id}" ${r.id === s.selectedRunId ? 'selected' : ''}>${name(r.genre)}, ${r.startedAt ? new Date(r.startedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : r.relDir}</option>`)}</select>` : ''}
       ${groups.length ? html`<label class="sr" for="o-file">Version</label><select id="o-file">${this.file ? '' : html`<option selected disabled>Choose a version</option>`}${groups.map((m) => { const own = this.list.filter((v) => v.movement === m); return html`<optgroup label="Movement ${m}${own[0].title ? `: ${own[0].title}` : ''}">${own.map((v) => html`<option value="${v.file}" ${v.file === this.file ? 'selected' : ''}>${groups.length > 1 ? `${m}. ` : ''}${v.label}</option>`)}</optgroup>`; })}</select>` : ''}
-      <span class="tag ${this.lost ? 'bad' : this.gate ? 'bad' : ''}">${this.lost ? 'No contact with the server' : !s ? 'Connecting' : this.gate ? 'Waiting for you' : s.isLive ? 'The run is working' : 'Nothing is running'}</span>
+      ${!this.lost && this.gate ? html`<button class="b no" data-do="toGate" data-key="o-gate">Waiting for you</button>` : ''}<span class="tag ${this.lost ? 'bad' : ''}" ${!this.lost && this.gate ? 'hidden' : ''}>${this.lost ? 'No contact with the server' : !s ? 'Connecting' : s.isLive ? 'The run is working' : 'Nothing is running'}</span>
       ${this.file ? html`<div class="row take"><span class="small soft">Take the score</span><a class="b" href="${fileUrl(this.file)}">${I.down} ABC</a><a class="b" href="/api/score/export?format=mid&file=${encodeURIComponent(this.file)}">${I.down} MIDI</a><a class="b" href="/api/score/export?format=musicxml&file=${encodeURIComponent(this.file)}">${I.down} MusicXML</a></div>` : ''}`);
   }
   tellNews() {
@@ -36,7 +36,7 @@ define('ms-open', class extends El {
     else if (s && !this.list.length && !g) say = html`<p>There is no score in this folder yet. When a run writes one, it opens here.</p>`;
     show(this.news, say);
   }
-  toGate() { this.follow = true; this.held = false; this.studio?.draft ? this.hold() : this.settle(); }
+  toGate() { const here = this.$('ms-gate'); if (here) return here.scrollIntoView({ block: 'start', behavior: 'smooth' }); this.follow = true; this.held = false; this.studio?.draft ? this.hold() : this.settle(); }
   hold() { this.held = true; this.top(); this.tellNews(); this.studio.addEventListener('change', (e) => { if (e.detail.what === 'draft' && !this.studio?.draft && this.held) { this.held = false; this.tellNews(); } }); }
   go(file) { if (this.studio?.draft) return this.hold(); this.follow = file === this.asked; this.open(file); }
   open(file) {
