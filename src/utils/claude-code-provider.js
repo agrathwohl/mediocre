@@ -7,12 +7,14 @@
  * - Structured output uses --json-schema.
  * - Client-side tools: the model returns { tool_calls } or { final } through --json-schema;
  *   tool_calls become AI SDK tool-call parts, the SDK runs the tools and calls again with the results.
- * - Not supported by `claude -p`: temperature, top-p, streaming deltas (a stream is emitted when the call ends).
+ * - Not supported by `claude -p`: temperature, top-p.
+ * - The words come in while they are written (stream-json) and go to live.js; the answer itself is given when the call ends.
  */
 import { spawn } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { say } from './live.js';
 
 // Lazy isolated cwd so importing this module does not leak /tmp dirs when --claude-code is unused.
 let _isolatedCwd = null;
@@ -52,9 +54,21 @@ function flattenPrompt(prompt) {
   return { system, user: blocks.join('\n\n') };
 }
 
+/** One line of --output-format stream-json. Gives the final result when the line is that */
+export function readLine(line) {
+  let e;
+  try { e = JSON.parse(line); } catch { return null; }
+  if (e.type === 'result') return e;
+  const d = e.type === 'stream_event' && !e.parent_tool_use_id && e.event?.type === 'content_block_delta' ? e.event.delta : null;
+  if (d?.type === 'text_delta') say('write', d.text);
+  else if (d?.type === 'input_json_delta') say('write', d.partial_json);
+  else if (d?.type === 'thinking_delta') say('think', d.thinking);
+  return null;
+}
+
 function runClaude({ modelId, system, user, schema, maxOutputTokens, effort, abortSignal }) {
   const args = [
-    '-p', '--model', modelId, '--output-format', 'json',
+    '-p', '--model', modelId, '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
     '--setting-sources', '', '--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence',
     '--system-prompt', system || 'You are a helpful assistant.',
   ];
@@ -67,7 +81,8 @@ function runClaude({ modelId, system, user, schema, maxOutputTokens, effort, abo
 
   return new Promise((resolve, reject) => {
     const child = spawn('claude', args, { cwd: getIsolatedCwd(), env, stdio: ['pipe', 'pipe', 'pipe'], signal: abortSignal });
-    let out = '', err = '', settled = false;
+    let out = '', err = '', settled = false, rest = '', json = null;
+    child.stdout.setEncoding('utf8');
     const timer = setTimeout(() => {
       if (!settled) {
         settled = true;
@@ -75,7 +90,12 @@ function runClaude({ modelId, system, user, schema, maxOutputTokens, effort, abo
         reject(new Error(`claude -p timed out after ${Math.round(DEFAULT_TIMEOUT_MS / 1000)}s`));
       }
     }, DEFAULT_TIMEOUT_MS);
-    child.stdout.on('data', d => { out += d; });
+    child.stdout.on('data', d => {
+      out = (out + d).slice(-4000);   // for the error message only
+      const lines = (rest + d).split('\n');
+      rest = lines.pop();
+      for (const l of lines) json = readLine(l) || json;
+    });
     child.stderr.on('data', d => { err += d; });
     child.on('error', (e) => {
       if (settled) return;
@@ -87,8 +107,8 @@ function runClaude({ modelId, system, user, schema, maxOutputTokens, effort, abo
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      let json;
-      try { json = JSON.parse(out); } catch { return reject(new Error(`claude -p exited ${code} with unparsable output: ${(out || err).slice(0, 2000)}`)); }
+      json = readLine(rest) || json;
+      if (!json) return reject(new Error(`claude -p exited ${code} with unparsable output: ${(out || err).slice(0, 2000)}`));
       if (code !== 0 || json.is_error) return reject(new Error(`claude -p failed (exit ${code}, ${json.subtype}): ${json.result ?? err}`));
       resolve(json);
     });

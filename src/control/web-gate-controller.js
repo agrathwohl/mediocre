@@ -14,6 +14,7 @@
 import fs from 'fs';
 import { EventEmitter } from 'events';
 import { CheckpointManager } from './checkpoint-manager.js';
+import { wishes as runWishes } from '../utils/wishes.js';
 
 /**
  * Shared bridge between CLI pipeline and localhost Web Console SSE/REST server.
@@ -99,7 +100,8 @@ export class WebGateController {
    * @param {string} [options.abcFilePath]
    * @param {GateBridge} [options.bridge]
    */
-  constructor({ abcFilePath = null, bridge = sharedGateBridge } = {}) {
+  constructor({ abcFilePath = null, bridge = sharedGateBridge, wishes = runWishes } = {}) {
+    this.wishes = wishes;
     this.abcFilePath = abcFilePath;
     this.bridge = bridge;
     this.checkpointManager = abcFilePath ? new CheckpointManager(abcFilePath) : null;
@@ -112,6 +114,11 @@ export class WebGateController {
     if (!this.abcFilePath) return null;
     const file = pass > 0 ? this.abcFilePath.replace(/\.abc$/, `_iter${pass}.abc`) : this.abcFilePath;
     return fs.existsSync(file) ? file : this.abcFilePath;
+  }
+
+  /** Asked by the listener about this movement, and not given to the composer yet */
+  _asked() {
+    return this.wishes.waiting('review', Number(/_mvt(\d+)-/.exec(this.abcFilePath || '')?.[1]) || null).length;
   }
 
   _shouldPause(gateType) {
@@ -177,7 +184,7 @@ export class WebGateController {
   }
 
   async onDone(finalAbc, qaResult, iterations) {
-    if (!this._shouldPause('done')) return { action: 'approve' };
+    if (!this._shouldPause('done')) return this._asked() ? { action: 'reject' } : { action: 'approve' };   // the next decision gets the wishes
     const res = await this.bridge.waitForHuman({
       gateType: 'done',
       title: `Gate C2 · Orchestrator Claims Done (After ${iterations} Iter)`,
@@ -217,7 +224,7 @@ export class WebGateController {
   }
 
   async onMaxIterations(currentAbc, qaResult, iterations) {
-    if (!this._shouldPause('max_iterations')) return { action: 'approve' };
+    if (!this._shouldPause('max_iterations')) return this._asked() ? { action: 'approve', extend: 1 } : { action: 'approve' };
     const res = await this.bridge.waitForHuman({
       gateType: 'max_iterations',
       title: `Gate C4 · Max Iterations Reached (${iterations})`,

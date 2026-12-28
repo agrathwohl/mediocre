@@ -5,6 +5,8 @@
  */
 
 import { createAnthropic } from "@ai-sdk/anthropic";
+import { liveCall, taskOf } from './live.js';
+import { wishes } from './wishes.js';
 import { wrapLanguageModel, defaultSettingsMiddleware } from "ai";
 import { createOpenAI } from "@ai-sdk/openai";
 import { Agent, fetch as undiciFetch } from "undici";
@@ -118,13 +120,17 @@ function recordingMiddleware(modelId) {
 
   return {
     specificationVersion: 'v3',
-    wrapGenerate: async ({ doGenerate }) => {
+    transformParams: async ({ params }) => ({ ...params, prompt: wishes.into(params.prompt, taskOf(params)) }),
+    wrapGenerate: async ({ doGenerate, params }) => {
+      const live = liveCall(taskOf(params));
       const id = ++_callCount;
       const startedAt = Date.now();
       let result;
       try {
-        result = await doGenerate();
+        result = await live.run(doGenerate);
+        live.end(true);
       } catch (error) {
+        live.end(false, error?.message?.slice(0, 300));
         recordError(id, 'generate', startedAt, error);
         throw error;
       }
@@ -141,13 +147,16 @@ function recordingMiddleware(modelId) {
         parts.filter(p => p.type === 'tool-call').length, []);
       return result;
     },
-    wrapStream: async ({ doStream }) => {
+    wrapStream: async ({ doStream, model, params }) => {
+      const live = liveCall(taskOf(params));
+      const own = model.provider === 'claude-code';   // it says its words by itself, before the stream begins
       const id = ++_callCount;
       const startedAt = Date.now();
       let result;
       try {
-        result = await doStream();
+        result = await live.run(doStream);
       } catch (error) {
+        live.end(false, error?.message?.slice(0, 300));
         recordError(id, 'stream', startedAt, error);
         throw error;
       }
@@ -156,8 +165,8 @@ function recordingMiddleware(modelId) {
       const errors = [];
       const stream = result.stream.pipeThrough(new TransformStream({
         transform(part, controller) {
-          if (part.type === 'text-delta') { text += part.delta ?? ''; trace(part.delta ?? ''); }
-          else if (part.type === 'reasoning-delta') { reasoning += part.delta ?? ''; trace(part.delta ?? ''); }
+          if (part.type === 'text-delta') { text += part.delta ?? ''; trace(part.delta ?? ''); if (!own) live.say('write', part.delta ?? ''); }
+          else if (part.type === 'reasoning-delta') { reasoning += part.delta ?? ''; trace(part.delta ?? ''); if (!own) live.say('think', part.delta ?? ''); }
           else if (part.type === 'reasoning-start') trace('\n--- thinking ---\n');
           else if (part.type === 'text-start') trace('\n--- text ---\n');
           else if (part.type === 'tool-call') { toolCalls++; trace(`\n--- tool call: ${part.toolName} ${part.input}\n`); }
@@ -166,6 +175,7 @@ function recordingMiddleware(modelId) {
           controller.enqueue(part);
         },
         flush() {
+          live.end(errors.length === 0, errors[0]);
           recordEnd(id, 'stream', startedAt, finishReason ?? 'no-finish-event', usage, text, reasoning, toolCalls, errors);
         },
       }));

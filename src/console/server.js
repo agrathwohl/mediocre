@@ -39,6 +39,9 @@ import { StudioJobRunner } from './job-runner.js';
 import { studioRoutes, sendFile } from './studio-routes.js';
 import { resolveSafeWorkspaceFile } from './safe-file.js';
 import { Sc3AuditionSession } from './sc3-audition-session.js';
+import { LiveFeed } from './live-feed.js';
+import { wishes } from '../utils/wishes.js';
+import { features } from '../utils/feature-flags.js';
 import { sharedGateBridge } from '../control/web-gate-controller.js';
 import { loadStudioCatalog, DEFAULT_STUDIO_MANIFEST } from '../sc3/voice-mapper.js';
 import { loadSynthDefCatalog, promoteSynthDef, getDefaultSynthDefDir } from '../sc3/synthdef-catalog.js';
@@ -159,6 +162,14 @@ export function startConsoleServer(options = {}) {
   gateBridge.on('gate_cleared', onGateChange);
   gateBridge.on('mode', onGateChange);
 
+  // The words of the model as they come. The run in this process and the jobs of this Studio; without a run here, all that work in this folder
+  const jobOf = (pid) => [...jobRunner.jobs.values()].find((j) => j.child?.pid === pid)?.id;
+  const feed = new LiveFeed(rootDir, { fresh: runHere, who: (pid) => jobOf(pid) ?? (!runHere || pid === process.pid ? '' : null) });
+  const tellLive = () => { const events = feed.read(); if (events.length) broadcast('live', { now: Date.now(), events }); };
+  const liveTimer = setInterval(() => { if (clients.size) tellLive(); }, 200);
+  const tellWishes = () => broadcast('wishes', wishes.list);
+  wishes.on('change', tellWishes);
+
   const enrichState = (baseState) => {
     let tree = null;
     if (baseState.selectedRunId) {
@@ -171,6 +182,8 @@ export function startConsoleServer(options = {}) {
     return {
       ...baseState,
       gateStatus: gateBridge.getStatus(),
+      wishes: runHere ? wishes.list : null,   // null: no wishes can be made here
+      willSound: runHere && (process.argv.includes('--sc3') || features.sc3Output.enabled),
       tree,
       jobs: jobRunner.list(),
       auditionStatus: auditionSession.status(),
@@ -252,7 +265,7 @@ export function startConsoleServer(options = {}) {
       }
 
       const mimeOf = (f) => MIME_TYPES[path.extname(f).toLowerCase()] || 'application/octet-stream';
-      if (await studioRoutes({ req, res, url: reqUrl, rootDir, find: resolveSafeWorkspaceFile, body: () => readJsonBody(req), reply: (status, obj) => sendJson(res, status, obj), mimeOf, jobs: jobRunner, runOf: resolveRunContext, watchDir })) return;
+      if (await studioRoutes({ req, res, url: reqUrl, rootDir, find: resolveSafeWorkspaceFile, body: () => readJsonBody(req), reply: (status, obj) => sendJson(res, status, obj), mimeOf, jobs: jobRunner, runOf: resolveRunContext, watchDir, runHere })) return;
 
       // ── Vendor Local Bundles (Zero CDN!) ──
       if (pathname === '/vendor/abcjs-basic-min.js') {
@@ -287,8 +300,10 @@ export function startConsoleServer(options = {}) {
         res.write(': connected\n\n');
         const sig = signature();
         const client = { res, runId, lastSig: sig };
+        tellLive();   // the others get what is new, and this one all of it
         clients.add(client);
         sendSse(res, 'state', enrichState(buildConsoleState(rootDir, { watchDir, runId, runHere })));
+        sendSse(res, 'live', { now: Date.now(), open: feed.open() });
         req.on('close', () => clients.delete(client));
         return;
       }
@@ -728,6 +743,8 @@ export function startConsoleServer(options = {}) {
 
   const cleanup = async () => {
     clearInterval(timer);
+    clearInterval(liveTimer);
+    wishes.off('change', tellWishes);
     gateBridge.off('gate_opened', onGateChange);
     gateBridge.off('gate_resolved', onGateChange);
     gateBridge.off('gate_cleared', onGateChange);
@@ -740,7 +757,7 @@ export function startConsoleServer(options = {}) {
     clients.clear();
   };
 
-  server.on('close', () => { clearInterval(timer); });
+  server.on('close', () => { clearInterval(timer); clearInterval(liveTimer); });
 
   return new Promise((resolve, reject) => {
     server.once('error', reject);

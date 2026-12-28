@@ -13,6 +13,8 @@
  *   GET  /api/takes/voice?patch=&take=&voice=N   one voice of a recording as a WAV file (voice=echo: the echo of all)
  *   GET  /api/takes/voices?patch=&take=      all voices as WAV files in one ZIP
  *   POST /api/sc3/levels                     { patch, changes: [{ voice, was, trim }] }                    the patch, and its list when that names levels
+ *   POST /api/wishes                         { to: part | movement | review | sound, movement, part, text }  for the run in this process
+ *   POST /api/wishes/drop                    { id }                                                         while the composer does not have it
  *   GET  /api/file?path=FILE&download=1      the file itself
  *   GET  /files/PATH                         the file itself, shown in place (plugins and their samples)
  *
@@ -29,6 +31,7 @@ import { readShelf } from './plugin-shelf.js';
 import { keepCopies, writeWhole, refuse } from './studio-files.js';
 import { cutOut, cutSize, putLevels, readLevels, readTakes, streamOf, zip, zipSize } from './takes.js';
 import { lacks } from './can-record.js';
+import { wishes } from '../utils/wishes.js';
 
 export function sendFile(res, abs, { mime, download = false }) {
   const name = path.basename(abs);
@@ -45,7 +48,7 @@ const headName = (name) => `attachment; filename="${name.replace(/[^\x20-\x7e]|[
 const idsOf = (stem) => (fs.existsSync(`${stem}_sc3_meta.json`) ? JSON.parse(fs.readFileSync(`${stem}_sc3_meta.json`, 'utf-8')).voices.map((v) => String(v.abcV || v.id).replace(/[^\w-]+/g, '_')) : []);
 
 /** Answers one request. Gives false when the path is not one of these. */
-export async function studioRoutes({ req, res, url, rootDir, find, body, reply, mimeOf, jobs, runOf, watchDir }) {
+export async function studioRoutes({ req, res, url, rootDir, find, body, reply, mimeOf, jobs, runOf, watchDir, runHere }) {
   const at = `${req.method} ${url.pathname}`;
   const rel = (abs) => path.relative(rootDir, abs).split(path.sep).join('/');
   const web = (abs) => '/files/' + rel(abs).split('/').map(encodeURIComponent).join('/');
@@ -134,6 +137,12 @@ export async function studioRoutes({ req, res, url, rootDir, find, body, reply, 
     keepCopies(abs, ...(next.manifest ? [listAbs] : []));
     writeWhole({ [abs]: next.patch, ...(next.manifest && { [listAbs]: next.manifest }) });
     reply(200, { ok: true, trims: next.trims });
+  } else if (at === 'POST /api/wishes') {
+    if (!runHere) throw refuse(409, 'NO_RUN', 'No piece is being made here now');
+    reply(200, { ok: true, wish: wishes.add(await body()) });
+  } else if (at === 'POST /api/wishes/drop') {
+    wishes.drop((await body()).id);
+    reply(200, { ok: true });
   } else if (at === 'GET /api/brief') {
     reply(200, briefBase(watchDir));
   } else if (at === 'POST /api/jobs/piece') {
