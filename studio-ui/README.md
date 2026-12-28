@@ -45,7 +45,9 @@ To see your own run in the library, make a folder with `demo.json` (copy `sample
 The parts are joined in steps, with a switch at the top of the page:
 
 - **New piece**: the form for a run, with the exact command always on screen. Start runs that command (plus a free `--web-port`) in a process of its own with its own Studio page, so it goes on when you close this one; all it says is in `studio_runs/`. Singing with ElevenLabs is off until you press it. Only in the `console` command, not on the page of a run. Start the console with your own `--abc2midi`, and the form uses it.
-- **Plan**: how far the run is, movement by movement, and all it writes besides the notes: the text about the two styles, the drum kit, the movements, the parts, its text about the score and the sound plan. It opens first while there are no notes yet. Data: `/api/state`, which reads `_process.json`, `logs/trace.log` and `_studio_run.json`.
+- A line at the top of every step shows what the composer does now, with its words as they come (`live` events of `/api/events`, from `src/utils/live.js`), how long it takes and how long it usually takes.
+- **Piece** opens first: every movement as a row of parts, with the notes as they are written. Choose a part, a movement or the sound that is not made yet and say what should happen there, or tap an idea. The wish goes to the composer when that part starts (`POST /api/wishes`, `src/utils/wishes.js`). Wishes need a run that is started with this version.
+- **Read the plan, and take the files**, below Piece: how far the run is, movement by movement, and all it writes besides the notes: the text about the two styles, the drum kit, the movements, the parts, its text about the score and the sound plan. Data: `/api/state`, which reads `_process.json`, `logs/trace.log` and `_studio_run.json`.
 - **Score**: open a score of a run, see and hear it, change bars, and answer when the run waits for you. Each new part comes in by itself while the run writes it; your place, marks and solos stay.
 - **Forks**: two ideas from the same version. Type an idea and the run's composer changes a copy to fit it (one round, with `--claude-code`), or take a copy and change its bars yourself. Swap the two while they play, then join them voice by voice. A fork that you join or let go is copied to `studio_history/` first. The work files are in `studio_forks/`.
 - **Sounds**: see what each sound of the patch does bar by bar, drag a line to change it, make a sound playable in the browser, play it, and build it as VST3 and CLAP. It needs the `.scd` with its `_bespoke_manifest.json`, `_sc3_meta.json` and `_sc3_events.tsv`; the score itself may be missing.
@@ -59,7 +61,7 @@ node src/index.js --claude-code console          # opens on the runs in your fol
 node src/index.js --claude-code generate ... --web   # the same page, live, while a run is working
 ```
 
-- Your CLI loads only when `ANTHROPIC_API_KEY` is set (also with `--claude-code`, which does not use it).
+- When a run ends, its page stays open until you close it. Then the command ends (or press Ctrl+C).
 - A kept change is written into the run's own files: a bar into the score, a sound's line into the patch and its `_bespoke_manifest.json`. Before each write, copies go to `studio_history/<time>/` next to them.
 - Plugins go to `studio_plugins/` next to the run. One browser build and one VST3/CLAP build can run at a time. The first VST3/CLAP build fetches JUCE and can take 10 minutes or more.
 - A changed line does not change recordings you already have. Record the patch again to hear it there.
