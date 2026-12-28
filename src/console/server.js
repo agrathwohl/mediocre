@@ -122,9 +122,21 @@ function computeWorkspaceSignature(rootDir, watchDir) {
   if (watchDir) scanDir(path.resolve(rootDir, watchDir));
   try {
     for (const ent of fs.readdirSync(rootDir, { withFileTypes: true })) {
-      if (!ent.isDirectory() || ent.name.startsWith('.')) continue;
+      if (ent.name.startsWith('.')) continue;
       if (['node_modules', 'dist', 'src', 'tests', 'docs', 'scripts', 'prompts', 'examples', 'data', 'logs'].includes(ent.name)) continue;
-      scanDir(path.join(rootDir, ent.name));
+      const full = path.join(rootDir, ent.name);
+      const isDir = ent.isDirectory() || (ent.isSymbolicLink() && (() => { try { return fs.statSync(full).isDirectory(); } catch { return false; } })());
+      if (!isDir) continue;
+      scanDir(full);
+      if (ent.name === 'output') {
+        try {
+          for (const sub of fs.readdirSync(full, { withFileTypes: true })) {
+            if (sub.name.startsWith('.')) continue;
+            const subFull = path.join(full, sub.name);
+            if (sub.isDirectory() || (sub.isSymbolicLink() && (() => { try { return fs.statSync(subFull).isDirectory(); } catch { return false; } })())) scanDir(subFull);
+          }
+        } catch { /* ignore */ }
+      }
     }
   } catch { /* ignore */ }
   scanDir(path.join(rootDir, 'failures'));
@@ -135,7 +147,7 @@ function computeWorkspaceSignature(rootDir, watchDir) {
  * Start the MEDIOCRE HITM Studio localhost web server.
  */
 export function startConsoleServer(options = {}) {
-  const port = Number(options.port || 3333);
+  const port = Number(options.port ?? 3333);
   const host = options.host || '127.0.0.1';
   const rootDir = path.resolve(options.rootDir || process.cwd());
   const watchDir = options.watchDir || null;
@@ -762,9 +774,10 @@ export function startConsoleServer(options = {}) {
   return new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(port, host, () => {
+      const boundPort = server.address()?.port ?? port;
       resolve({
         server,
-        url: `http://${host}:${port}`,
+        url: `http://${host}:${boundPort}`,
         close: async () => {
           await cleanup();
           await new Promise((r) => server.close(() => r()));
