@@ -39,11 +39,6 @@ export const NEG_MUSIC_LOCAL = [
   'backing music', 'beat', 'snaps', 'claps', 'orchestra', 'reverb', 'echo',
 ];
 
-export const NEG_MUSIC_SCREAM_EXTRA = [
-  'clean singing', 'operatic melisma', 'soft crooning', 'gentle ballad',
-  'smooth pop vocals', 'lullaby', 'polite singing', 'breathy R&B', 'choir harmony',
-];
-
 /**
  * Resolve ELEVEN_LABS_API_KEY / ELEVENLABS_API_KEY from process.env or nearby .env.local / .env files.
  * @param {string} [searchDir]
@@ -226,6 +221,7 @@ export function buildDeterministicAssetPlan({
   registry = loadVoiceCastRegistry(),
   enableMobStacks = false,
   sfxVariants = 1,
+  agentVocalPrompt = null,
 }) {
   const plan = { musicSession: null, ttsClips: [], sfxBanks: [] };
   if (mode === 'off') return plan;
@@ -315,84 +311,54 @@ export function buildDeterministicAssetPlan({
     ].filter(Boolean);
 
     const vocalVis = new Set(sections.map((s) => s.vi));
-    const vocalDirText = (parsedData?.allDirectives || parsedData?.performanceDirectives || [])
-      .filter((d) => vocalVis.has(d.vi) || d.vi === -1)
-      .slice(0, 60)
-      .map((d) => d.text)
-      .join(' ');
-    const vocalNamesText = vocalVoices.map((v) => `${v.id || ''} ${v.name || ''}`).join(' ');
-    const allLyricTokens = sections
-      .flatMap((s) => (s.lines || []).join(' ').split(/\s+/))
-      .map((w) => w.replace(/[^A-Za-z]/g, ''))
-      .filter((w) => w.length >= 2);
-    const allCapsRatio =
-      allLyricTokens.length >= 6
-        ? allLyricTokens.filter((w) => w === w.toUpperCase()).length / allLyricTokens.length
-        : 0;
-    const vocalCtxText = `${vocalNamesText} ${companionCtx?.style || ''} ${sec6Lower} ${vocalDirText}`.toLowerCase();
-    const isExtremeScreamVoice =
-      /\b(scream|screamer|screaming|shriek|harsh\s*voc|grindcore|death\s*growl|false[\s-]?chord|fry\s*scream|guttural|distorted\s*voc|noise\s*voc|powerviolence|screech|howl|bark|roar|throat\s*shred|black\s*metal|hardcore\s*punk)\b/i.test(
-        vocalCtxText
-      ) ||
-      (allCapsRatio >= 0.65 && /\b(hraa+|kra+|skrae|ghh|argh|aaa+|vor|split|shatter|rip|burn|bleed|crush)\b/i.test(allLyricTokens.join(' ')));
+    const agentGlobals = Array.isArray(agentVocalPrompt?.globalStyles)
+      ? agentVocalPrompt.globalStyles.map((g) => sanitizeMusicStyleString(g, extraNames)).filter(Boolean)
+      : [];
+    const agentNegGlobals = Array.isArray(agentVocalPrompt?.negativeGlobalStyles)
+      ? agentVocalPrompt.negativeGlobalStyles.map((g) => sanitizeMusicStyleString(g, extraNames)).filter(Boolean)
+      : [];
+    const agentSecMap = new Map(
+      (Array.isArray(agentVocalPrompt?.sectionStyles) ? agentVocalPrompt.sectionStyles : []).map((st) => [
+        Number(st.seg),
+        (st.localStyles || []).map((l) => sanitizeMusicStyleString(l, extraNames)).filter(Boolean),
+      ])
+    );
 
-    const rawGlobal = isExtremeScreamVoice
-      ? [
-          'raw extreme harsh screaming solo a cappella vocalist only',
-          'ferocious grindcore fry scream and false-chord guttural shriek vocal',
-          'ragged throat-shredding hardcore punk and noise vocal assault',
-          'unhinged distorted screaming and barking voice only zero clean singing zero melisma',
-          'unaccompanied isolated solo vocal stem zero instruments zero drums zero guitars',
-          `aggressive ${Math.round(parsedData.baseBpm || 120)} BPM`,
-          'dead dry close-microphone studio vocal booth',
-        ]
-      : [
-          'pure dry solo a cappella vocal',
-          'unaccompanied solo voice only',
-          'zero instruments zero reverb zero room echo',
-          sanitizeMusicStyleString(`expressive avant-garde ${companionCtx?.style || companionCtx?.modernGenre || 'rock'} vocalist`, extraNames),
-          'crisp articulated English diction',
-          `around ${Math.round(parsedData.baseBpm || 120)} BPM`,
-          'dead dry studio vocal booth close microphone',
-          'isolated vocal stem',
-        ];
+    const isolationGuards = [
+      'unaccompanied solo dry a cappella vocal stem only',
+      'zero instruments zero drums zero reverb zero backing track',
+    ];
+    const fallbackGlobals = [
+      ...isolationGuards,
+      sanitizeMusicStyleString(
+        `${vocalVoices.map((v) => v.name).filter(Boolean).join(', ') || 'solo vocalist'} ${companionCtx?.style || ''}`,
+        extraNames
+      ),
+      `around ${Math.round(parsedData.baseBpm || 120)} BPM`,
+    ].filter(Boolean);
+
+    const globalStyles =
+      agentGlobals.length > 0
+        ? [...new Set([...agentGlobals, ...isolationGuards])]
+        : fallbackGlobals;
+    const negativeGlobalStyles = [...new Set([...NEG_MUSIC_GLOBAL, ...agentNegGlobals])];
+    const negativeLocalStyles = [...new Set([...NEG_MUSIC_LOCAL, ...agentNegGlobals])];
+
     plan.musicSession = {
       voiceIndices: [...vocalVis],
-      isExtremeScreamVoice,
-      globalStyles: rawGlobal.map((g) => sanitizeMusicStyleString(g, extraNames)).filter(Boolean),
-      negativeGlobalStyles: isExtremeScreamVoice ? [...NEG_MUSIC_GLOBAL, ...NEG_MUSIC_SCREAM_EXTRA] : NEG_MUSIC_GLOBAL,
-      negativeLocalStyles: isExtremeScreamVoice
-        ? [...NEG_MUSIC_LOCAL, 'clean singing', 'operatic melisma', 'soft vocals', 'gentle ballad']
-        : NEG_MUSIC_LOCAL,
+      globalStyles,
+      negativeGlobalStyles,
+      negativeLocalStyles,
       sections: sections.map((s) => {
-        const baseDspMode = pickDspMode(s.title, s.lines.join(' '));
-        const dspMode = isExtremeScreamVoice
-          ? baseDspMode === 'whisper'
-            ? 'whisper'
-            : /\b(maximum|climax|mass|collapse|seizure|demolition|blast|convergence|stacked|finale)\b/i.test(s.title)
-              ? 'stacked'
-              : 'distort'
-          : baseDspMode;
-        const reverbSend = dspMode === 'whisper' || dspMode === 'dry' ? 0.06 : dspMode === 'megaphone' ? 0.28 : 0.42;
-        const localStyles = isExtremeScreamVoice
-          ? [
-              'unaccompanied solo extreme harsh screaming vocalist only',
-              dspMode === 'whisper'
-                ? 'raspy frantic close-mic psychotic whisper building into ragged shriek'
-                : dspMode === 'stacked'
-                  ? 'violent peak-intensity grindcore fry scream guttural roar and throat-shredding shriek zero clean singing'
-                  : 'ferocious ragged hardcore punk screaming harsh guttural bark and shriek zero clean singing zero melisma',
-              `${Math.round(s.bpm || parsedData.baseBpm || 120)} BPM`,
-            ]
-          : [
-              'solo dry unaccompanied a cappella vocalist only',
-              dspMode === 'whisper'
-                ? 'intimate close-mic tense rhythmic whisper and half-spoken chant'
-                : dspMode === 'stacked' || dspMode === 'distort'
-                  ? 'fierce urgent fortissimo declamatory singing and shouts'
-                  : 'clear commanding rhythmic vocal delivery',
-              `${Math.round(s.bpm || parsedData.baseBpm || 120)} BPM`,
-            ];
+        const agentLocals = agentSecMap.get(Number(s.seg));
+        const localStyles =
+          agentLocals && agentLocals.length > 0
+            ? [...new Set([...agentLocals, 'unaccompanied dry solo vocal stem only', `${Math.round(s.bpm || parsedData.baseBpm || 120)} BPM`])]
+            : [
+                'unaccompanied dry solo a cappella vocal stem only',
+                ...(agentGlobals.slice(0, 2)),
+                `${Math.round(s.bpm || parsedData.baseBpm || 120)} BPM`,
+              ].filter(Boolean);
         return {
           seg: s.seg,
           slug: sanitizeSlug(`seg${s.seg}_${s.title}`, `seg${s.seg}`),
@@ -402,9 +368,9 @@ export function buildDeterministicAssetPlan({
           durSec: Math.max(3.0, Number(s.durSec.toFixed(3))),
           lines: s.lines.slice(0, 14),
           localStyles,
-          dspMode,
-          reverbSend,
-          dynAmp: dspMode === 'whisper' ? 0.92 : dspMode === 'stacked' || dspMode === 'distort' ? 1.12 : 1.0,
+          dspMode: 'dry',
+          reverbSend: 0.06,
+          dynAmp: 1.0,
         };
       }),
     };
@@ -466,15 +432,13 @@ export function buildDeterministicAssetPlan({
       const vIdent = `${vObj?.id || ''} ${g.voiceName || vObj?.name || ''}`;
       const isWhisperLayer = isPolyphonicChoir && mode === 'auto' && whisperNameRe.test(vIdent) && !spokenNameRe.test(vIdent);
       const role = pickRole(g.voiceName, g.text);
-      const dspMode = isWhisperLayer ? 'whisper' : pickDspMode(g.voiceName, g.text);
-      const tag =
-        dspMode === 'whisper'
-          ? '[whispering, close to mic]'
-          : g.isAllCaps || dspMode === 'stacked' || dspMode === 'distort'
-            ? '[shouts, intense]'
-            : role === 'kiosk'
-              ? '[deadpan, neutral]'
-              : '[urgent, rhythmic]';
+      const tag = isWhisperLayer
+        ? '[whispering, close to mic]'
+        : g.isAllCaps
+          ? '[shouts, intense]'
+          : role === 'kiosk'
+            ? '[deadpan, neutral]'
+            : '[urgent, rhythmic]';
       const wantMob = Boolean(enableMobStacks && (g.isAllCaps || /crowd|mob|riot|all/i.test(g.voiceName)));
       return {
         slug: sanitizeSlug(`tts_${idx + 1}_b${g.bar || idx + 1}`, `tts_${idx + 1}`),
@@ -490,8 +454,8 @@ export function buildDeterministicAssetPlan({
             bar: g.bar || 1,
             rate: 1.0,
             pan: 0.0,
-            amp: isWhisperLayer ? 0.48 : dspMode === 'whisper' ? 0.88 : 1.0,
-            dspMode,
+            amp: isWhisperLayer ? 0.48 : 1.0,
+            dspMode: 'dry',
             cutMode: 'oneshot',
           },
         ],
@@ -890,11 +854,11 @@ export async function generateElevenLabsAssets({
           fallbackTtsFromMusic.push({
             slug: `fb_${s.slug}`,
             vi: s.vi,
-            role: ms.isExtremeScreamVoice ? 'grime_mc' : registry.defaultRole || 'narrator',
-            text: ms.isExtremeScreamVoice ? `[screaming, furious, ragged] ${s.lines.join('. ')}` : s.lines.join('. '),
-            stability: ms.isExtremeScreamVoice ? 0.25 : 0.42,
+            role: registry.defaultRole || 'narrator',
+            text: s.lines.join('. '),
+            stability: 0.35,
             similarityBoost: 0.80,
-            triggers: [{ t0: s.t0, bar: 1, rate: 1.0, pan: 0.0, amp: s.dynAmp ?? 1.0, dspMode: s.dspMode || 'dry', cutMode: 'oneshot' }],
+            triggers: [{ t0: s.t0, bar: 1, rate: 1.0, pan: 0.0, amp: s.dynAmp ?? 1.0, dspMode: 'dry', cutMode: 'oneshot' }],
             stackMob: null,
             makeReversed: false,
             extractOnsets: true,
@@ -938,11 +902,11 @@ export async function generateElevenLabsAssets({
           fallbackTtsFromMusic.push({
             slug: `fb_${s.slug}`,
             vi: s.vi,
-            role: ms.isExtremeScreamVoice ? 'grime_mc' : registry.defaultRole || 'narrator',
-            text: ms.isExtremeScreamVoice ? `[screaming, furious, ragged] ${s.lines.join('. ')}` : s.lines.join('. '),
-            stability: ms.isExtremeScreamVoice ? 0.25 : 0.42,
+            role: registry.defaultRole || 'narrator',
+            text: s.lines.join('. '),
+            stability: 0.35,
             similarityBoost: 0.80,
-            triggers: [{ t0: s.t0, bar: 1, rate: 1.0, pan: 0.0, amp: s.dynAmp ?? 1.0, dspMode: s.dspMode || 'dry', cutMode: 'oneshot' }],
+            triggers: [{ t0: s.t0, bar: 1, rate: 1.0, pan: 0.0, amp: s.dynAmp ?? 1.0, dspMode: 'dry', cutMode: 'oneshot' }],
             stackMob: null,
             makeReversed: false,
             extractOnsets: true,

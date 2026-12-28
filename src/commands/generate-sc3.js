@@ -118,6 +118,7 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
         registry,
         enableMobStacks: Boolean(options.enableMobStacks),
         sfxVariants: Number(options.sfxVariants || 1),
+        agentVocalPrompt: mixPlan.elevenLabsVocalPrompt || null,
       });
     try {
       elevenLabsAssets = await generateElevenLabsAssets({

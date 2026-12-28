@@ -128,6 +128,26 @@ const AUTOMATION_RAMP_SCHEMA = z.object({
   reason: z.string().describe('Which score directive / bar instruction this ramp executes'),
 });
 
+const ELEVENLABS_VOCAL_PROMPT_SCHEMA = z.object({
+  globalStyles: z
+    .array(z.string())
+    .min(2)
+    .max(8)
+    .describe('Exact vocal performance/timbre/delivery tags sent to ElevenLabs /v1/music derived directly from the score, voice name, lyrics, and style (e.g. harsh grindcore fry screaming, raw guttural shrieks, operatic soprano, etc. — never include copyrighted artist names)'),
+  negativeGlobalStyles: z
+    .array(z.string())
+    .max(10)
+    .describe('Vocal styles ElevenLabs /v1/music must AVOID for this piece (e.g. clean singing, melisma, soft ballad when the score demands screaming)'),
+  sectionStyles: z
+    .array(
+      z.object({
+        seg: z.number().int().min(1).describe('1-based segment index'),
+        localStyles: z.array(z.string()).min(1).max(4).describe('Per-section ElevenLabs /v1/music vocal performance tags derived from this segment in the score'),
+      })
+    )
+    .describe('Per-section vocal performance cues for ElevenLabs /v1/music'),
+});
+
 const SC3_MIX_PLAN_SCHEMA = z.object({
   fxStyle: z.enum(['dub_space', 'bayreuth_hall', 'chamber_room', 'industrial_void']),
   masterAmp: z.number().min(0.45).max(0.92),
@@ -145,13 +165,14 @@ const SC3_MIX_PLAN_SCHEMA = z.object({
   customFxChains: z
     .array(CUSTOM_FX_CHAIN_SCHEMA)
     .max(8)
-    .describe('Bespoke persistent insert FX / cross-voice sidechain SynthDefs directly realizing the score directives & Section 6 instructions'),
+    .describe('Bespoke persistent insert FX / cross-voice sidechain SynthDefs for instrumental/choral voices and master bus (NEVER target ElevenLabs lyrical vocal voices!)'),
   automationRamps: z
     .array(AUTOMATION_RAMP_SCHEMA)
     .max(80)
     .describe('Bar-locked smooth control ramps and cues animating customFxChains, voice macros, strips, and global FX across the score'),
   cues: z.array(CUE_SCHEMA).describe('Legacy bar-locked basic EQ/gate cues (supplemented by automationRamps)'),
-  vocalStrategy: z.string().describe('Brief note on vocal handling (ElevenLabs stems if lyrics present, else studio vocal samples or bespoke SC3 synth)'),
+  elevenLabsVocalPrompt: ELEVENLABS_VOCAL_PROMPT_SCHEMA.nullable().describe('When lyrics/vocalSections are present, author the exact ElevenLabs /v1/music style prompt directly from the score and brief (null if no lyrics)'),
+  vocalStrategy: z.string().describe('Brief note on vocal handling (ElevenLabs stems always played \\dry if lyrics present, else studio vocal samples or bespoke SC3 synth)'),
   mixNotes: z.string().describe('Concise summary of bespoke SynthDefs, FX chains, and realized score directives'),
 });
 
@@ -266,8 +287,10 @@ CORE PHILOSOPHY — NEVER LAZILY FALL BACK TO STOCK SYNTHS WHEN THE SCORE DEMAND
 2. BESPOKE VOICE SYNTHDEFS (\`customVoiceSpecs\`, up to 6 per movement):
    - Keep pure traditional acoustic instruments (orchestral strings, brass, choir, marimba, kit drums) on clean 48 kHz studio WAV banks UNLESS the score calls for an extended/hybrid transformation (e.g., cello melting into warped tape, contact-miked steel/I-beams, Partch glass carboys, hyperpop metallic chrome leads, glitching granular synths, stochastic noise/feedback masses, screaming formant shredders).
    - For ANY voice whose sonic identity transcends the 15 stock archetypes (or hybrid sample+DSP morphs), emit a \`customVoiceSpecs\` entry! Set \`usesSampleBank\` to a verbatim studio WAV bank if it should morph real recorded audio through custom DSP, or \`null\` for pure core-UGen synthesis.
-   - Do NOT override voices that have scored lyrics (\`LYRICS\`) with a custom voice SynthDef if ElevenLabs vocal stems will render them — instead, give vocal voices expressive \`customFxChains\` (distortion, megaphone, formant shred, dub throws, spatial orbit) that process the voice bus!
-3. BESPOKE INSERT FX & SIDECHAIN CHAINS (\`customFxChains\`, up to 8 per movement):
+   - ELEVENLABS VOCALS ARE HANDS-OFF & ALWAYS \\dry:
+     * NEVER override lyrical solo vocal voices (\`LYRICS\`) with a \`customVoiceSpecs\` SynthDef, AND NEVER insert any \`customFxChains\` onto an ElevenLabs lyrical vocal voice! ElevenLabs specializes in vocal synthesis and plays 100% \\dry — do NOT slather SC3 insert FX on top of ElevenLabs vocals.
+     * Instead, when lyrics exist, author \`elevenLabsVocalPrompt\` (\`globalStyles\`, \`negativeGlobalStyles\`, \`sectionStyles\`) directly from the score's vocal persona, lyrics, directives, and style so ElevenLabs itself synthesizes the exact voice performance required (e.g., raw harsh screaming, guttural shrieks, intimate whisper, operatic soprano, etc. — never generic polite singing unless the score wants polite singing!).
+3. BESPOKE INSERT FX & SIDECHAIN CHAINS (\`customFxChains\`, up to 8 per movement — INSTRUMENTAL / CHORAL / MASTER ONLY):
    - Read EVERY extracted inline score directive (\`% ...\` and \`"^..."\`) AND Section 6 Audio Processing note below!
    - Turn real sonic instructions from the score (tape sag/wow/flutter, bitcrush/sample-rate reduction, wavefolding/overdrive, dub delay throws, ring-modulation, spectral pitch-shift clouds, resonant filtering, cross-voice sidechain ducking where one voice ducks others via \`sidechainVi\`, stereo width/orbit sweeps) into concrete \`customFxChains\`!
    - When an FX chain only engages during specific bars/sections, set \`defaultAmt: 0.0\` and animate \`amt\`, \`paramA\`, \`paramB\` with bar-locked \`automationRamps\`.
@@ -436,11 +459,18 @@ ${companionCtx.section6Text || '(None provided — honor the inline score direct
         }
       }
 
-      // 2. Bespoke Insert FX & Sidechain SynthDefs
-      const validFxSpecs = (output.customFxChains || []).filter((fx) => {
-        const cleanTargets = (fx.targetVis || []).filter((t) => t === -1 || (t >= 0 && t < mergedVoices.length));
-        return cleanTargets.length > 0;
-      });
+      // 2. Bespoke Insert FX & Sidechain SynthDefs (NEVER attach insert FX onto ElevenLabs-owned lyrical voices — keep EL 100% \dry!)
+      const lyricalVoicesAll = mergedVoices.filter((v) => v.hasLyrics);
+      const choralNameRe = /\b(soprano|sopranos|alto|altos|tenor|tenors|bass|basses|basso|baritone|mezzo|choir|chorus|satb|cantor)\b/i;
+      const isPolyChoir = lyricalVoicesAll.filter((v) => choralNameRe.test(`${v.id || ''} ${v.name || ''}`)).length >= 2;
+      const elLyricalViSet = new Set(isPolyChoir ? [] : lyricalVoicesAll.map((v) => v.vi));
+
+      const validFxSpecs = (output.customFxChains || [])
+        .map((fx) => ({
+          ...fx,
+          targetVis: (fx.targetVis || []).filter((t) => !elLyricalViSet.has(t) && (t === -1 || (t >= 0 && t < mergedVoices.length))),
+        }))
+        .filter((fx) => fx.targetVis.length > 0);
 
       if (validFxSpecs.length > 0) {
         console.log(`  🔬 Authoring & NRT-proving ${validFxSpecs.length} bespoke FX/sidechain SynthDef(s)...`);
@@ -657,6 +687,7 @@ ${companionCtx.section6Text || '(None provided — honor the inline score direct
       automationRamps,
       timeCues: agentCues.length > 0 ? agentCues : baseline.timeCues,
       neededBanks,
+      elevenLabsVocalPrompt: output.elevenLabsVocalPrompt || null,
       vocalStrategy: output.vocalStrategy,
       section6Summary: output.mixNotes,
     };

@@ -308,7 +308,8 @@ describe('Unified 3-Endpoint ElevenLabs Studio Asset Engine', () => {
     expect(plan.ttsClips.length).toBe(1);
     expect(plan.ttsClips[0].vi).toBe(4);
     expect(plan.ttsClips[0].muteMidi).toBe(false);
-    expect(plan.ttsClips[0].triggers[0].dspMode).toBe('whisper');
+    expect(plan.ttsClips[0].text).toContain('[whispering, close to mic]');
+    expect(plan.ttsClips[0].triggers[0].dspMode).toBe('dry');
   });
 
   test('generateSc3PatchSource honors muteMidi and always runs CC automation (CC10 spatial pan) for ElevenLabs voices', () => {
@@ -343,7 +344,7 @@ describe('Unified 3-Endpoint ElevenLabs Studio Asset Engine', () => {
     expect(src).toContain('-0.88, 0.88');
   });
 
-  test('buildDeterministicAssetPlan sends extreme harsh screaming styles & blocks clean melisma for screaming vocalists', () => {
+  test('buildDeterministicAssetPlan forwards LLM-authored agentVocalPrompt verbatim and keeps ElevenLabs 100% dry', () => {
     const plan = buildDeterministicAssetPlan({
       parsedData: {
         baseBpm: 184,
@@ -359,27 +360,33 @@ describe('Unified 3-Endpoint ElevenLabs Studio Asset Engine', () => {
           ],
           vocalPhraseEvents: [],
         },
-        allDirectives: [{ vi: 0, text: 'extreme distorted grindcore screaming' }],
       },
       companionCtx: {
         genre: 'Iannis Xenakis_x_Painkiller',
         classicalGenre: 'Iannis Xenakis',
         modernGenre: 'Painkiller',
         style: 'Highly Eratic Architectural Destruction',
-        section6Text: 'Overdrive and shred the screaming vocal.',
       },
       mode: 'music',
+      agentVocalPrompt: {
+        globalStyles: ['raw feral grindcore screaming solo vocalist', 'shredded fry shriek and guttural bark'],
+        negativeGlobalStyles: ['clean singing', 'operatic melisma'],
+        sectionStyles: [
+          { seg: 1, localStyles: ['unhinged guttural shriek'] },
+          { seg: 2, localStyles: ['maximum throat-tearing scream'] },
+        ],
+      },
     });
 
     expect(plan.musicSession).toBeTruthy();
-    expect(plan.musicSession.isExtremeScreamVoice).toBe(true);
-    const glob = plan.musicSession.globalStyles.join(' ').toLowerCase();
-    expect(glob).toContain('scream');
-    expect(glob).toContain('grindcore');
-    expect(glob).not.toContain('crisp articulated english diction');
+    expect(plan.musicSession.globalStyles).toContain('raw feral grindcore screaming solo vocalist');
+    expect(plan.musicSession.globalStyles).toContain('shredded fry shriek and guttural bark');
     expect(plan.musicSession.negativeGlobalStyles).toContain('clean singing');
     expect(plan.musicSession.negativeGlobalStyles).toContain('operatic melisma');
-    expect(plan.musicSession.sections[0].dspMode).toBe('distort');
-    expect(plan.musicSession.sections[1].dspMode).toBe('stacked');
+    expect(plan.musicSession.sections[0].localStyles).toContain('unhinged guttural shriek');
+    expect(plan.musicSession.sections[1].localStyles).toContain('maximum throat-tearing scream');
+    // ALWAYS \dry — zero SC3 distortion/FX coloration on top of ElevenLabs vocals!
+    expect(plan.musicSession.sections[0].dspMode).toBe('dry');
+    expect(plan.musicSession.sections[1].dspMode).toBe('dry');
   });
 });
