@@ -12,7 +12,19 @@ const TEXT = { classical: '-C', modern: '-M', style: '-s', producer: '--producer
 const PROVIDERS = ['--claude-code', '--agy'];   // never a paid API
 
 /** The settings of STUDIO_CONTRACT.md. Without them the CLI leaves its agents out */
-export const SETTINGS = { USE_AGENTS: 'true', AGENT_COMPOSITION: 'true', AGENT_SC3: 'true', SC3_OUTPUT: 'true', MEDIOCRE_STUDIO_EVENTS: '1' };
+export const SETTINGS = {
+  USE_AGENTS: 'true',
+  AGENT_TITLE: 'true',
+  AGENT_COMPOSITION: 'true',
+  AGENT_QA: 'true',
+  AGENT_DESCRIPTION: 'true',
+  AGENT_ORNAMENTATION: 'true',
+  AGENT_MIDI_EXTENSIONS: 'true',
+  AGENT_SEQUENTIAL: 'true',
+  AGENT_SC3: 'true',
+  SC3_OUTPUT: 'true',
+  MEDIOCRE_STUDIO_EVENTS: '1',
+};
 
 /** What the page needs to show the exact command. where: the folder for the files, seen from the workspace */
 export const briefBase = (where) => ({ abc2midi: getAbc2midiBinary(), out: where || 'output', providers: PROVIDERS, settings: SETTINGS });

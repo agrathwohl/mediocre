@@ -238,6 +238,22 @@ describe('Studio: is a run working?', () => {
     fs.rmSync(outside, { recursive: true, force: true });
   });
 
+  test('a top-level output symlink is discovered and served while blocking escapes outside its target', () => {
+    const media = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-media-'));
+    const secretDir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-secret-'));
+    fs.mkdirSync(path.join(media, 'piece1'));
+    fs.writeFileSync(path.join(media, 'piece1', 'p_process.json'), JSON.stringify(run({ filename: 'p' })));
+    fs.writeFileSync(path.join(media, 'piece1', 'p.abc'), 'X:1\n');
+    fs.writeFileSync(path.join(secretDir, 'escape.abc'), 'X:1\n');
+    fs.symlinkSync(path.join(secretDir, 'escape.abc'), path.join(media, 'escape.abc'));
+    fs.symlinkSync(media, path.join(root, 'output'));
+    expect(resolveSafeWorkspaceFile(root, 'output/piece1/p.abc')).toBe(path.join(root, 'output', 'piece1', 'p.abc'));
+    expect(resolveSafeWorkspaceFile(root, 'output/escape.abc')).toBeNull();
+    expect(buildConsoleState(root).runs.some((r) => r.id === 'output/piece1/p_process.json')).toBe(true);
+    fs.rmSync(media, { recursive: true, force: true });
+    fs.rmSync(secretDir, { recursive: true, force: true });
+  });
+
   test('jobs run the program of this repository from any folder, and only on a score in the workspace', () => {
     const jobs = new StudioJobRunner(root);
     const seen = [];

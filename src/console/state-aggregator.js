@@ -650,8 +650,21 @@ export function discoverRuns(rootDir, watchDir = null) {
   }
   try {
     for (const ent of fs.readdirSync(rootDir, { withFileTypes: true })) {
-      if (!ent.isDirectory() || ent.name.startsWith('.') || IGNORE_DIRS.has(ent.name)) continue;
-      dirsToScan.add(path.join(rootDir, ent.name));
+      if (ent.name.startsWith('.') || IGNORE_DIRS.has(ent.name)) continue;
+      const full = path.join(rootDir, ent.name);
+      const isDir = ent.isDirectory() || (ent.isSymbolicLink() && (() => { try { return fs.statSync(full).isDirectory(); } catch { return false; } })());
+      if (!isDir) continue;
+      dirsToScan.add(full);
+      if (ent.name === 'output') {
+        try {
+          for (const sub of fs.readdirSync(full, { withFileTypes: true })) {
+            if (sub.name.startsWith('.') || IGNORE_DIRS.has(sub.name)) continue;
+            const subFull = path.join(full, sub.name);
+            const subIsDir = sub.isDirectory() || (sub.isSymbolicLink() && (() => { try { return fs.statSync(subFull).isDirectory(); } catch { return false; } })());
+            if (subIsDir) dirsToScan.add(subFull);
+          }
+        } catch { /* ignore */ }
+      }
     }
   } catch { /* ignore */ }
 
