@@ -34,6 +34,10 @@ int main(int, char** v) {
         snprintf(t, sizeof t, "%6.0f Hz, notes and knobs at random: %ld allocations, peak %.2f, %u voices cut", r, caught.load(), pk, cuts); check(!caught && fin && pk < 60, t); }
     { auto a = play(sr, 64, 6, 5, false); bool same = true; for (int b : {1, 17, 100, 512, 4096}) { auto o = play(sr, b, 6, 5, false); same &= o.l == a.l && o.r == a.r; } check(same, "same samples out for blocks of 1, 17, 64, 100, 512 and 4096"); }
     { auto a = play(sr, 128, 4, 9, false); std::atomic<int> diff{0}; std::vector<std::thread> th; for (int i = 0; i < 8; ++i) th.emplace_back([&] { auto o = play(sr, 128, 4, 9, false); diff += o.l != a.l || o.r != a.r; }); for (auto& x : th) x.join(); check(!diff, "8 copies in 8 threads give the same samples as one"); }
+    if (bound::setup.fx) {
+        auto run = [&](bool hits) { auto e = std::make_unique<Engine>(sr, bufs.data()); std::vector<float> a(480), b(480), l(480), r(480), k(480); double s = 0; for (int t = 0; t < 200; ++t) { toneIn(a, b, t * 480, 480, sr); for (int i = 0; i < 480; ++i) k[(size_t)i] = hits ? .7f * (float)std::sin((t * 480 + i) * .0065) : 0; e->process(a.data(), b.data(), l.data(), r.data(), 480, k.data(), k.data()); s += rmsOf(l, 0, 480) + rmsOf(r, 0, 480); } return s / 400; };
+        const double off = run(false), on = run(true); snprintf(t, sizeof t, "sound goes through: level %.3f, and %.3f with a loud sidechain", off, on); check(off > 1e-3 && (!bound::sidechain || std::fabs(on - off) > .01 * off), t);
+    }
     if (voices && !bound::setup.fx) {
         auto e = std::make_unique<Engine>(sr, bufs.data()); std::vector<float> l(48000 * 12), r = l; auto go = [&](int n) { std::vector<float> q((size_t)n), w((size_t)n); e->process(nullptr, nullptr, q.data(), w.data(), n); return rmsOf(q, 0, (size_t)n); };
         e->midi(0, 0x90, 48, 100); go(48000); const double on = go(24000); const int h1 = e->held(); e->midi(0, 0x80, 48, 0); go(4800); const int h2 = e->held(); double end = -1; for (int i = 0; i < 200 && end < 0; ++i) { go(4800); if (!e->sounding()) end = (i + 2) * .1; }

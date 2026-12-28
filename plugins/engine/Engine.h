@@ -8,7 +8,7 @@
 
 class Engine {
 public:
-    static constexpr int N = rt::N, kIn = 16, kSpareVoices = 8, kEvents = 2048;
+    static constexpr int N = rt::N, kIn = 16, kSide = 20, kSpareVoices = 8, kEvents = 2048;
     Live* live = nullptr;
 
     // samples: one per bound::zones, interleaved, and they must outlive the engine
@@ -32,12 +32,13 @@ public:
         if (!playing) cell = kStopped; else if (!running) cell = kStopped;
         running = playing; beat0 = beat; clock0 = clock + pos; bps = beatsPerSample; bar = beatsPerBar;
     }
-    // Output is 64 samples late, always. in may be null, and in and out may be the same memory.
-    void process(const float* inL, const float* inR, float* outL, float* outR, int n) {
+    // Output is 64 samples late, always. in may be null, and in and out may be the same memory. side is the sidechain input.
+    void process(const float* inL, const float* inR, float* outL, float* outR, int n, const float* sideL = nullptr, const float* sideR = nullptr) {
         applyKnobs();
         for (int i = 0; i < n;) {
             const int c = std::min(N - pos, n - i);
             if (inL) { memcpy(in[0] + pos, inL + i, sizeof(float) * c); memcpy(in[1] + pos, inR + i, sizeof(float) * c); }
+            if constexpr (bound::sidechain) for (int ch = 0; ch < 2; ++ch) { auto* s = ch ? sideR : sideL; if (s) memcpy(side[ch] + pos, s + i, sizeof(float) * c); else memset(side[ch] + pos, 0, sizeof(float) * c); }
             memcpy(outL + i, out[0] + pos, sizeof(float) * c); memcpy(outR + i, out[1] + pos, sizeof(float) * c);
             if constexpr (bound::setup.level != 1.f) for (int k = i; k < i + c; ++k) { outL[k] *= bound::setup.level; outR[k] *= bound::setup.level; }
             pos += c; i += c;
@@ -52,7 +53,7 @@ private:
     static constexpr int poolSize = kVoice ? bound::setup.voices + kSpareVoices : 0; static constexpr int64_t kStopped = INT64_MIN;
     struct Slot { bound::Voice v; bound::Gate g; bool on = false, held = false, pedal = false; int key = 0; int64_t born = 0; };
     struct Event { int64_t t; uint8_t a, b, c; };
-    double sr; rt::Host host; alignas(16) float kbus[64] = {}, abus[64 * N] = {}, in[2][N] = {}, out[2][N] = {}, mix[2][N], tmp[2][N]; int32_t ktouched[64], atouched[64];
+    double sr; rt::Host host; alignas(16) float kbus[64] = {}, abus[64 * N] = {}, in[2][N] = {}, side[2][N] = {}, out[2][N] = {}, mix[2][N], tmp[2][N]; int32_t ktouched[64], atouched[64];
     std::array<rt::Buf, bound::zones.size() + 1> bufs; std::array<float, bound::knobs.size()> knob; std::unique_ptr<Slot[]> pool; bound::Chain chain;
     Event ev[kEvents]; unsigned evW = 0, evR = 0, cutCount = 0; int64_t clock = 0, clock0 = 0, age = 0, cell = kStopped; int pos = 0, seed; bool sustain = false, running = false; double beat0 = 0, bps = 0, bar = 4;
     float rms = 0, onset = 0;
@@ -127,7 +128,9 @@ private:
         constexpr bool hasFx = std::tuple_size_v<bound::Chain> > 0;
         if (hasFx) {
             memcpy(abus + kIn * N, bound::setup.fx ? in : mix, sizeof in); atouched[kIn] = atouched[kIn + 1] = host.block;
+            if constexpr (bound::sidechain) { memcpy(abus + kSide * N, side, sizeof side); atouched[kSide] = atouched[kSide + 1] = host.block; }
             memset(out, 0, sizeof out); eachFx([&](auto& s, int) { s.process(host, out[0], out[1], N); });
+            if constexpr (bound::insert) for (int c = 0; c < 2; ++c) for (int i = 0; i < N; ++i) out[c][i] += abus[(kIn + c) * N + i];   // the last effect wrote back to the bus it reads
             if (bound::setup.fx) for (int c = 0; c < 2; ++c) for (int i = 0; i < N; ++i) out[c][i] += mix[c][i];
         } else memcpy(out, mix, sizeof out);
         if (live) publish();

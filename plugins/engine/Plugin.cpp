@@ -26,7 +26,7 @@ public:
     AudioProcessorValueTreeState st; Live live;
     Proc() : AudioProcessor(buses()), st(*this, nullptr, "S", layout()) { for (auto& k : bound::knobs) vals.push_back(st.getRawParameterValue(k.id)); delay(48000); }
     void delay(double sr) { setLatencySamples(Engine::N + roundToInt(bound::latency * sr)); }
-    static BusesProperties buses() { auto b = BusesProperties().withOutput("Out", AudioChannelSet::stereo()); return bound::setup.fx ? b.withInput("In", AudioChannelSet::stereo()) : b; }
+    static BusesProperties buses() { auto b = BusesProperties().withOutput("Out", AudioChannelSet::stereo()); if (bound::setup.fx) b = b.withInput("In", AudioChannelSet::stereo()); return bound::sidechain ? b.withInput("Sidechain", AudioChannelSet::stereo()) : b; }
     static AudioProcessorValueTreeState::ParameterLayout layout() {
         AudioProcessorValueTreeState::ParameterLayout l;
         for (auto& k : bound::knobs) l.add(std::make_unique<AudioParameterFloat>(ParameterID{ k.id, 1 }, String::fromUTF8(k.name), NormalisableRange<float>(k.lo, k.hi, k.step, k.skew), k.def, AudioParameterFloatAttributes().withLabel(k.unit)));
@@ -42,14 +42,18 @@ public:
         if (bound::setup.strikeKnob >= 0) if (auto* h = getPlayHead()) if (auto p = h->getPosition()) {
             const auto sig = p->getTimeSignature().orFallback(AudioPlayHead::TimeSignature{}); eng->transport(p->getIsPlaying() && p->getPpqPosition().hasValue(), p->getPpqPosition().orFallback(0), p->getBpm().orFallback(120) / 60 / getSampleRate(), 4.0 * sig.numerator / sig.denominator);
         }
-        auto* l = b.getWritePointer(0); auto* r = b.getWritePointer(1); eng->process(bound::setup.fx ? l : nullptr, r, l, r, b.getNumSamples());
+        auto* l = b.getWritePointer(0); auto* r = b.getWritePointer(1); const float *sl = nullptr, *sr = nullptr;
+        if (bound::sidechain) if (auto* bus = getBus(true, 1)) if (bus->isEnabled()) { auto s = getBusBuffer(b, true, 1); if (s.getNumChannels()) { sl = s.getReadPointer(0); sr = s.getReadPointer(s.getNumChannels() - 1); } }
+        eng->process(bound::setup.fx ? l : nullptr, r, l, r, b.getNumSamples(), sl, sr);
     }
     AudioProcessorEditor* createEditor() override; bool hasEditor() const override { return true; }
     const String getName() const override { return JucePlugin_Name; } bool acceptsMidi() const override { return bound::setup.voices > 0 && !std::is_same_v<bound::Voice, NoSynth>; } bool producesMidi() const override { return false; }
     int getNumPrograms() override { return 1; } int getCurrentProgram() override { return 0; } void setCurrentProgram(int) override {} const String getProgramName(int) override { return {}; } void changeProgramName(int, const String&) override {}
     void getStateInformation(MemoryBlock& d) override { if (auto x = st.copyState().createXml()) copyXmlToBinary(*x, d); }
     void setStateInformation(const void* d, int n) override { if (auto x = getXmlFromBinary(d, n)) if (x->hasTagName(st.state.getType())) st.replaceState(ValueTree::fromXml(*x)); }
-    bool isBusesLayoutSupported(const BusesLayout& l) const override { return l.getMainOutputChannelSet() == AudioChannelSet::stereo() && (!bound::setup.fx || l.getMainInputChannelSet() == AudioChannelSet::stereo()); }
+    bool isBusesLayoutSupported(const BusesLayout& l) const override {
+        if (bound::sidechain && l.inputBuses.size() > 1) if (auto s = l.getChannelSet(true, 1); !s.isDisabled() && s != AudioChannelSet::mono() && s != AudioChannelSet::stereo()) return false;
+        return l.getMainOutputChannelSet() == AudioChannelSet::stereo() && (!bound::setup.fx || l.getMainInputChannelSet() == AudioChannelSet::stereo()); }
 private:
     SharedResourcePointer<Samples> samples; std::unique_ptr<Engine> eng; std::vector<std::atomic<float>*> vals;
 };

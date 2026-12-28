@@ -146,8 +146,8 @@ def compile_def(path):
         elif cl=='Rotate2': obj('Rotate',*['%s,%s,%s,%s,%s'%(pa(0),pa(1),sv(2),out[0],out[1])]*2)
         elif cl=='Pan2': obj('Pan',*['%s,%s,%s,%s,%s'%(pa(0),pa(0),S(1,2),out[0],out[1])]*2)
         elif cl=='Balance2': obj('Pan',*['%s,%s,%s,%s,%s'%(pa(0),pa(1),S(2,3),out[0],out[1])]*2)
-        elif cl=='PlayBuf' and kind(2)!='a' and kind(1)!='a':
-            mem.append('rt::Player<%d> %s;'%(len(O),u)); ini.append('{%s%s.ctor(%s,o%d);}'%(arr,u,sv(3),i)); run.append('{%s%s.next(x,%s,(int)%s,o%d);}'%(arr,u,S(0,1,2,3,4),sv(5),i))
+        elif cl=='PlayBuf':
+            mem.append('rt::Player<%d> %s;'%(len(O),u)); ini.append('{%s%s.ctor(%s,o%d);}'%(arr,u,sv(3),i)); run.append('{%s%s.next(x,%s,%s,%s,%s,(int)%s,o%d);}'%(arr,u,sv(0),*[(pa if kind(k)=='a' else sv)(k) for k in (1,2)],S(3,4),sv(5),i))
         elif cl=='BufRd' and I[3][0]<0 and C[I[3][1]]!=1:
             mem.append('rt::Reader<%d,%d> %s;'%(len(O),2 if C[I[3][1]]==2 else 4,u))
             for L,f in((ini,'ctor'),(run,'next')): L.append('{%s%s.%s(x,%s,%s,%s,o%d);}'%(arr,u,f,sv(0),pa(1),sv(2),i))
@@ -164,6 +164,10 @@ def compile_def(path):
         elif cl=='LocalIn' and oa:
             mem.append('rt::Local<%d> local;'%len(O)); ini.append('local.full=false;')
             for L,q in((ini,1),(run,64)): L.append('{%sconst float d[]={%s};local.read(d,o%d,%d);}'%(arr,S(*range(n)),i,q))
+        elif cl=='LocalIn' and rate==1:                                     # one block late, and the default values until something was written
+            mem.append('float loopK[%d]; bool looped;'%len(out)); ini.append('looped=false;')
+            for j,w in enumerate(out): ini.append('%s=%s;'%(w,sv(j))); run.append('%s=looped?loopK[%d]:%s;'%(w,j,sv(j)))
+        elif cl=='LocalOut' and rate==1: run.append(''.join('loopK[%d]=%s;'%(j,sv(j)) for j in range(n))+'looped=true;')
         elif cl=='LocalOut' and rate==2: run.append('{const float* t[]={%s};local.write(t);}'%','.join(pa(k) for k in range(n)))
         elif cl in SR0: ini.append('%s=float(%s);'%(o,SR0[cl]))
         elif cl in('ExpRand','IRand'): ini.append('%s=%s(x,%s);'%(o,{'E':'exprnd','I':'whole'}[cl[0]],S(0,1)))

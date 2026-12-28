@@ -14,6 +14,7 @@ Every folder in `exports/` becomes one plugin (VST3, CLAP, standalone).
 - `fixed`: `{arg: value}`, control buses that never move
 - `set`: `{synth: {arg: value}}`, how one synth is set up. A number is used as it is (also for audio buses: 0 is the output, 16 the input, 24 to 44 join two synths, 46 is heard nowhere).
   A name means: this argument shares the control bus of that argument
+- An effect that writes back to the bus it reads (`bus` with `ReplaceOut`) needs no `set`. In an effect plugin, an audio bus argument called `sidechainBus`, `scBus` or `keyBus` becomes the plugin's sidechain input
 - `morph`: which knob is the morph of the face (`knob` id), and `grow`: seconds it takes while a note is held (number, or a knob id)
 - `samples[]`: `file, root, gain`
 - SynthDefs are in `build/*.scsyndef`, source in `synths.scd`

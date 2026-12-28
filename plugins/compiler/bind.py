@@ -1,10 +1,20 @@
 #!/usr/bin/env python3
 """Turns one export folder into one header: generated synths plus fixed tables that say which bus every argument uses.
 usage: bind.py EXPORT_DIR OUT_DIR   writes OUT_DIR/gen/*.h and OUT_DIR/bound.h"""
-import sys, os, json, glob
+import sys, os, re, json, glob
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from compile import read, compile_def, lit
-IN, SPARE, WHEELS = 16, 48, {'pbBus': 'kBend', 'modBus': 'kWheel', 'pressBus': 'kPress'}
+IN, SIDE, SPARE, WHEELS = 16, 20, 48, {'pbBus': 'kBend', 'modBus': 'kWheel', 'pressBus': 'kPress'}
+def reads(path):
+    """Arguments that name a control bus the synth reads, an audio bus it reads, and an audio bus it writes."""
+    _, _, _, PN, U = read(path); name = {i: a for a, i in PN}; kr, ar, to = set(), set(), set()
+    used = {s for u in U for s, _ in u[3]}
+    for i, (cl, rate, _, I, _) in enumerate(U):
+        if cl == 'In' and i not in used: continue
+        if cl in ('In', 'Out', 'ReplaceOut', 'OffsetOut') and I[0][0] >= 0 and U[I[0][0]][0] == 'Control':
+            a = name.get(U[I[0][0]][2] + I[0][1])
+            if a: (kr if cl == 'In' and rate == 1 else ar if cl == 'In' else to if rate == 2 else set()).add(a)
+    return kr, ar, to
 NOTE = ('midinote', 'freq', 'amp', 'vel', 'sustain', 'gate', 'buf', 'root', 'gain')
 def q(s): return json.dumps(s, ensure_ascii=False)
 def table(t, name, rows): return 'inline constexpr std::array<%s, %d> %s{{%s}};' % (t, len(rows), name, ', '.join('{%s}' % r for r in rows))
@@ -12,9 +22,11 @@ def main(ex, out):
     j = json.load(open(ex + '/plugin.json')); chain = j.get('fx') or []; chain = [chain] if isinstance(chain, str) else chain
     voice = j.get('voice') or ''; gate = 'voiceGate' if j.get('wrap') else ''; fx = j.get('kind', 'synth') == 'fx'
     own = j.get('set') or {}                                                 # {synth: {arg: number, or the name of the control bus it shares}}
-    used = [n for n in [voice, gate] + chain if n]; os.makedirs(out + '/gen', exist_ok=True); params = {}; writes = set()
+    used = [n for n in [voice, gate] + chain if n]; os.makedirs(out + '/gen', exist_ok=True); params = {}; writes = set(); kr, inserts, keys = {}, {}, {}
     for n in used:
         path = os.path.dirname(os.path.abspath(__file__)) + '/voiceGate.scsyndef' if n == 'voiceGate' else '%s/build/%s.scsyndef' % (ex, n); _, C, D, PN, U = read(path); params[n] = (D, PN)
+        kr[n], ar, to = reads(path); inserts[n] = ar & to if n in chain else set()          # an effect that writes back to the bus it reads
+        keys[n] = {a for a in ar - to if n in chain and re.match('(sidechain|sc|key)(In)?(Bus)?$', a, re.I)}
         open('%s/gen/%s.h' % (out, n), 'w').write(compile_def(path)[1].replace('"../rt.h"', '"rt.h"'))
         for cl, rate, _, I, _ in U:                                        # control outputs: which argument names their bus
             if cl == 'Out' and rate == 1 and I[0][0] >= 0:
@@ -33,7 +45,9 @@ def main(ex, out):
         if isinstance(v, str): return str(b(v))
         if v is not None: return lit(v)
         if a in WHEELS: return WHEELS[a]
-        if key(a) in bus and a.endswith(('Bus', 'Out')): return str(bus[key(a)])
+        if a in inserts[n]: return str(IN)
+        if a in keys[n]: return str(SIDE if fx else 46)
+        if key(a) in bus and (a.endswith(('Bus', 'Out')) or a in kr[n]): return str(bus[key(a)])
         if a in ('out', 'masterOut'): return '0'
         if a == 'in' or a.endswith('InBus'): return str(IN if n != gate else IN + 2)
         if a.endswith('Bus'): return 'kQuiet'
@@ -51,6 +65,8 @@ def main(ex, out):
     L.append(table('Drive', 'drives', drives)); L.append(table('Fixed', 'fixed', ['%s, %s' % (a, lit(v)) for a, v in fixed]))
     L.append(table('int', 'written', [str(b(a)) for a in sorted(writes)]).replace('{{{', '{{').replace('}}}', '}}').replace('}, {', ', '))
     L.append(table('Zone', 'zones', ['%s, %s, %s' % (q(z['file']), lit(z['root']), lit(z.get('gain', 1))) for z in j.get('samples') or []]))
+    last = chain[-1] if chain else ''; moved = lambda n, s: any(a not in own.get(n, {}) for a in s)
+    L.append('inline constexpr bool insert = %s, sidechain = %s;' % tuple('true' if x else 'false' for x in (last and moved(last, inserts[last]), fx and any(moved(n, keys[n]) for n in chain))))
     ids = [k['id'] for k in j['knobs']]; m = j.get('morph') or {}; g = m.get('grow', 0)
     L.append('inline constexpr Setup setup{%s, %s, %s, %d, %s, %s, %d, %d, %d, %d, %d, %s, %s};' % (q(j['name']), q(j.get('from', '')), 'true' if fx else 'false', j.get('voices', 16), lit(j.get('hold', 300)), lit(j.get('amp', .5)), j.get('seed', 1234),
         ids.index(j['strike']) if j.get('strike') else -1, ids.index(m['knob']) if m.get('knob') else -1, bus[m['bus']] if m.get('bus') else -1, ids.index(g) if isinstance(g, str) else -1, lit(0 if isinstance(g, str) else g), lit(j.get('level', 1))))
