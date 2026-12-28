@@ -221,6 +221,7 @@ export function buildDeterministicAssetPlan({
   registry = loadVoiceCastRegistry(),
   enableMobStacks = false,
   sfxVariants = 1,
+  agentVocalPrompt = null,
 }) {
   const plan = { musicSession: null, ttsClips: [], sfxBanks: [] };
   if (mode === 'off') return plan;
@@ -235,14 +236,27 @@ export function buildDeterministicAssetPlan({
   const sec6Lower = String(companionCtx?.section6Text || '').toLowerCase();
   const genreText = `${companionCtx?.genre || ''} ${companionCtx?.classicalGenre || ''} ${companionCtx?.modernGenre || ''}`.toLowerCase();
 
-  // Heuristic: spoken/MC/narrator/kiosk/chant/multi-character -> TTS (safest, 0% bleed);
-  // continuous pitched melody -> Music when mode allows music and score isn't multi-character spoken.
+  // Heuristic: classify voices individually so polyphonic pitched choirs (SATB / divisi / avant-garde choir)
+  // NEVER get silenced by unpitched spoken TTS!
+  // - Spoken/MC/narrator/kiosk/clerk/shaman/crowd -> eleven_v4 TTS (muteMidi: true)
+  // - Explicit whispering voice in a choir -> subtle eleven_v4 whisper layer (muteMidi: false, keeps pitched notes!)
+  // - Pitched choral ensemble sections (>=2 choral voices) -> KEEP on chromatic 48kHz studio choir banks!
+  // - Single continuous pitched solo singer -> /v1/music dry a cappella (with auto-fallback to TTS)
   const vocalVoices = (parsedData?.voices || []).filter((v) => v.hasLyrics);
-  const spokenNameRe = /\b(mc|rap|narrat|spoken|hobo|kiosk|radio|pa|mob|crowd|toast|chant|whisper|declam)/i;
+  const spokenNameRe = /\b(mc|rap|narrat|spoken|speech|hobo|kiosk|radio|pa|mob|crowd|toast|chant|declam|clerk|official|shaman|conductor|announc)/i;
+  const whisperNameRe = /\bwhisper/i;
+  const choralNameRe = /\b(soprano|sopranos|alto|altos|tenor|tenors|bass|basses|basso|baritone|mezzo|choir|chorus|satb|cantor)\b/i;
+
+  const pitchedChoralVoices = vocalVoices.filter((v) => {
+    const nm = `${v.id || ''} ${v.name || ''}`;
+    return choralNameRe.test(nm) && !spokenNameRe.test(nm);
+  });
+  const isPolyphonicChoir = pitchedChoralVoices.length >= 2;
   const isMultiCharSpoken =
-    vocalVoices.length > 1 ||
-    vocalVoices.some((v) => spokenNameRe.test(`${v.id} ${v.name}`)) ||
-    /\b(mc\b|toasting|patois|spoken|narrator|kiosk|radio|self-checkout)\b/i.test(genreText);
+    !isPolyphonicChoir &&
+    (vocalVoices.length > 1 ||
+      vocalVoices.some((v) => spokenNameRe.test(`${v.id} ${v.name}`)) ||
+      /\b(mc\b|toasting|patois|spoken|narrator|kiosk|radio|self-checkout)\b/i.test(genreText));
 
   const pickDspMode = (title, text) => {
     const combo = `${title} ${text}`.toLowerCase();
@@ -256,7 +270,16 @@ export function buildDeterministicAssetPlan({
   };
 
   const pickRole = (voiceName, text) => {
-    const combo = `${voiceName} ${text} ${genreText}`.toLowerCase();
+    const vLow = String(voiceName || '').toLowerCase();
+    const combo = `${vLow} ${text} ${genreText}`.toLowerCase();
+    // Character-name priority first so distinct vocal roles in a multi-character cast NEVER collapse onto the same actor!
+    if (/\b(survivor|witness|victim|courier|breathy|female|soprano|woman)\b/.test(vLow)) return 'courier';
+    if (/\b(clerk|official|judge|bureaucrat|attorney|lawyer|doj|prosecutor)\b/.test(vLow)) return 'radio';
+    if (/\b(jamaican|patois|dancehall|selecta|dub)\b/.test(vLow)) return 'jamaican_mc';
+    if (/\b(shaman|conductor|mc|shouter|screamer|punk|riot)\b/.test(vLow)) return 'grime_mc';
+    if (/\b(kiosk|checkout|pa|announcer)\b/.test(vLow)) return 'kiosk';
+    if (/\b(narrator|prophet|chorus|baritone)\b/.test(vLow)) return 'narrator';
+    if (/\b(hobo|outlaw|drifter)\b/.test(vLow)) return 'outlaw';
     if (/kiosk|checkout|receipt|pa\b|security/.test(combo)) return 'kiosk';
     if (/patois|jamaican|dub|dancehall|selecta|bwoy/.test(combo)) return 'jamaican_mc';
     if (/grime|london|punk|noise|boredoms|riot|uprising/.test(combo)) return 'grime_mc';
@@ -270,11 +293,15 @@ export function buildDeterministicAssetPlan({
   // Decide vocal route:
   // - mode === 'music': always musicSession
   // - mode === 'tts': always ttsClips
-  // - mode === 'auto': ttsClips for multi-character/spoken/MC; musicSession for continuous pitched single-voice singing (with auto-fallback to tts!)
+  // - mode === 'auto':
+  //   * polyphonic choir (>=2 SATB/choral voices): preserve ALL pitched choral voices on chromatic 48kHz studio choir banks;
+  //     only emit TTS for explicit spoken roles (muteMidi: true) or explicit whisper roles (muteMidi: false, layered!)
+  //   * multi-character/spoken/MC: ttsClips (muteMidi: true)
+  //   * single continuous pitched singer: musicSession (with auto-fallback to tts)
   const useMusicRoute =
     allowMusic &&
     sections.length > 0 &&
-    (mode === 'music' || (mode !== 'tts' && !isMultiCharSpoken && sections.some((s) => s.durSec >= 4.0)));
+    (mode === 'music' || (mode !== 'tts' && !isMultiCharSpoken && !isPolyphonicChoir && sections.some((s) => s.durSec >= 4.0)));
 
   if (useMusicRoute) {
     const extraNames = [
@@ -282,22 +309,56 @@ export function buildDeterministicAssetPlan({
       companionCtx?.modernGenre,
       ...(String(companionCtx?.genre || '').split(/[_x,-]+/)),
     ].filter(Boolean);
-    const rawGlobal = [
-      'pure dry solo a cappella vocal',
-      'unaccompanied solo voice only',
-      'zero instruments zero reverb zero room echo',
-      sanitizeMusicStyleString(`expressive avant-garde ${companionCtx?.modernGenre || 'rock'} vocalist`, extraNames),
-      'crisp articulated English diction',
-      `around ${Math.round(parsedData.baseBpm || 120)} BPM`,
-      'dead dry studio vocal booth close microphone',
-      'isolated vocal stem',
+
+    const vocalVis = new Set(sections.map((s) => s.vi));
+    const agentGlobals = Array.isArray(agentVocalPrompt?.globalStyles)
+      ? agentVocalPrompt.globalStyles.map((g) => sanitizeMusicStyleString(g, extraNames)).filter(Boolean)
+      : [];
+    const agentNegGlobals = Array.isArray(agentVocalPrompt?.negativeGlobalStyles)
+      ? agentVocalPrompt.negativeGlobalStyles.map((g) => sanitizeMusicStyleString(g, extraNames)).filter(Boolean)
+      : [];
+    const agentSecMap = new Map(
+      (Array.isArray(agentVocalPrompt?.sectionStyles) ? agentVocalPrompt.sectionStyles : []).map((st) => [
+        Number(st.seg),
+        (st.localStyles || []).map((l) => sanitizeMusicStyleString(l, extraNames)).filter(Boolean),
+      ])
+    );
+
+    const isolationGuards = [
+      'unaccompanied solo dry a cappella vocal stem only',
+      'zero instruments zero drums zero reverb zero backing track',
     ];
+    const fallbackGlobals = [
+      ...isolationGuards,
+      sanitizeMusicStyleString(
+        `${vocalVoices.map((v) => v.name).filter(Boolean).join(', ') || 'solo vocalist'} ${companionCtx?.style || ''}`,
+        extraNames
+      ),
+      `around ${Math.round(parsedData.baseBpm || 120)} BPM`,
+    ].filter(Boolean);
+
+    const globalStyles =
+      agentGlobals.length > 0
+        ? [...new Set([...agentGlobals, ...isolationGuards])]
+        : fallbackGlobals;
+    const negativeGlobalStyles = [...new Set([...NEG_MUSIC_GLOBAL, ...agentNegGlobals])];
+    const negativeLocalStyles = [...new Set([...NEG_MUSIC_LOCAL, ...agentNegGlobals])];
+
     plan.musicSession = {
-      voiceIndices: [...new Set(sections.map((s) => s.vi))],
-      globalStyles: rawGlobal.map((g) => sanitizeMusicStyleString(g, extraNames)).filter(Boolean),
+      voiceIndices: [...vocalVis],
+      globalStyles,
+      negativeGlobalStyles,
+      negativeLocalStyles,
       sections: sections.map((s) => {
-        const dspMode = pickDspMode(s.title, s.lines.join(' '));
-        const reverbSend = dspMode === 'whisper' || dspMode === 'dry' ? 0.06 : dspMode === 'megaphone' ? 0.28 : 0.52;
+        const agentLocals = agentSecMap.get(Number(s.seg));
+        const localStyles =
+          agentLocals && agentLocals.length > 0
+            ? [...new Set([...agentLocals, 'unaccompanied dry solo vocal stem only', `${Math.round(s.bpm || parsedData.baseBpm || 120)} BPM`])]
+            : [
+                'unaccompanied dry solo a cappella vocal stem only',
+                ...(agentGlobals.slice(0, 2)),
+                `${Math.round(s.bpm || parsedData.baseBpm || 120)} BPM`,
+              ].filter(Boolean);
         return {
           seg: s.seg,
           slug: sanitizeSlug(`seg${s.seg}_${s.title}`, `seg${s.seg}`),
@@ -306,23 +367,15 @@ export function buildDeterministicAssetPlan({
           t0: s.activeT0,
           durSec: Math.max(3.0, Number(s.durSec.toFixed(3))),
           lines: s.lines.slice(0, 14),
-          localStyles: [
-            'solo dry unaccompanied a cappella vocalist only',
-            dspMode === 'whisper'
-              ? 'intimate close-mic tense rhythmic whisper and half-spoken chant'
-              : dspMode === 'stacked' || dspMode === 'distort'
-                ? 'fierce urgent fortissimo declamatory singing and shouts'
-                : 'clear commanding rhythmic vocal delivery',
-            `${Math.round(s.bpm || parsedData.baseBpm || 120)} BPM`,
-          ],
-          dspMode,
-          reverbSend,
-          dynAmp: dspMode === 'whisper' ? 0.92 : dspMode === 'stacked' ? 1.08 : 1.0,
+          localStyles,
+          dspMode: 'dry',
+          reverbSend: 0.06,
+          dynAmp: 1.0,
         };
       }),
     };
   } else if (allowTts && (phrases.length > 0 || sections.length > 0)) {
-    const sourceItems =
+    const rawSourceItems =
       phrases.length > 0
         ? phrases
         : sections.map((s) => ({
@@ -336,38 +389,61 @@ export function buildDeterministicAssetPlan({
             isSpokenHint: true,
           }));
 
-    // Group nearby phrases into clean <= 24 clip cap so we don't fire 100 tiny calls
-    const maxClips = 24;
+    // In auto mode on a polyphonic choir, NEVER overwrite pitched SATB/choral sections with spoken TTS.
+    // Only keep explicit spoken roles (muteMidi: true) and explicit whisper solo roles (muteMidi: false, layered).
+    const sourceItems =
+      isPolyphonicChoir && mode === 'auto'
+        ? rawSourceItems.filter((it) => {
+            const vObj = parsedData?.voices?.[it.vi];
+            const nm = `${vObj?.id || ''} ${it.voiceName || vObj?.name || ''}`;
+            return spokenNameRe.test(nm) || whisperNameRe.test(nm);
+          })
+        : rawSourceItems;
+
+    // Group nearby phrases PER VOICE (never merge two different characters into one clip!)
+    const byVi = new Map();
+    for (const it of sourceItems) {
+      if (!byVi.has(it.vi)) byVi.set(it.vi, []);
+      byVi.get(it.vi).push(it);
+    }
+    const maxPerVoice = isPolyphonicChoir && mode === 'auto'
+      ? 6
+      : Math.max(8, Math.floor(32 / Math.max(byVi.size, 1)));
     const grouped = [];
-    if (sourceItems.length <= maxClips) {
-      for (const it of sourceItems) grouped.push(it);
-    } else {
-      const bucketSize = Math.ceil(sourceItems.length / maxClips);
-      for (let i = 0; i < sourceItems.length; i += bucketSize) {
-        const chunk = sourceItems.slice(i, i + bucketSize);
-        grouped.push({
-          ...chunk[0],
-          durSec: chunk.reduce((a, b) => a + (b.durSec || 1.5), 0),
-          text: chunk.map((c) => c.text).join('. '),
-        });
+    for (const [, vItems] of byVi.entries()) {
+      if (vItems.length <= maxPerVoice) {
+        for (const it of vItems) grouped.push(it);
+      } else {
+        const bucketSize = Math.ceil(vItems.length / maxPerVoice);
+        for (let i = 0; i < vItems.length; i += bucketSize) {
+          const chunk = vItems.slice(i, i + bucketSize);
+          grouped.push({
+            ...chunk[0],
+            durSec: chunk.reduce((a, b) => a + (b.durSec || 1.5), 0),
+            text: chunk.map((c) => c.text).join('. '),
+          });
+        }
       }
     }
+    grouped.sort((a, b) => a.t0 - b.t0);
 
     plan.ttsClips = grouped.map((g, idx) => {
+      const vObj = parsedData?.voices?.[g.vi];
+      const vIdent = `${vObj?.id || ''} ${g.voiceName || vObj?.name || ''}`;
+      const isWhisperLayer = isPolyphonicChoir && mode === 'auto' && whisperNameRe.test(vIdent) && !spokenNameRe.test(vIdent);
       const role = pickRole(g.voiceName, g.text);
-      const dspMode = pickDspMode(g.voiceName, g.text);
-      const tag =
-        dspMode === 'whisper'
-          ? '[whispering, close to mic]'
-          : g.isAllCaps || dspMode === 'stacked' || dspMode === 'distort'
-            ? '[shouts, intense]'
-            : role === 'kiosk'
-              ? '[deadpan, neutral]'
-              : '[urgent, rhythmic]';
+      const tag = isWhisperLayer
+        ? '[whispering, close to mic]'
+        : g.isAllCaps
+          ? '[shouts, intense]'
+          : role === 'kiosk'
+            ? '[deadpan, neutral]'
+            : '[urgent, rhythmic]';
       const wantMob = Boolean(enableMobStacks && (g.isAllCaps || /crowd|mob|riot|all/i.test(g.voiceName)));
       return {
         slug: sanitizeSlug(`tts_${idx + 1}_b${g.bar || idx + 1}`, `tts_${idx + 1}`),
         vi: g.vi,
+        muteMidi: !isWhisperLayer,
         role,
         text: `${tag} ${g.text}`.trim(),
         stability: registry.roles?.[role]?.defaultStability ?? 0.40,
@@ -378,8 +454,8 @@ export function buildDeterministicAssetPlan({
             bar: g.bar || 1,
             rate: 1.0,
             pan: 0.0,
-            amp: dspMode === 'whisper' ? 0.88 : 1.0,
-            dspMode,
+            amp: isWhisperLayer ? 0.48 : 1.0,
+            dspMode: 'dry',
             cutMode: 'oneshot',
           },
         ],
@@ -696,14 +772,16 @@ export async function generateElevenLabsAssets({
 
     for (let ci = 0; ci < chunks.length; ci++) {
       const chunk = chunks[ci];
+      const negGlobal = ms.negativeGlobalStyles || NEG_MUSIC_GLOBAL;
+      const negLocal = ms.negativeLocalStyles || NEG_MUSIC_LOCAL;
       const planBody = {
         composition_plan: {
           positive_global_styles: (ms.globalStyles || []).map((g) => sanitizeMusicStyleString(g)),
-          negative_global_styles: NEG_MUSIC_GLOBAL,
+          negative_global_styles: negGlobal,
           sections: chunk.map((s) => ({
             section_name: sanitizeMusicStyleString(s.title || s.slug),
             positive_local_styles: (s.localStyles || ['solo dry unaccompanied a cappella vocalist only']).map((l) => sanitizeMusicStyleString(l)),
-            negative_local_styles: NEG_MUSIC_LOCAL,
+            negative_local_styles: negLocal,
             duration_ms: s.reqMs,
             lines: s.lines,
           })),
@@ -735,11 +813,11 @@ export async function generateElevenLabsAssets({
               const patched = {
                 composition_plan: {
                   positive_global_styles: sugg.positive_global_styles || planBody.composition_plan.positive_global_styles,
-                  negative_global_styles: NEG_MUSIC_GLOBAL,
+                  negative_global_styles: negGlobal,
                   sections: chunk.map((s, idx) => ({
                     section_name: sugg.sections[idx]?.section_name || s.slug,
                     positive_local_styles: sugg.sections[idx]?.positive_local_styles || planBody.composition_plan.sections[idx].positive_local_styles,
-                    negative_local_styles: NEG_MUSIC_LOCAL,
+                    negative_local_styles: negLocal,
                     duration_ms: s.reqMs,
                     lines: s.lines,
                   })),
@@ -778,9 +856,9 @@ export async function generateElevenLabsAssets({
             vi: s.vi,
             role: registry.defaultRole || 'narrator',
             text: s.lines.join('. '),
-            stability: 0.42,
+            stability: 0.35,
             similarityBoost: 0.80,
-            triggers: [{ t0: s.t0, bar: 1, rate: 1.0, pan: 0.0, amp: s.dynAmp ?? 1.0, dspMode: s.dspMode || 'dry', cutMode: 'oneshot' }],
+            triggers: [{ t0: s.t0, bar: 1, rate: 1.0, pan: 0.0, amp: s.dynAmp ?? 1.0, dspMode: 'dry', cutMode: 'oneshot' }],
             stackMob: null,
             makeReversed: false,
             extractOnsets: true,
@@ -826,9 +904,9 @@ export async function generateElevenLabsAssets({
             vi: s.vi,
             role: registry.defaultRole || 'narrator',
             text: s.lines.join('. '),
-            stability: 0.42,
+            stability: 0.35,
             similarityBoost: 0.80,
-            triggers: [{ t0: s.t0, bar: 1, rate: 1.0, pan: 0.0, amp: s.dynAmp ?? 1.0, dspMode: s.dspMode || 'dry', cutMode: 'oneshot' }],
+            triggers: [{ t0: s.t0, bar: 1, rate: 1.0, pan: 0.0, amp: s.dynAmp ?? 1.0, dspMode: 'dry', cutMode: 'oneshot' }],
             stackMob: null,
             makeReversed: false,
             extractOnsets: true,
@@ -913,6 +991,7 @@ export async function generateElevenLabsAssets({
       vocalClips.push({
         slug: clip.slug,
         vi: clip.vi,
+        muteMidi: clip.muteMidi !== false,
         ch: finalCh,
         dur: finalMeta.durationSec || 1.0,
         onsets: finalMeta.onsetFrames || [0],
@@ -998,10 +1077,14 @@ export async function generateElevenLabsAssets({
 
   saveCache();
 
-  // Compute owned voice indices (only voices that actually received valid WAV assets!)
+  // Compute owned voice indices (only voices with valid WAV assets that actually replace MIDI!)
   const ownedSet = new Set();
-  for (const s of vocalSections) ownedSet.add(s.vi);
-  for (const c of vocalClips) ownedSet.add(c.vi);
+  for (const s of vocalSections) {
+    if (s.muteMidi !== false) ownedSet.add(s.vi);
+  }
+  for (const c of vocalClips) {
+    if (c.muteMidi !== false) ownedSet.add(c.vi);
+  }
 
   const hasProducedAssets =
     vocalSections.length > 0 || vocalClips.length > 0 || Object.keys(foleyBanks).length > 0;
@@ -1033,8 +1116,9 @@ export async function generateElevenLabsAssets({
       )
       .join(', ');
     const revField = c.revPath ? `, revPath: "${scEscape(c.revPath)}"` : '';
+    const muteField = c.muteMidi === false ? ', muteMidi: false' : ', muteMidi: true';
     scLines.push(
-      `\t\t(slug: "${scEscape(c.slug)}", vi: ${c.vi}, ch: ${c.ch}, dur: ${c.dur}, onsets: [${(c.onsets || [0]).join(', ')}], path: "${scEscape(c.path)}"${revField}, triggers: [${trStr}]),`
+      `\t\t(slug: "${scEscape(c.slug)}", vi: ${c.vi}${muteField}, ch: ${c.ch}, dur: ${c.dur}, onsets: [${(c.onsets || [0]).join(', ')}], path: "${scEscape(c.path)}"${revField}, triggers: [${trStr}]),`
     );
   }
   scLines.push('\t],');

@@ -271,4 +271,122 @@ describe('Unified 3-Endpoint ElevenLabs Studio Asset Engine', () => {
     expect(plan.voices[1].bank).toMatch(/woodblock|claves/);
     expect(plan.voices[2].bank).toMatch(/taiko|perc_bdrum|timpani/);
   });
+
+  test('buildDeterministicAssetPlan preserves pitched polyphonic choirs on studio banks (never mutes SATB with spoken TTS) while layering explicit whisper voices', () => {
+    const choirData = {
+      title: 'The Missing Note Is a Name',
+      baseBpm: 72,
+      voices: [
+        { vi: 0, id: 'S0', name: 'Solo Soprano (0 front)', hasLyrics: true },
+        { vi: 1, id: 'SO', name: 'Sopranos (45)', hasLyrics: true },
+        { vi: 2, id: 'A1', name: 'Altos I (90 hard right)', hasLyrics: true },
+        { vi: 3, id: 'B', name: 'Basses (180 rear)', hasLyrics: true },
+        { vi: 4, id: 'MZ', name: 'Solo Mezzo (315, whispering from 270)', hasLyrics: true },
+      ],
+      vocals: {
+        hasLyrics: true,
+        vocalSections: [],
+        vocalPhraseEvents: [
+          { vi: 0, bar: 1, t0: 0.5, durSec: 3.0, voiceName: 'Solo Soprano (0 front)', text: 'ti se ra' },
+          { vi: 1, bar: 2, t0: 3.5, durSec: 4.0, voiceName: 'Sopranos (45)', text: 'O-re shu-se-ven' },
+          { vi: 2, bar: 2, t0: 3.5, durSec: 4.0, voiceName: 'Altos I (90 hard right)', text: 'ka-ti O-re' },
+          { vi: 3, bar: 2, t0: 3.5, durSec: 4.0, voiceName: 'Basses (180 rear)', text: 'KO-re shu-se-ven' },
+          { vi: 4, bar: 3, t0: 8.0, durSec: 3.0, voiceName: 'Solo Mezzo (315, whispering from 270)', text: 'ti NO-re shu-se-ven' },
+        ],
+      },
+      foleyHints: [],
+    };
+    const plan = buildDeterministicAssetPlan({
+      parsedData: choirData,
+      companionCtx: { genre: 'Arvo Pärt_x_Anthony Braxton', classicalGenre: 'Arvo Pärt', modernGenre: 'Anthony Braxton' },
+      mode: 'auto',
+    });
+    expect(plan.musicSession).toBeNull();
+    // SATB pitched choral sections (vi 0..3) MUST NOT be sent to spoken TTS!
+    expect(plan.ttsClips.some((c) => c.vi < 4)).toBe(false);
+    // Explicit whispering solo voice (vi 4) gets layered whisper TTS with muteMidi: false!
+    expect(plan.ttsClips.length).toBe(1);
+    expect(plan.ttsClips[0].vi).toBe(4);
+    expect(plan.ttsClips[0].muteMidi).toBe(false);
+    expect(plan.ttsClips[0].text).toContain('[whispering, close to mic]');
+    expect(plan.ttsClips[0].triggers[0].dspMode).toBe('dry');
+  });
+
+  test('generateSc3PatchSource honors muteMidi and always runs CC automation (CC10 spatial pan) for ElevenLabs voices', () => {
+    const src = generateSc3PatchSource({
+      stem: 'choir_spatial',
+      parsedData: {
+        title: 'Choir Spatial',
+        durationSec: 60,
+        numVoices: 2,
+        numChannels: 6,
+        voices: [
+          { vi: 0, id: 'S0', name: 'Solo Soprano (0 front)', program: 53, isDrum: false },
+          { vi: 1, id: 'MZ', name: 'Solo Mezzo (whispering)', program: 53, isDrum: false },
+        ],
+      },
+      mixPlan: {
+        manifestPath: '/tmp/manifest.scd',
+        globalProfile: { fxStyle: 'cathedral_cavern', masterAmp: 0.85, mbSubDepth: 0.2, kickDuck: 0.0, subDuck: 0.0, glueAmt: 0.1, fxAmt: 0.55, fxDecay: 0.85 },
+        voices: [
+          { vi: 0, id: 'S0', name: 'Solo Soprano', archetype: 'acousticSus', bank: 'solo_vocal', trim: 1.0, pan: 0, fxSend: 0.45, hpf: 100 },
+          { vi: 1, id: 'MZ', name: 'Solo Mezzo', archetype: 'acousticSus', bank: 'vocal_sus', trim: 1.0, pan: -0.7, fxSend: 0.45, hpf: 100 },
+        ],
+        timeCues: [],
+        neededBanks: ['solo_vocal', 'vocal_sus'],
+      },
+      companionCtx: { genre: 'Arvo Pärt_x_Anthony Braxton', classicalGenre: 'Arvo Pärt', modernGenre: 'Anthony Braxton', section6Text: '' },
+      dataFiles: { evPath: '/tmp/e.tsv', ccPath: '/tmp/c.tsv', pbPath: '/tmp/p.tsv', metaPath: '/tmp/m.json' },
+      elevenLabsAssets: { manifestPath: '/tmp/assets_manifest.scd', vocalSections: [], vocalClips: [{}], foleyBanks: {} },
+    });
+    expect(src).toContain('muteMidi: (c[\\muteMidi] ? true)');
+    expect(src).not.toContain('if(isElOwned.not and: { ccs.notNil }');
+    expect(src).toContain('-0.88, 0.88');
+  });
+
+  test('buildDeterministicAssetPlan forwards LLM-authored agentVocalPrompt verbatim and keeps ElevenLabs 100% dry', () => {
+    const plan = buildDeterministicAssetPlan({
+      parsedData: {
+        baseBpm: 184,
+        voices: [
+          { vi: 0, id: 'vox', name: 'Distorted Screaming Vocalist', hasLyrics: true },
+          { vi: 1, id: 'drums', name: 'Blast Kit', hasLyrics: false },
+        ],
+        vocals: {
+          hasLyrics: true,
+          vocalSections: [
+            { seg: 1, vi: 0, title: '1. Column', activeT0: 0, durSec: 12, bpm: 184, lines: ['HRAAA HRAAA', 'KRA ZHAK SKRAE'] },
+            { seg: 2, vi: 0, title: '2. Maximum Mass Collapse', activeT0: 12, durSec: 20, bpm: 184, lines: ['SPLIT SPLIT SPLIT', 'VOR VOR FALL HRAAA'] },
+          ],
+          vocalPhraseEvents: [],
+        },
+      },
+      companionCtx: {
+        genre: 'Iannis Xenakis_x_Painkiller',
+        classicalGenre: 'Iannis Xenakis',
+        modernGenre: 'Painkiller',
+        style: 'Highly Eratic Architectural Destruction',
+      },
+      mode: 'music',
+      agentVocalPrompt: {
+        globalStyles: ['raw feral grindcore screaming solo vocalist', 'shredded fry shriek and guttural bark'],
+        negativeGlobalStyles: ['clean singing', 'operatic melisma'],
+        sectionStyles: [
+          { seg: 1, localStyles: ['unhinged guttural shriek'] },
+          { seg: 2, localStyles: ['maximum throat-tearing scream'] },
+        ],
+      },
+    });
+
+    expect(plan.musicSession).toBeTruthy();
+    expect(plan.musicSession.globalStyles).toContain('raw feral grindcore screaming solo vocalist');
+    expect(plan.musicSession.globalStyles).toContain('shredded fry shriek and guttural bark');
+    expect(plan.musicSession.negativeGlobalStyles).toContain('clean singing');
+    expect(plan.musicSession.negativeGlobalStyles).toContain('operatic melisma');
+    expect(plan.musicSession.sections[0].localStyles).toContain('unhinged guttural shriek');
+    expect(plan.musicSession.sections[1].localStyles).toContain('maximum throat-tearing scream');
+    // ALWAYS \dry — zero SC3 distortion/FX coloration on top of ElevenLabs vocals!
+    expect(plan.musicSession.sections[0].dspMode).toBe('dry');
+    expect(plan.musicSession.sections[1].dspMode).toBe('dry');
+  });
 });

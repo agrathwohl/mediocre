@@ -157,6 +157,7 @@ def compile_def(path):
         elif cl=='RLPF' and oa: obj('Reso',*['x.sr,%s,%s,%s'%(pa(0),S(1,2),o)]*2)
         elif cl=='Amplitude' and not oa and kind(0)=='a' and rt_(1)==rt_(2)=='i': obj('AmpK','x.kr,%s,%s,%s'%(pa(0),S(1,2),po),'%s,%s'%(pa(0),po))
         elif cl=='Limiter' and oa: obj('Limit','x.sr,%s,%s,%s'%(pa(0),S(1,2),o),'%s,%s,%s'%(pa(0),sv(1),o))
+        elif cl in('XFade2','LinXFade2') and not oa: obj('FadeK<%d>'%(cl[0]=='L'),*['%s,%s,%s'%(S(0,1,2),sv(3) if n>3 else '1.f',po)]*2)
         elif cl=='XFade2' and kind(2)!='a': obj('Fade',*['%s,%s,%s,%s'%(pa(0),pa(1),S(2,3),o)]*2)
         elif cl=='AllpassC' and oa and kind(2)!='a': obj('AllpassH','x.sr,%s,%s'%(S(1,2,3),o),'x.sr,%s,%s,%s'%(pa(0),S(2,3),o))
         elif cl=='FreeVerb2': obj('Verb',*['%s,%s,%s,%s,%s'%(pa(0),pa(1),S(2,3,4),out[0],out[1])]*2)

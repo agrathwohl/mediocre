@@ -229,4 +229,84 @@ C,,4 G,,4 | C,,4 G,,4 | C,,4 G,,4 | C,,4 G,,4 |
     // Zero-drift timing keeps both voices aligned tightly at the end of 4 bars (8.0s)
     expect(data.trackEndSpreadSec).toBeLessThan(0.15);
   });
+
+  test('fixes pitchbend after rest & inside tie, RPN 0 bend range, and per-note polyphonic microtonal chords', async () => {
+    const microAbc = `X:1
+T:Microtonal Polyphony and Pitchbend Timing
+M:4/4
+L:1/8
+Q:1/4=120
+K:C
+[V:1 name="Partch Kithara" clef=treble]
+%%MIDI program 46
+%%MIDI pitchbendrange 12
+C8 | z8 |
+%%MIDI pitchbend 0 60
+D8 |
+C8- |
+%%MIDI pitchbend 0 64
+C8 |
+[C _1/3E ^1/6G]8 |
+`;
+    const abcPath = path.join(tmpDir, 'microtonal_pb.abc');
+    await fs.promises.writeFile(abcPath, microAbc, 'utf-8');
+    const data = await buildSc3DataFromAbcViaFork(abcPath, { seed: 42 });
+
+    const evs = data.events;
+    // Bar 1: C8 (0s..2s), Bar 2: z8 rest (2s..4s), Bar 3: D8 starts at 4.0s (NOT 2.0s!)
+    const dNote = evs.find((e) => Math.round(e.midi) === 62 || (e.t0 > 3.5 && e.t0 < 4.5));
+    expect(dNote).toBeDefined();
+    expect(dNote.t0).toBeGreaterThan(3.95);
+    expect(dNote.t0).toBeLessThan(4.05);
+    // RPN 0 pitchbendrange 12: pitchbend 0 60 => (7680-8192)/8192 * 12 = -0.75 semitones => D (62) - 0.75 = 61.25!
+    expect(dNote.midi).toBeCloseTo(61.25, 2);
+
+    // Bar 4-5: tied C8- | %%MIDI pitchbend 0 64 | C8 lasts full 4.0s (6s..10s) with mid-tie pb delta +0.75 at 8.0s
+    const tiedC = evs.find((e) => e.t0 > 5.9 && e.t0 < 6.1);
+    expect(tiedC).toBeDefined();
+    expect(tiedC.dur).toBeGreaterThan(3.9);
+    expect(data.pbs.some((p) => p.t0 > 7.9 && p.t0 < 8.1 && Math.abs(p.semis - 0.75) < 0.05)).toBe(true);
+
+    // Bar 6: polyphonic microtonal chord [C _1/3E ^1/6G] preserves distinct per-note fractional MIDI pitches!
+    const chord = evs.filter((e) => e.t0 > 9.9 && e.t0 < 10.1).sort((a, b) => a.midi - b.midi);
+    expect(chord.length).toBe(3);
+    expect(chord[0].midi).toBeCloseTo(60.0, 2);
+    expect(chord[1].midi).toBeLessThan(64.0 - 0.25); // lowered E
+    expect(chord[2].midi).toBeGreaterThan(67.0 + 0.10); // raised G
+  });
+
+  test('counts implicit-barline/Z-rest segments, preserves all PNEUMA/ENSEMBLE directives, and extracts quoted instructions', async () => {
+    const dirAbc = `X:1
+T:Directives and Implicit Barlines
+M:4/4
+L:1/8
+Q:1/4=120
+K:C
+% SEGMENT 1: Prelude
+[V:hn name="Horns" clef=treble]
+%%MIDI program 60
+%%PNEUMA heartbeat 0.05
+%%PNEUMA rubato 1.15 0.90 1.05 0.90
+%%PNEUMA free 0.04
+%%ENSEMBLE offset 12
+z8
+"^SOLO HORN, DRY, senza vib."C4 G4
+% SEGMENT 2: Surge
+[V:hn]
+"^LPF 400Hz -> 4kHz tape lift"c4 d4
+Z2
+`;
+    const abcPath = path.join(tmpDir, 'directives_seg.abc');
+    await fs.promises.writeFile(abcPath, dirAbc, 'utf-8');
+    const data = await buildSc3DataFromAbcViaFork(abcPath, { seed: 42 });
+
+    expect(data.zeroDriftTimingApplied).toBe(true);
+    expect(data.segments.length).toBe(2);
+    expect(data.segments[0].barStart).toBe(1);
+    expect(data.segments[1].barStart).toBe(3);
+    expect(data.performanceDirectives.length).toBe(2);
+    expect(data.performanceDirectives[0].text).toContain('SOLO HORN');
+    expect(data.performanceDirectives[1].text).toContain('LPF 400Hz');
+    expect(data.performanceDirectives[1].t0).toBeGreaterThan(data.performanceDirectives[0].t0);
+  });
 });

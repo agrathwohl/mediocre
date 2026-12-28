@@ -49,7 +49,14 @@ export function stripAndExtractTimingDirectives(abcText) {
 
   const getSpec = (vid) => {
     if (!timingByVoiceId.has(vid)) {
-      timingByVoiceId.set(vid, { offsetTicks: 0, jitterTicks: 0, driftAmt: 0 });
+      timingByVoiceId.set(vid, {
+        offsetTicks: 0,
+        jitterTicks: 0,
+        driftAmt: 0,
+        heartbeatAmt: 0,
+        rubatoWeights: null,
+        freeAmt: 0,
+      });
     }
     return timingByVoiceId.get(vid);
   };
@@ -69,7 +76,7 @@ export function stripAndExtractTimingDirectives(abcText) {
       continue;
     }
 
-    const mEnsVoice = s.match(/^%%ENSEMBLE\s+voice\s+(-?[0-9.]+)/i);
+    const mEnsVoice = s.match(/^%%ENSEMBLE\s+(?:voice|offset)\s+(-?[0-9.]+)/i);
     if (mEnsVoice) {
       hasTimingDirectives = true;
       getSpec(curVid).offsetTicks = parseFloat(mEnsVoice[1]);
@@ -93,6 +100,29 @@ export function stripAndExtractTimingDirectives(abcText) {
       getSpec(curVid).driftAmt = parseFloat(mPnDrift[1]);
       continue;
     }
+    const mPnHeartbeat = s.match(/^%%PNEUMA\s+heartbeat\s+([0-9.]+)/i);
+    if (mPnHeartbeat) {
+      hasTimingDirectives = true;
+      getSpec(curVid).heartbeatAmt = parseFloat(mPnHeartbeat[1]);
+      continue;
+    }
+    const mPnRubato = s.match(/^%%PNEUMA\s+rubato\s+(.+)$/i);
+    if (mPnRubato) {
+      hasTimingDirectives = true;
+      const weights = mPnRubato[1]
+        .trim()
+        .split(/\s+/)
+        .map((w) => parseFloat(w))
+        .filter((w) => Number.isFinite(w) && w > 0);
+      if (weights.length >= 2) getSpec(curVid).rubatoWeights = weights;
+      continue;
+    }
+    if (/^%%PNEUMA\s+free\b/i.test(s)) {
+      hasTimingDirectives = true;
+      const mFreeAmt = s.match(/^%%PNEUMA\s+free\s+([0-9.]+)/i);
+      getSpec(curVid).freeAmt = mFreeAmt ? parseFloat(mFreeAmt[1]) : 0.06;
+      continue;
+    }
     if (/^%%(PNEUMA|ENSEMBLE)\b/i.test(s)) {
       hasTimingDirectives = true;
       continue;
@@ -109,20 +139,32 @@ export function stripAndExtractTimingDirectives(abcText) {
 
 /**
  * Apply scored `%%PNEUMA` / `%%ENSEMBLE` micro-timing onto compiled SC3 events with ZERO cumulative drift:
- *   - `%%ENSEMBLE voice N`: constant per-voice pocket offset `(N / 480) * (60 / bpm)` seconds
+ *   - `%%ENSEMBLE voice N` / `%%ENSEMBLE offset N`: constant per-voice pocket offset `(N / 480) * (60 / bpm)` seconds
  *   - `%%PNEUMA humanize N` / `%%ENSEMBLE jitter N`: seeded zero-mean chord-bucketed micro-jitter
  *   - `%%PNEUMA drift X`: bounded zero-mean organic breathing LFO (`±min(0.025, X * 2.5)` seconds)
+ *   - `%%PNEUMA heartbeat X`: 8-beat sinusoidal breathing modulation (zero cumulative drift)
+ *   - `%%PNEUMA rubato w1 w2 ...`: within-bar agogic push/pull keeping barlines locked
+ *   - `%%PNEUMA free [amt]`: bounded seeded phrasing rubato without multi-voice desync
  *
  * @param {any} data
- * @param {Map<string, { offsetTicks: number, jitterTicks: number, driftAmt: number }>} timingByVoiceId
+ * @param {Map<string, any>} timingByVoiceId
  * @param {number} [seed=42]
  */
 export function applyZeroDriftMicroTiming(data, timingByVoiceId, seed = 42) {
   if (!timingByVoiceId || timingByVoiceId.size === 0 || !data?.events?.length) return;
-  const globalSpec = timingByVoiceId.get('__global__') || { offsetTicks: 0, jitterTicks: 0, driftAmt: 0 };
+  const globalSpec = timingByVoiceId.get('__global__') || {
+    offsetTicks: 0,
+    jitterTicks: 0,
+    driftAmt: 0,
+    heartbeatAmt: 0,
+    rubatoWeights: null,
+    freeAmt: 0,
+  };
   const bpm = Number(data.baseBpm) > 0 ? Number(data.baseBpm) : 120.0;
-  const secPerTick = (60.0 / bpm) / 480.0;
+  const beatSec = 60.0 / bpm;
+  const secPerTick = beatSec / 480.0;
   const maxDur = Math.max(0.1, Number(data.durationSec) || 0);
+  const barTimes = data.barTimes || [];
 
   const specByVi = new Map();
   const rngByVi = new Map();
@@ -130,7 +172,7 @@ export function applyZeroDriftMicroTiming(data, timingByVoiceId, seed = 42) {
 
   for (const v of data.voices || []) {
     const sp = timingByVoiceId.get(v.abcV) || timingByVoiceId.get(v.id) || globalSpec;
-    if (sp.offsetTicks || sp.jitterTicks || sp.driftAmt) {
+    if (sp.offsetTicks || sp.jitterTicks || sp.driftAmt || sp.heartbeatAmt || sp.rubatoWeights?.length || sp.freeAmt) {
       specByVi.set(v.vi, sp);
       rngByVi.set(v.vi, mulberry32((Number(seed) || 42) * 1009 + v.vi * 37));
       bucketCacheByVi.set(v.vi, new Map());
@@ -138,22 +180,60 @@ export function applyZeroDriftMicroTiming(data, timingByVoiceId, seed = 42) {
   }
   if (specByVi.size === 0) return;
 
+  // Binary search bar for rubato within-bar displacement
+  const findBar = (t) => {
+    if (barTimes.length === 0) return null;
+    let lo = 0;
+    let hi = barTimes.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (barTimes[mid].t0 <= t) lo = mid;
+      else hi = mid - 1;
+    }
+    return barTimes[lo];
+  };
+
   for (const ev of data.events) {
     const sp = specByVi.get(ev.vi);
     if (!sp) continue;
     let dtSec = (sp.offsetTicks || 0) * secPerTick;
-    if (sp.jitterTicks > 0) {
+    if (sp.jitterTicks > 0 || sp.freeAmt > 0) {
       const bucket = Math.round(ev.t0 * 200); // 5ms chord bucket -> simultaneous notes move together
       const cache = bucketCacheByVi.get(ev.vi);
       let j = cache.get(bucket);
       if (j === undefined) {
-        j = (rngByVi.get(ev.vi)() * 2.0 - 1.0) * sp.jitterTicks * secPerTick;
+        const randSym = rngByVi.get(ev.vi)() * 2.0 - 1.0;
+        j = randSym * (sp.jitterTicks || 0) * secPerTick;
+        if (sp.freeAmt > 0) {
+          j += randSym * Math.min(0.08, sp.freeAmt * beatSec * 0.5);
+        }
         cache.set(bucket, j);
       }
       dtSec += j;
     }
     if (sp.driftAmt > 0) {
       dtSec += Math.sin(ev.t0 * 0.35 + ev.vi) * Math.min(0.025, sp.driftAmt * 2.5);
+    }
+    if (sp.heartbeatAmt > 0) {
+      // 8-quarter-note sinusoidal breathing cycle (bounded, zero cumulative drift)
+      const phase = (2.0 * Math.PI * ev.t0) / (8.0 * beatSec);
+      dtSec += Math.sin(phase) * Math.min(0.04, sp.heartbeatAmt * beatSec * 0.5);
+    }
+    if (sp.rubatoWeights && sp.rubatoWeights.length >= 2) {
+      const bar = findBar(ev.t0);
+      if (bar && bar.dur > 0.05) {
+        const frac = Math.max(0, Math.min(0.9999, (ev.t0 - bar.t0) / bar.dur));
+        const ws = sp.rubatoWeights;
+        const sumW = ws.reduce((a, b) => a + b, 0) || 1;
+        const pos = frac * ws.length;
+        const idx = Math.floor(pos);
+        const rem = pos - idx;
+        let cum = 0;
+        for (let k = 0; k < idx; k++) cum += ws[k];
+        cum += rem * ws[idx];
+        const warpedFrac = cum / sumW;
+        dtSec += (warpedFrac - frac) * bar.dur;
+      }
     }
     ev.t0 = Math.max(0.0, Math.min(maxDur, ev.t0 + dtSec));
   }
@@ -273,6 +353,8 @@ export function scanAbcHeaderMetadata(abcText) {
   const voiceById = new Map();
   const segments = [];
   const lyricLines = [];
+  const performanceDirectives = [];
+  const scoreComments = [];
   const forkDirectives = new Set();
 
   const registerVoice = (rawSpec) => {
@@ -301,11 +383,96 @@ export function scanAbcHeaderMetadata(abcText) {
     return voiceById.get(id);
   };
 
+  // Count bars in a single ABC music line: supports explicit `|` barlines, multi-bar rests `Z8`,
+  // and implicit one-bar-per-line notation (e.g. Mahler x Stott Mvt 1/3) where each line omits `|`.
+  const countMusicLineBars = (musicLine) => {
+    const stripped = musicLine
+      .replace(/%.*$/, '')
+      .replace(/"[^"]*"/g, '')
+      .replace(/![^!]*!/g, '')
+      .replace(/\[[A-Za-z]:[^\]]*\]/g, '')
+      .trim();
+    if (!stripped) return 0;
+
+    // Explicit barlines (ignore a leading opening barline like `|:`)
+    const norm = stripped
+      .replace(/:\|:/g, '|')
+      .replace(/\|\|/g, '|')
+      .replace(/\|\]/g, '|')
+      .replace(/\[\|/g, '|')
+      .replace(/:\|/g, '|')
+      .replace(/\|:/g, '|')
+      .replace(/^\|+/, '');
+    const pipeCount = (norm.match(/\|/g) || []).length;
+
+    // Multi-bar rests `Z` or `Z16` (note uppercase Z only — lowercase z is beat rest)
+    let multiRestBars = 0;
+    let multiRestCount = 0;
+    for (const m of stripped.matchAll(/\bZ(\d*)\b/g)) {
+      multiRestBars += m[1] ? Math.max(1, parseInt(m[1], 10)) : 1;
+      multiRestCount += 1;
+    }
+
+    if (multiRestBars > 0) {
+      // If a line mixes `Z4 | C4 |`, subtract the 1 barline per Z already counted
+      return multiRestBars + Math.max(0, pipeCount - multiRestCount);
+    }
+    if (pipeCount > 0) return pipeCount;
+
+    // Implicit 1-bar-per-line notation (has notes/rests `[A-Ga-gzx]` but no `|`)
+    if (/[A-Ga-gzx]/.test(stripped)) return 1;
+    return 0;
+  };
+
+  // Extract non-chord quoted score performance instructions (e.g. `"^con sord."`, `"LPF 400Hz"`, `"tape lift"`)
+  const chordSymbolRe = /^[A-G][#b]?(?:m|min|maj|dim|aug|sus|add)?[0-9]*(?:\/[A-G][#b]?)?$/;
+  const extractQuotedDirectives = (line, voiceId, segIdx, approxBar, lineNum = 0) => {
+    const noComment = line.replace(/%.*$/, '');
+    for (const m of noComment.matchAll(/"([^"]+)"/g)) {
+      const raw = m[1].trim();
+      if (!raw) continue;
+      const isExplicitAnno = /^[\^_<>@]/.test(raw);
+      const cleaned = raw.replace(/^[\^_<>@]+/, '').trim();
+      if (!cleaned) continue;
+      if (!isExplicitAnno && chordSymbolRe.test(cleaned)) continue;
+      const prefix = noComment.slice(0, m.index);
+      const prefixBars = countMusicLineBars(prefix);
+      const endsPipe = /\|\s*$/.test(prefix);
+      const barOffset = prefixBars > 0 ? (endsPipe ? prefixBars : Math.max(0, prefixBars - 1)) : 0;
+      performanceDirectives.push({
+        kind: 'quoted',
+        voiceId,
+        segIdx,
+        approxBar: approxBar + barOffset,
+        text: cleaned,
+        lineNum,
+      });
+    }
+    // Also capture trailing inline `% ...` comment on a music line if meaningful
+    const cm = line.match(/%(?!%)(.+)$/);
+    if (cm) {
+      const cText = cm[1].trim();
+      if (cText.length >= 3 && !/^[-=_*~#\s]+$/.test(cText)) {
+        scoreComments.push({
+          kind: 'comment',
+          voiceId,
+          segIdx,
+          approxBar,
+          text: cText,
+          lineNum,
+        });
+      }
+    }
+  };
+
   let curVoiceEntry = null;
   let segBarCounter = 0;
   let curSegIdx = 0;
+  const barByVoice = new Map();
 
-  for (const rawLine of lines) {
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+    const lineNum = lineIdx + 1;
+    const rawLine = lines[lineIdx];
     const s = rawLine.trim();
     if (!s) continue;
 
@@ -314,8 +481,15 @@ export function scanAbcHeaderMetadata(abcText) {
       continue;
     }
     if (s.startsWith('% SEGMENT') || /^%\s*(?:SECTION|PART|MOVEMENT|ACT)\s+\d+/i.test(s)) {
-      curSegIdx += 1;
-      segments.push({ title: s.replace(/^%+\s*/, '').trim(), approxBarStart: segBarCounter + 1, segIdx: curSegIdx });
+      const segNumM = s.match(/\d+/);
+      const segNum = segNumM ? parseInt(segNumM[0], 10) : curSegIdx + 1;
+      const existing = segments.find((sg) => sg.segIdx === segNum);
+      if (existing) {
+        curSegIdx = segNum;
+      } else {
+        curSegIdx = segNum;
+        segments.push({ title: s.replace(/^%+\s*/, '').trim(), approxBarStart: segBarCounter + 1, segIdx: curSegIdx });
+      }
       continue;
     }
     const forkM = s.match(/^%%(PNEUMA|ENSEMBLE|BREATH|GRAVITY|ARTICULATE|DYNAMICS|SPECTRAL|SPATIAL|TRANSFORM|SHADOW|GHOSTTRANCE)\b/i);
@@ -323,9 +497,37 @@ export function scanAbcHeaderMetadata(abcText) {
       forkDirectives.add(forkM[1].toUpperCase());
       continue;
     }
-    const bvm = s.match(/^\[V:([^\]]+)\]/);
+    if (s.startsWith('%%')) {
+      continue;
+    }
+    if (s.startsWith('%')) {
+      const cText = s.replace(/^%+\s*/, '').trim();
+      if (cText.length >= 3 && !/^[-=_*~#\s]+$/.test(cText)) {
+        const vBar = curVoiceEntry ? (barByVoice.get(curVoiceEntry.id) || segBarCounter) + 1 : segBarCounter + 1;
+        scoreComments.push({
+          kind: 'comment',
+          voiceId: curVoiceEntry?.id || null,
+          segIdx: curSegIdx || 1,
+          approxBar: vBar,
+          text: cText,
+          lineNum,
+        });
+      }
+      continue;
+    }
+    const bvm = s.match(/^\[V:([^\]]+)\](.*)$/);
     if (bvm) {
       curVoiceEntry = registerVoice(bvm[1]);
+      const trailing = bvm[2].trim();
+      if (trailing && curVoiceEntry) {
+        const vBar = (barByVoice.get(curVoiceEntry.id) || 0) + 1;
+        extractQuotedDirectives(trailing, curVoiceEntry.id, curSegIdx || 1, vBar, lineNum);
+        const bc = countMusicLineBars(trailing);
+        if (bc > 0) {
+          barByVoice.set(curVoiceEntry.id, (barByVoice.get(curVoiceEntry.id) || 0) + bc);
+          if (voices.length > 0 && curVoiceEntry.id === voices[0].id) segBarCounter += bc;
+        }
+      }
       continue;
     }
     if (/^V:/i.test(s)) {
@@ -340,10 +542,16 @@ export function scanAbcHeaderMetadata(abcText) {
       }
       continue;
     }
-    // Count bars on the first voice only to give approximate segment boundaries if needed
-    if (curVoiceEntry && voices.length > 0 && curVoiceEntry.id === voices[0].id && !s.startsWith('%') && !/^[A-Za-z]:/.test(s)) {
-      const barCount = (s.replace(/\|\|/g, '|').replace(/\|\]/g, '|').match(/\|/g) || []).length;
-      segBarCounter += barCount;
+    if (curVoiceEntry && !s.startsWith('%') && !/^[A-Za-z]:/.test(s)) {
+      const vBar = (barByVoice.get(curVoiceEntry.id) || 0) + 1;
+      extractQuotedDirectives(s, curVoiceEntry.id, curSegIdx || 1, vBar, lineNum);
+      const barCount = countMusicLineBars(s);
+      if (barCount > 0) {
+        barByVoice.set(curVoiceEntry.id, (barByVoice.get(curVoiceEntry.id) || 0) + barCount);
+        if (voices.length > 0 && curVoiceEntry.id === voices[0].id) {
+          segBarCounter += barCount;
+        }
+      }
     }
   }
 
@@ -352,6 +560,8 @@ export function scanAbcHeaderMetadata(abcText) {
     voices,
     segments,
     lyricLines,
+    performanceDirectives,
+    scoreComments,
     forkDirectives: [...forkDirectives],
   };
 }
@@ -384,6 +594,8 @@ export function parseCompiledMidiToSc3Data(data, abcMeta = null, sourceName = 'c
   const timeSigs = []; // [tick, num, den]
   const rawTracks = [];
   let midiTitle = '';
+  // Seed per-channel RPN 0 Pitch Bend Sensitivity from Track 0 (default ±2.0 semitones)
+  const track0BendRange = new Float64Array(16).fill(2.0);
 
   const readVlq = (end) => {
     let val = 0;
@@ -404,14 +616,20 @@ export function parseCompiledMidiToSc3Data(data, abcMeta = null, sourceName = 'c
     let tick = 0;
     let running = 0;
     let trackName = '';
-    const notes = []; // { startTick, endTick, ch, pitch, vel }
+    const notes = []; // { startTick, endTick, ch, pitch, vel, onsetPbSemis }
     const ccs = []; // { tick, ch, cnum, val01 }
     const pbs = []; // { tick, ch, semis }
     const lyrics = []; // { tick, text }
     const programs = new Map(); // ch -> first program
     const channelHits = new Map(); // ch -> count
-    /** @type {Map<string, Array<{ startTick: number, vel: number }>>} */
+    /** @type {Map<string, Array<{ startTick: number, vel: number, onsetPbSemis: number }>>} */
     const active = new Map();
+    // Per-channel RPN 0 Pitch Bend Sensitivity & active pitch-bend state (Job 8 exact microtonal pitch)
+    const rpnMsb = new Int16Array(16).fill(127);
+    const rpnLsb = new Int16Array(16).fill(127);
+    const bendRangeSemis = Float64Array.from(track0BendRange);
+    const bendRangeCents = new Float64Array(16).fill(0.0);
+    const curPbSemis = new Float64Array(16).fill(0.0);
 
     while (pos < end) {
       tick += readVlq(end);
@@ -462,22 +680,48 @@ export function parseCompiledMidiToSc3Data(data, abcMeta = null, sourceName = 'c
           if (ev === 0x90 && d2 > 0) {
             const key = `${ch}:${d1}`;
             if (!active.has(key)) active.set(key, []);
-            active.get(key).push({ startTick: tick, vel: d2 });
+            const onsetPb = ch === 9 ? 0.0 : curPbSemis[ch];
+            active.get(key).push({ startTick: tick, vel: d2, onsetPbSemis: onsetPb });
             channelHits.set(ch, (channelHits.get(ch) || 0) + 1);
           } else if (ev === 0x80 || (ev === 0x90 && d2 === 0)) {
             const key = `${ch}:${d1}`;
             const q = active.get(key);
             if (q && q.length > 0) {
               const st = q.shift();
-              notes.push({ startTick: st.startTick, endTick: Math.max(tick, st.startTick + 1), ch, pitch: d1, vel: st.vel });
+              notes.push({
+                startTick: st.startTick,
+                endTick: Math.max(tick, st.startTick + 1),
+                ch,
+                pitch: d1,
+                vel: st.vel,
+                onsetPbSemis: st.onsetPbSemis,
+              });
               if (q.length === 0) active.delete(key);
             }
           } else if (ev === 0xb0) {
+            // Track RPN 0 (Pitch Bend Sensitivity: CC 101=0, CC 100=0, CC 6=semis, CC 38=cents)
+            // Note: older abc2midi omitted CC 100=0 after CC 101=0, so default rpnLsb to 0 when CC 101=0 arrives
+            if (d1 === 101) {
+              rpnMsb[ch] = d2;
+              if (d2 === 0 && rpnLsb[ch] === 127) rpnLsb[ch] = 0;
+            } else if (d1 === 100) {
+              rpnLsb[ch] = d2;
+            } else if (rpnMsb[ch] === 0 && rpnLsb[ch] === 0) {
+              if (d1 === 6) {
+                bendRangeSemis[ch] = d2;
+                if (trk === 0) track0BendRange[ch] = d2 + bendRangeCents[ch] / 100.0;
+              } else if (d1 === 38) {
+                bendRangeCents[ch] = d2;
+                if (trk === 0) track0BendRange[ch] = bendRangeSemis[ch] + d2 / 100.0;
+              }
+            }
             ccs.push({ tick, ch, cnum: d1, val01: d2 / 127.0 });
           } else if (ev === 0xe0) {
-            // Standard SMF 14-bit pitch bend: d1 = LSB, d2 = MSB, center = 8192, default ±2 semitones
+            // Standard SMF 14-bit pitch bend scaled by exact per-channel RPN 0 bend sensitivity
             const val14 = (d2 << 7) | d1;
-            const semis = ((val14 - 8192) / 8192) * 2.0;
+            const rangeSemis = Math.max(0.01, bendRangeSemis[ch] + bendRangeCents[ch] / 100.0);
+            const semis = ((val14 - 8192) / 8192) * rangeSemis;
+            curPbSemis[ch] = semis;
             pbs.push({ tick, ch, semis });
           }
         }
@@ -488,7 +732,14 @@ export function parseCompiledMidiToSc3Data(data, abcMeta = null, sourceName = 'c
     for (const [key, queue] of active.entries()) {
       const [ch, pitch] = key.split(':').map(Number);
       for (const st of queue) {
-        notes.push({ startTick: st.startTick, endTick: Math.max(tick, st.startTick + ppqn / 4), ch, pitch, vel: st.vel });
+        notes.push({
+          startTick: st.startTick,
+          endTick: Math.max(tick, st.startTick + ppqn / 4),
+          ch,
+          pitch,
+          vel: st.vel,
+          onsetPbSemis: st.onsetPbSemis || 0.0,
+        });
       }
     }
 
@@ -593,7 +844,10 @@ export function parseCompiledMidiToSc3Data(data, abcMeta = null, sourceName = 'c
     const nextTick = curTick + barTicks;
     const t0 = tickToSec(curTick);
     const t1 = tickToSec(nextTick);
-    const bpmAtBar = Number((60e6 / (dedupTempos.findLast?.((x) => x[0] <= curTick)?.[1] ?? dedupTempos[0][1])).toFixed(3));
+    // Sample active tempo inside the first half of the bar so inline `[Q:]` changes emitted
+    // 1..N ticks after the barline (e.g. abc2midi after `% SEGMENT`) tag THIS bar rather than the next!
+    const sampleTick = curTick + Math.max(1, Math.floor(barTicks * 0.5));
+    const bpmAtBar = Number((60e6 / (dedupTempos.findLast?.((x) => x[0] <= sampleTick)?.[1] ?? dedupTempos[0][1])).toFixed(3));
     barNum += 1;
     barTimes.push({
       bar: barNum,
@@ -707,6 +961,7 @@ export function parseCompiledMidiToSc3Data(data, abcMeta = null, sourceName = 'c
     }
 
     const vEvents = [];
+    let microtonalNoteCount = 0;
     for (const n of sortedNotes) {
       const t0 = tickToSec(n.startTick);
       const t1 = tickToSec(n.endTick);
@@ -715,12 +970,15 @@ export function parseCompiledMidiToSc3Data(data, abcMeta = null, sourceName = 'c
       const csz = Math.max(1, chordCounts.get(Math.round(n.startTick / 10)) || 1);
       const isStac = dur < 0.11 ? 1 : 0;
       const isAcc = n.vel >= 112 ? 2 : n.vel >= 98 ? 1 : 0;
+      const onsetPb = isDrum ? 0.0 : (n.onsetPbSemis || 0.0);
+      if (Math.abs(onsetPb) > 0.0005) microtonalNoteCount += 1;
+      const exactMidi = Number((n.pitch + onsetPb).toFixed(4));
 
       vEvents.push({
         vi,
         t0,
         dur,
-        midi: n.pitch,
+        midi: exactMidi,
         vel: vel01,
         stac: isStac,
         acc: isAcc,
@@ -733,9 +991,43 @@ export function parseCompiledMidiToSc3Data(data, abcMeta = null, sourceName = 'c
       .map((c) => ({ vi, t0: tickToSec(c.tick), cnum: c.cnum, val: c.val01 }))
       .sort((a, b) => a.t0 - b.t0 || a.cnum - b.cnum);
 
-    const vPbs = mt.pbs
-      .map((p) => ({ vi, t0: tickToSec(p.tick), semis: Number(p.semis.toFixed(4)) }))
-      .sort((a, b) => a.t0 - b.t0);
+    // Emit ONLY mid-note pitch-bend deltas onto the shared voice pbBus (for glides, vibrato, and
+    // bends inside tied/sustained notes), relative to the sustaining note's onsetPbSemis, and reset
+    // pbBus to 0.0 at note end. Onset microtonal tunings are already baked per-note into `ev.midi`
+    // so polyphonic chords with independent ratios never clobber one another or double-bend!
+    const vPbs = [];
+    if (!isDrum && mt.pbs.length > 0 && sortedNotes.length > 0) {
+      const notesByCh = new Map();
+      for (const n of sortedNotes) {
+        if (!notesByCh.has(n.ch)) notesByCh.set(n.ch, []);
+        notesByCh.get(n.ch).push(n);
+      }
+      const sortedPbs = [...mt.pbs].sort((a, b) => a.tick - b.tick);
+      const pendingResets = new Set();
+      for (const p of sortedPbs) {
+        const chNotes = notesByCh.get(p.ch);
+        if (!chNotes || chNotes.length === 0) continue;
+        // Find a sustaining note on this channel strictly enclosing p.tick (startTick < p.tick < endTick)
+        let sust = null;
+        for (let k = chNotes.length - 1; k >= 0; k--) {
+          const n = chNotes[k];
+          if (n.startTick < p.tick && p.tick < n.endTick) {
+            sust = n;
+            break;
+          }
+          if (n.startTick < p.tick && n.endTick <= p.tick) break;
+        }
+        if (sust) {
+          const relSemis = Number((p.semis - (sust.onsetPbSemis || 0.0)).toFixed(4));
+          vPbs.push({ vi, t0: tickToSec(p.tick), semis: relSemis });
+          pendingResets.add(sust.endTick);
+        }
+      }
+      for (const endTick of pendingResets) {
+        vPbs.push({ vi, t0: tickToSec(endTick), semis: 0.0 });
+      }
+      vPbs.sort((a, b) => a.t0 - b.t0);
+    }
 
     allEvents.push(...vEvents);
     allCcs.push(...vCcs);
@@ -763,6 +1055,8 @@ export function parseCompiledMidiToSc3Data(data, abcMeta = null, sourceName = 'c
       events: vEvents.length,
       ccs: vCcs.length,
       pbs: vPbs.length,
+      rawPbCount: mt.pbs.length,
+      microtonalNotes: microtonalNoteCount,
       minMidi: midis.length > 0 ? Math.min(...midis) : 0,
       maxMidi: midis.length > 0 ? Math.max(...midis) : 0,
       avgMidi: Number(avgMidi.toFixed(1)),
@@ -823,12 +1117,14 @@ export function parseCompiledMidiToSc3Data(data, abcMeta = null, sourceName = 'c
     const primaryVox = lyricalVoices[0] || vocalVoices[0] || voiceStats[0];
     const primaryVi = primaryVox ? primaryVox.vi : 0;
 
-    // Group raw w: lines by segIdx (1-based) and by voiceId
-    const bySeg = new Map();
+    // Group raw w: lines by (segIdx, voiceId) so multi-character casts (e.g. Shaman / Survivor / Clerk) stay cleanly separated!
+    const bySegVoice = new Map();
     for (const ll of abcMeta?.lyricLines || []) {
       const sKey = ll.segIdx || 1;
-      if (!bySeg.has(sKey)) bySeg.set(sKey, []);
-      bySeg.get(sKey).push(ll);
+      const vKey = ll.voiceId || primaryVox?.abcV || '1';
+      const mapKey = `${sKey}::${vKey}`;
+      if (!bySegVoice.has(mapKey)) bySegVoice.set(mapKey, { segIdx: sKey, voiceId: vKey, lines: [] });
+      bySegVoice.get(mapKey).lines.push(ll);
     }
 
     const effectiveSegs =
@@ -837,68 +1133,72 @@ export function parseCompiledMidiToSc3Data(data, abcMeta = null, sourceName = 'c
         : [{ seg: 1, title: 'Main', barStart: 1, barEnd: Math.max(1, barTimes.length), t0: 0, t1: durationSec, bpm: Number((60e6 / dedupTempos[0][1]).toFixed(1)), meter: `${timeSigs[0][1]}/${timeSigs[0][2]}` }];
 
     for (const seg of effectiveSegs) {
-      const segLyricLines = bySeg.get(seg.seg) || (effectiveSegs.length === 1 ? abcMeta?.lyricLines || [] : []);
-      if (segLyricLines.length === 0) continue;
+      const segGroups = [...bySegVoice.values()].filter(
+        (g) => g.segIdx === seg.seg || (effectiveSegs.length === 1 && g.segIdx >= 1)
+      );
+      if (segGroups.length === 0) continue;
 
-      const targetVoiceId = segLyricLines[0]?.voiceId;
-      const vMatch = voiceStats.find((v) => v.abcV === targetVoiceId || v.id === targetVoiceId) || primaryVox;
-      const vi = vMatch ? vMatch.vi : primaryVi;
+      for (const grp of segGroups) {
+        const vMatch = voiceStats.find((v) => v.abcV === grp.voiceId || v.id === grp.voiceId) || primaryVox;
+        const vi = vMatch ? vMatch.vi : primaryVi;
 
-      // Find exact active note span of this vocal voice inside [seg.t0, seg.t1]
-      const segEvs = allEvents.filter((e) => e.vi === vi && e.t0 >= seg.t0 - 0.05 && e.t0 < seg.t1 - 0.05);
-      const activeT0 = segEvs.length > 0 ? segEvs[0].t0 : seg.t0;
-      const activeT1 = segEvs.length > 0 ? Math.max(...segEvs.map((e) => e.t0 + e.dur)) : seg.t1;
-      const clampedT1 = Math.min(durationSec, Math.max(activeT0 + 1.0, activeT1));
+        // Find exact active note span of THIS specific vocal voice inside [seg.t0, seg.t1]
+        const segEvs = allEvents.filter((e) => e.vi === vi && e.t0 >= seg.t0 - 0.05 && e.t0 < seg.t1 - 0.05);
+        const activeT0 = segEvs.length > 0 ? segEvs[0].t0 : seg.t0;
+        const activeT1 = segEvs.length > 0 ? Math.max(...segEvs.map((e) => e.t0 + e.dur)) : seg.t1;
+        const clampedT1 = Math.min(durationSec, Math.max(activeT0 + 1.0, activeT1));
 
-      // Reconstruct singable lines and bar-locked phrase events
-      const barTexts = [];
-      for (const ll of segLyricLines) {
-        const parts = ll.text.split('|');
-        for (const pt of parts) {
-          const cleaned = cleanAbcLyricBar(pt);
-          if (cleaned) barTexts.push(cleaned);
+        // Reconstruct singable lines and bar-locked phrase events for THIS voice
+        const barTexts = [];
+        for (const ll of grp.lines) {
+          const parts = ll.text.split('|');
+          for (const pt of parts) {
+            const cleaned = cleanAbcLyricBar(pt);
+            if (cleaned) barTexts.push(cleaned);
+          }
         }
-      }
-      if (barTexts.length === 0) continue;
+        if (barTexts.length === 0) continue;
 
-      // Group every 2 short bars into a natural lyric line for /v1/music
-      const lines = [];
-      for (let i = 0; i < barTexts.length; i += 2) {
-        lines.push(barTexts.slice(i, i + 2).join(', '));
-      }
+        const lines = [];
+        for (let i = 0; i < barTexts.length; i += 2) {
+          lines.push(barTexts.slice(i, i + 2).join(', '));
+        }
 
-      vocalSections.push({
-        seg: seg.seg,
-        vi,
-        title: seg.title || `Segment ${seg.seg}`,
-        barStart: seg.barStart,
-        barEnd: seg.barEnd,
-        t0: seg.t0,
-        t1: seg.t1,
-        activeT0: Number(activeT0.toFixed(4)),
-        activeT1: Number(clampedT1.toFixed(4)),
-        durSec: Number((clampedT1 - activeT0).toFixed(4)),
-        bpm: seg.bpm || Number((60e6 / dedupTempos[0][1]).toFixed(1)),
-        meter: seg.meter || `${timeSigs[0][1]}/${timeSigs[0][2]}`,
-        lines,
-      });
-
-      const stepSec = (clampedT1 - activeT0) / Math.max(barTexts.length, 1);
-      barTexts.forEach((txt, idx) => {
-        const letters = txt.replace(/[^A-Za-z]/g, '');
-        const isAllCaps = letters.length >= 3 && letters === letters.toUpperCase();
-        vocalPhraseEvents.push({
+        vocalSections.push({
           seg: seg.seg,
-          bar: seg.barStart + idx,
-          t0: Number((activeT0 + idx * stepSec).toFixed(4)),
-          durSec: Number(Math.max(0.6, stepSec).toFixed(3)),
           vi,
+          voiceId: vMatch?.id || grp.voiceId,
           voiceName: vMatch?.name || 'Vocals',
-          text: txt,
-          isAllCaps,
-          isSpokenHint: /\b(mc|narrat|spoken|hobo|kiosk|radio|pa|mob|crowd|whisper)\b/i.test(vMatch?.name || ''),
+          title: seg.title || `Segment ${seg.seg}`,
+          barStart: seg.barStart,
+          barEnd: seg.barEnd,
+          t0: seg.t0,
+          t1: seg.t1,
+          activeT0: Number(activeT0.toFixed(4)),
+          activeT1: Number(clampedT1.toFixed(4)),
+          durSec: Number((clampedT1 - activeT0).toFixed(4)),
+          bpm: seg.bpm || Number((60e6 / dedupTempos[0][1]).toFixed(1)),
+          meter: seg.meter || `${timeSigs[0][1]}/${timeSigs[0][2]}`,
+          lines,
         });
-      });
+
+        const stepSec = (clampedT1 - activeT0) / Math.max(barTexts.length, 1);
+        barTexts.forEach((txt, idx) => {
+          const letters = txt.replace(/[^A-Za-z]/g, '');
+          const isAllCaps = letters.length >= 3 && letters === letters.toUpperCase();
+          vocalPhraseEvents.push({
+            seg: seg.seg,
+            bar: seg.barStart + idx,
+            t0: Number((activeT0 + idx * stepSec).toFixed(4)),
+            durSec: Number(Math.max(0.6, stepSec).toFixed(3)),
+            vi,
+            voiceName: vMatch?.name || 'Vocals',
+            text: txt,
+            isAllCaps,
+            isSpokenHint: /\b(mc|narrat|spoken|hobo|kiosk|radio|pa|mob|crowd|whisper|clerk|survivor|shaman|official|judge|witness)\b/i.test(vMatch?.name || ''),
+          });
+        });
+      }
     }
   }
 
@@ -914,7 +1214,7 @@ export function parseCompiledMidiToSc3Data(data, abcMeta = null, sourceName = 'c
     abcSource: path.basename(sourceName),
     ppqn,
     baseMeter: `${timeSigs[0][1]}/${timeSigs[0][2]}`,
-    baseBpm: Number((60e6 / dedupTempos[0][1]).toFixed(3)),
+    baseBpm: barTimes[0]?.bpm ?? Number((60e6 / dedupTempos[0][1]).toFixed(3)),
     tempoChanges: Math.max(0, dedupTempos.length - 1),
     forkDirectives: abcMeta?.forkDirectives || [],
     totalBars: barTimes.length,
@@ -940,6 +1240,42 @@ export function parseCompiledMidiToSc3Data(data, abcMeta = null, sourceName = 'c
           : 'none',
     },
     foleyHints: [],
+    performanceDirectives: (abcMeta?.performanceDirectives || []).map((pd) => {
+      const bar = barTimes[Math.max(0, Math.min(barTimes.length - 1, (pd.approxBar || 1) - 1))];
+      const vMatch = pd.voiceId ? voiceStats.find((v) => v.abcV === pd.voiceId || v.id === pd.voiceId) : null;
+      return {
+        ...pd,
+        vi: vMatch ? vMatch.vi : -1,
+        segBar: bar ? bar.segBar : 1,
+        t0: bar ? bar.t0 : 0,
+        t1: bar ? bar.t1 : 0,
+      };
+    }),
+    scoreComments: (abcMeta?.scoreComments || []).map((sc) => {
+      const bar = barTimes[Math.max(0, Math.min(barTimes.length - 1, (sc.approxBar || 1) - 1))];
+      const vMatch = sc.voiceId ? voiceStats.find((v) => v.abcV === sc.voiceId || v.id === sc.voiceId) : null;
+      return {
+        ...sc,
+        vi: vMatch ? vMatch.vi : -1,
+        segBar: bar ? bar.segBar : 1,
+        t0: bar ? bar.t0 : 0,
+        t1: bar ? bar.t1 : 0,
+      };
+    }),
+    allDirectives: [...(abcMeta?.performanceDirectives || []), ...(abcMeta?.scoreComments || [])]
+      .map((d) => {
+        const bar = barTimes[Math.max(0, Math.min(barTimes.length - 1, (d.approxBar || 1) - 1))];
+        const vMatch = d.voiceId ? voiceStats.find((v) => v.abcV === d.voiceId || v.id === d.voiceId) : null;
+        return {
+          ...d,
+          vi: vMatch ? vMatch.vi : -1,
+          voiceName: vMatch ? vMatch.name : d.voiceId || 'global',
+          segBar: bar ? bar.segBar : 1,
+          t0: bar ? bar.t0 : 0,
+          t1: bar ? bar.t1 : 0,
+        };
+      })
+      .sort((a, b) => a.approxBar - b.approxBar || (a.lineNum || 0) - (b.lineNum || 0)),
     voices: voiceStats,
     segments: segMeta,
     hardGates,
@@ -1137,7 +1473,7 @@ export async function writeSc3DataFiles(data, outDir, stem) {
 
   const evLines = data.events.map(
     (e) =>
-      `${e.vi}\t${e.t0.toFixed(5)}\t${e.dur.toFixed(5)}\t${e.midi.toFixed(2)}\t${e.vel.toFixed(4)}\t${e.stac}\t${e.acc}\t${e.csz}`
+      `${e.vi}\t${e.t0.toFixed(5)}\t${e.dur.toFixed(5)}\t${e.midi.toFixed(4)}\t${e.vel.toFixed(4)}\t${e.stac}\t${e.acc}\t${e.csz}`
   );
   await fs.promises.writeFile(evPath, evLines.join('\n') + (evLines.length ? '\n' : ''), 'utf-8');
 

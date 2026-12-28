@@ -32,26 +32,46 @@ export function getSynthDefManifestPath(dir = getDefaultSynthDefDir()) {
 const BANNED_PLUGIN_UGENS = [
   'JPverb', 'JPverbRaw', 'Greyhole', 'GreyholeRaw', 'NHHall', 'DWGPlucked', 'DWGBowed',
   'MiRings', 'MiPlaits', 'MiClouds', 'MiBraids', 'MiVerb', 'VOSIM', 'SmoothDecimator',
-  'CrossoverDistortion', 'AnalogTape', 'AnalogVintageDistortion', 'Rongs',
+  'CrossoverDistortion', 'AnalogTape', 'AnalogVintageDistortion', 'Rongs', 'Decimator',
+  'Disintegrator', 'InsideOut', 'WaveLoss', 'Squiz', 'DFM1', 'VadimFilter', 'MoogVCF',
 ];
 
 /**
  * Statically lint a SuperCollider SynthDef snippet for 100% core-UGen safety.
+ *
+ * @param {string} scdCode
+ * @param {{ kind?: 'voice' | 'fx' }} [options]
  */
-export function lintSynthDefSource(scdCode) {
+export function lintSynthDefSource(scdCode, options = {}) {
+  const kind = options.kind === 'fx' ? 'fx' : 'voice';
   const issues = [];
   const src = String(scdCode || '');
   if (!/SynthDef\s*\(\s*\\[A-Za-z0-9_]+/.test(src)) {
     issues.push('Missing SynthDef(\\name, { ... }).add declaration');
   }
-  if (!/Out\.ar\s*\(/.test(src)) {
-    issues.push('Missing Out.ar(out, ...) audio output');
+  if (kind === 'fx') {
+    if (!/\bIn\.ar\s*\(/.test(src)) {
+      issues.push('FX SynthDef must read stereo audio via In.ar(bus, 2)');
+    }
+    if (!/\b(?:ReplaceOut|Out)\.ar\s*\(/.test(src)) {
+      issues.push('FX SynthDef must write stereo audio via ReplaceOut.ar(bus, ...)');
+    }
+    if (!/\bamtBus\b/.test(src)) {
+      issues.push('FX SynthDef must accept amtBus control bus for clean 0..1 dry/wet bypass');
+    }
+  } else {
+    if (!/Out\.ar\s*\(/.test(src)) {
+      issues.push('Missing Out.ar(out, ...) audio output');
+    }
+    if (!/doneAction\s*:\s*2|Done\.freeSelf/.test(src)) {
+      issues.push('Missing doneAction: 2 / Done.freeSelf — SynthDef would leak server nodes');
+    }
   }
   if (!/Sanitize\.ar\s*\(/.test(src)) {
-    issues.push('Wrap Out.ar signal in Sanitize.ar(LeakDC.ar(...)) for Supernova safety');
+    issues.push('Wrap output signal in Sanitize.ar(LeakDC.ar(...)) for Supernova safety');
   }
-  if (!/doneAction\s*:\s*2|Done\.freeSelf/.test(src)) {
-    issues.push('Missing doneAction: 2 / Done.freeSelf — SynthDef would leak server nodes');
+  if (/\.play\s*\b|Server\.default\.boot|s\.boot/.test(src)) {
+    issues.push('SynthDef must end with .add; (never .play or s.boot)');
   }
   for (const ugen of BANNED_PLUGIN_UGENS) {
     if (new RegExp(`\\b${ugen}\\b`).test(src)) {

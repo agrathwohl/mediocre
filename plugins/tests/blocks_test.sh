@@ -51,6 +51,7 @@ t.(\LocalK, kr, st, { |r| var p = LocalIn.kr(2, [0.3, -0.2]), n = SinOsc.kr([1.3
 t.(\PlayBuf, a, all, { |r, v| PlayBuf.ar(2, 1, v.(0.5, 1.6), startPos: 90, loop: 1) });
 t.(\PlayBufBack, a, all, { |r, v| PlayBuf.ar(2, 1, v.(-1.2, 0.9), Impulse.kr(3), 2000) });
 t.(\PlayBufTrig, a, all, { |r, v| PlayBuf.ar(2, 1, v.(0.5, 1.6), Impulse.ar(7), 500) });
+t.(\XFade2K, kr, sm, { |r, v, k, x| XFade2.kr(x.(), SinOsc.kr(9, 0, 0.3), k.(-1, 1), k.(0.4, 1)) }); t.(\LinXFade2K, kr, sm, { |r, v, k, x| LinXFade2.kr(x.(), SinOsc.kr(9, 0, 0.3), k.(-1, 1), k.(0.4, 1)) }); t.(\SelectXK, kr, sm, { |r, v, k| [SelectX.kr(k.(0, 2), [0.3, SinOsc.kr(9), 0.1]), LinSelectX.kr(k.(0, 2), [0.3, SinOsc.kr(9), 0.1])] });
 t.(\Schmidt, ak, sm, { |r, v, k, x, g| Schmidt.perform(r, g.(), k.(-0.4, 0), k.(0.1, 0.4)) });
 t.(\PulseCount, ak, st, { |r, v, k, x, g| [PulseCount.perform(r, g.(), SinOsc.perform(r, 3)), PulseCount.perform(r, g.(), 0)] }); t.(\PulseDivider, ak, st, { |r, v, k, x, g| PulseDivider.perform(r, g.(), 3, 1) });
 t.(\SetResetFF, ak, st, { |r, v, k, x, g| SetResetFF.perform(r, g.(), SinOsc.perform(r, 11)) }); t.(\ToggleFF, ak, st, { |r, v, k, x, g| ToggleFF.perform(r, g.()) }); t.(\Stepper, ak, st, { |r, v, k, x, g| Stepper.perform(r, g.(), SinOsc.perform(r, 1), 2, 9, 3, 4) });
