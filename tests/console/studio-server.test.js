@@ -1,8 +1,10 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { describe, test, expect, beforeAll, afterAll, beforeEach } from '@jest/globals';
+import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach } from '@jest/globals';
 import { startConsoleServer } from '../../src/console/server.js';
+import { buildConsoleState } from '../../src/console/state-aggregator.js';
+import { resolveSafeWorkspaceFile } from '../../src/console/safe-file.js';
 import { StudioJobRunner } from '../../src/console/job-runner.js';
 import { synthesizeAbcFromTwoForks } from '../../src/console/branch-store.js';
 import { putBars } from '../../src/console/edit-bars.js';
@@ -170,5 +172,89 @@ describe('Studio: server calls', () => {
     const edits = [{ voiceId: 'Bass', barNum: 2, newBarAbc: 'E,8' }];
     expect((await post('/api/score/edit-bars', { file: 'out/walk.abc', edits }, { origin: 'http://example.com' })).status).toBe(403);
     expect(fs.readFileSync(score(), 'utf-8')).toBe(ABC);
+  });
+});
+
+describe('Studio: is a run working?', () => {
+  let root;
+  const at = (ms) => new Date(Date.now() - ms).toISOString();
+  const file = (name, data) => { const abs = path.join(root, 'out', name); fs.writeFileSync(abs, typeof data === 'string' ? data : JSON.stringify(data)); return abs; };
+  const run = (more = {}) => ({ filename: 'a', classicalGenre: 'A', modernGenre: 'B', startedAt: at(1000), status: 'in_progress', steps: [{ step: 'generation_start', timestamp: at(1000) }], ...more });
+  beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-live-')); fs.mkdirSync(path.join(root, 'out')); });
+  afterEach(() => { fs.rmSync(root, { recursive: true, force: true }); });
+
+  test('yes from the first second, when there is no trace yet', () => {
+    file('a_process.json', run());
+    expect(buildConsoleState(root).isLive).toBe(true);
+  });
+
+  test('no when an unfinished run has been silent for long, yes when it is in this process', () => {
+    const f = file('a_process.json', run({ startedAt: at(5e6) }));
+    fs.utimesSync(f, new Date(Date.now() - 4e6), new Date(Date.now() - 4e6));
+    expect(buildConsoleState(root).isLive).toBe(false);
+    expect(buildConsoleState(root, { runHere: true }).isLive).toBe(true);
+  });
+
+  test('yes while the sound step works, after the notes are complete', () => {
+    file('a_process.json', run({ status: 'complete' }));
+    expect(buildConsoleState(root).isLive).toBe(false);
+    file('a_1_studio_run.json', { stem: 'a_1', stage: 'midi_compiled', updatedAt: at(1000), stages: [] });
+    expect(buildConsoleState(root)).toMatchObject({ isLive: true, studioRuns: [{ stem: 'a_1', stage: 'midi_compiled' }] });
+  });
+
+  test('research of an earlier run in the same folder is not shown as this one\'s', () => {
+    fs.mkdirSync(path.join(root, 'logs'));
+    const trace = path.join(root, 'logs', 'trace.log');
+    fs.writeFileSync(trace, '===== [m call 1] generate =====\n--- text ---\n## SECTION 1: Old\nold words\n===== [m call 1] finish: stop =====\n');
+    fs.utimesSync(trace, new Date(Date.now() - 6e4), new Date(Date.now() - 6e4));
+    file('a_process.json', run());
+    expect(buildConsoleState(root).genreResearch).toBeNull();
+    fs.appendFileSync(trace, '===== [m call 1] generate =====\n--- text ---\n## SECTION 1: New\nnew words\n===== [m call 1] finish: stop =====\n');
+    expect(buildConsoleState(root).genreResearch.markdown).toContain('new words');
+  });
+
+  test('half a process file gives what it said before', () => {
+    const f = file('a_process.json', run());
+    expect(buildConsoleState(root).run.classicalGenre).toBe('A');
+    fs.writeFileSync(f, '{"filename": "a", "cla');
+    expect(buildConsoleState(root).run.classicalGenre).toBe('A');
+  });
+
+  test('counts the parts that are written so far', () => {
+    file('a_process.json', run());
+    file('a_partial.abc', 'X:1\n% SEGMENT 1: One\nC\n% SEGMENT 2: Two\nD\n');
+    expect(buildConsoleState(root).artifacts.partials[0].parts).toBe(2);
+  });
+
+  test('a link that leads out of the workspace is refused, one that stays inside is not', () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-out-'));
+    fs.writeFileSync(path.join(outside, 'secret.abc'), 'X:1');
+    file('in.abc', 'X:1');
+    fs.symlinkSync(path.join(outside, 'secret.abc'), path.join(root, 'out', 'leads-out.abc'));
+    fs.symlinkSync(path.join(root, 'out', 'in.abc'), path.join(root, 'out', 'stays-in.abc'));
+    expect(resolveSafeWorkspaceFile(root, 'out/leads-out.abc')).toBeNull();
+    expect(resolveSafeWorkspaceFile(root, 'out/stays-in.abc')).toBe(path.join(root, 'out', 'stays-in.abc'));
+    fs.rmSync(outside, { recursive: true, force: true });
+  });
+
+  test('jobs run the program of this repository from any folder, and only on a score in the workspace', () => {
+    const jobs = new StudioJobRunner(root);
+    const seen = [];
+    jobs._spawnJob = (j) => { seen.push(j); return j; };
+    file('a.abc', 'X:1');
+    jobs.runEnhanceBranch({ abcRelPath: 'out/a.abc' });
+    jobs.runSc3Generate({ abcRelPath: 'out/a.abc' });
+    for (const j of seen) { expect(path.isAbsolute(j.args[0]) && fs.existsSync(j.args[0])).toBe(true); expect(j.args).toContain('--claude-code'); }
+    for (const abcRelPath of ['../a.abc', '/etc/passwd', 'out/none.abc', 'out']) for (const go of ['runEnhanceBranch', 'runSc3Generate']) expect(() => jobs[go]({ abcRelPath })).toThrow(expect.objectContaining({ code: 'NO_SCORE' }));
+  });
+
+  test('the sound step made again copies the files it writes over', () => {
+    const jobs = new StudioJobRunner(root);
+    jobs._spawnJob = (j) => j;
+    file('a.abc', 'X:1');
+    file('a.scd', '// mine');
+    jobs.runSc3Generate({ abcRelPath: 'out/a.abc' });
+    const kept = path.join(root, 'out', 'studio_history');
+    expect(fs.readFileSync(path.join(kept, fs.readdirSync(kept)[0], 'a.scd'), 'utf-8')).toBe('// mine');
   });
 });

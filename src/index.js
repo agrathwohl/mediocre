@@ -264,6 +264,7 @@ addSc3Options(
           host: '127.0.0.1',
           rootDir: process.cwd(),
           watchDir: options.output || null,
+          runHere: true,
         });
         console.log(`\n✦ MEDIOCRE HITM Studio live at ${webConsole.url} (gates routed to browser)\n`);
       }
@@ -800,6 +801,7 @@ addSc3Options(
           host: '127.0.0.1',
           rootDir: process.cwd(),
           watchDir: path.dirname(path.resolve(abcFile)),
+          runHere: true,
         });
         console.log(`\n✦ MEDIOCRE HITM Studio live at ${webConsole.url} (gates routed to browser)\n`);
       }

@@ -18,8 +18,14 @@ const IGNORE_DIRS = new Set([
   'scripts', 'prompts', 'examples', 'data', 'logs', 'failures', 'thinking-logs',
 ]);
 
+// A run writes its files while they are read here. Half a file gives what it said before, so nothing vanishes for a moment
+const lastGood = new Map();
 function readJsonSafe(filePath) {
-  try { return JSON.parse(fs.readFileSync(filePath, 'utf-8')); } catch { return null; }
+  try {
+    const data = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+    if (filePath.endsWith('_process.json')) lastGood.set(filePath, data);
+    return data;
+  } catch { return (fs.existsSync(filePath) && lastGood.get(filePath)) || null; }
 }
 
 function statSafe(filePath) {
@@ -308,7 +314,7 @@ function classifyAndSummarizeCall(text, thinking, toolCalls, kind, parsedObj) {
   }
 
   // 4. Markdown / Prose outputs (Genre Research & Musical Analysis / Section 6)
-  if (/^#\s*SECTION\s*1:/im.test(text) || /MIXTURE STRATEGY RECOMMENDATION/i.test(text)) {
+  if (/^#{1,3}\s*\**SECTION\s*1\b/im.test(text) || /MIXTURE STRATEGY RECOMMENDATION/i.test(text)) {
     const rec = text.match(/##\s*Recommendation:\s*([^\n]+)/i)?.[1]?.trim();
     return {
       stage: 'genre_research',
@@ -381,6 +387,7 @@ export function parseTraceLogFull(rootDir) {
     const isStart = mk.tag === 'generate' || mk.tag === 'stream';
 
     if (isStart) {
+      if (callMap.has(mk.call)) callMap.clear();   // the numbers start again with every process: what came before is from an earlier run
       const body = raw.slice(mk.end, nextIdx);
       const lines = body.split('\n');
       let mode = 'text';
@@ -861,11 +868,19 @@ function buildPipelineGraph({ proc, traceCalls, mcMap, sessions, sc3Pieces, file
   ];
 }
 
+/** `<stem>_studio_run.json` of STUDIO_CONTRACT.md: how far the sound step of each score is */
+function readStudioRuns(rootDir, dir) {
+  return fs.readdirSync(dir).filter((f) => f.endsWith('_studio_run.json')).map((f) => {
+    const r = readJsonSafe(path.join(dir, f));
+    return r && { stem: r.stem, stage: r.stage, startedAt: r.startedAt, updatedAt: r.updatedAt, counts: r.counts || {}, verification: r.verification || null, stages: (r.stages || []).map((x) => ({ stage: x.stage, at: x.at })) };
+  }).filter(Boolean);
+}
+
 export function buildConsoleState(rootDir, opts = {}) {
   const runs = discoverRuns(rootDir, opts.watchDir || null);
   const selectedRun = (opts.runId && runs.find((r) => r.id === opts.runId)) || runs[0] || null;
   const modelCalls = parseModelCalls(rootDir);
-  const trace = parseTraceLogFull(rootDir);
+  let trace = parseTraceLogFull(rootDir);
 
   let runDetails = {
     proc: null,
@@ -885,6 +900,9 @@ export function buildConsoleState(rootDir, opts = {}) {
     composer: '♫', description: '✦', orchestrator: '⬡', workers: '⚙', worker_drums: '◉',
     validate_abc: '✓', qa_critic: '◎', sc3_mix_agent: '◫',
   };
+  // The trace of another run in the same folder must not show up as this one's
+  const proc = runDetails.proc;
+  if (proc && (selectedRun !== runs[0] || trace.mtimeMs < Date.parse(proc.startedAt))) trace = { ...trace, calls: [], tailText: '' };
   const calls = trace.calls.map((tc) => {
     const mc = mcById.get(tc.call);
     return {
@@ -956,12 +974,23 @@ export function buildConsoleState(rootDir, opts = {}) {
 
   const activeCall = calls.find((c) => c.status === 'streaming') || null;
   const traceAgeMs = trace.mtimeMs ? Date.now() - trace.mtimeMs : Infinity;
-  const isLive = Boolean(activeCall) || (runDetails.proc?.status === 'in_progress' && traceAgeMs < 600_000);
+  // `_process.json` is there from the first second, the trace only after the first answer. After the notes it says 'complete' while the sound step still works.
+  const studioRuns = selectedRun ? readStudioRuns(rootDir, selectedRun.dir) : [];
+  const ageMs = (t) => Date.now() - t;
+  const isLive = opts.runHere === true
+    ? selectedRun === runs[0]
+    : (Boolean(activeCall) && traceAgeMs < 600_000)
+      || (proc?.status === 'in_progress' && Math.min(traceAgeMs, ageMs(selectedRun.mtimeMs)) < 1_800_000)
+      || studioRuns.some((r) => !['patch_generated', 'rendered'].includes(r.stage) && ageMs(Date.parse(r.updatedAt)) < 1_800_000);
 
   return {
     serverTime: new Date().toISOString(),
     workspace: rootDir,
     isLive,
+    runHere: opts.runHere === true,
+    studioRuns,
+    // When each step was done, without its content
+    steps: (proc?.steps || []).map((x) => ({ step: x.step, movement: x.movement || null, at: x.timestamp })),
     runs: runs.map((r) => ({
       id: r.id, relDir: r.relDir, filename: r.filename, genre: r.genre,
       classicalGenre: r.classicalGenre, modernGenre: r.modernGenre, style: r.style,
@@ -977,6 +1006,7 @@ export function buildConsoleState(rootDir, opts = {}) {
       status: runDetails.proc.status,
       startedAt: runDetails.proc.startedAt,
       completedAt: runDetails.proc.completedAt || null,
+      error: runDetails.proc.error || null,
     } : null,
     pipeline: buildPipelineGraph({ proc: runDetails.proc, traceCalls: trace.calls, mcMap: mcById, sessions: runDetails.sessions, sc3Pieces: runDetails.sc3Pieces, files: runDetails.files }),
     totals: {
@@ -985,7 +1015,7 @@ export function buildConsoleState(rootDir, opts = {}) {
       cacheHitPct: totals.inputTokens > 0 ? Number(((totals.cacheRead / totals.inputTokens) * 100).toFixed(1)) : 0,
       reasoningPct: totals.outputTokens > 0 ? Number(((totals.outputReasoning / totals.outputTokens) * 100).toFixed(1)) : 0,
     },
-    genreResearch: researchCall ? { call: researchCall.call, markdown: researchCall._fullText } : null,
+    genreResearch: movementPlanStep?.research ? { call: researchCall?.call ?? null, markdown: movementPlanStep.research } : researchCall ? { call: researchCall.call, markdown: researchCall._fullText } : null,
     movementPlan: movementPlanStep?.plan || trace.calls.find((c) => c.stage === 'movement_planner')?._parsedObj || null,
     drumPrescription: movementPlanStep?.drums || trace.calls.find((c) => c.stage === 'drum_arranger')?._parsedObj || null,
     segmentPlans: segmentPlanSteps.map((s) => ({
@@ -1007,10 +1037,10 @@ export function buildConsoleState(rootDir, opts = {}) {
     activeCall,
     calls,
     artifacts: {
-      abc: runDetails.files.abc.map((f) => ({ name: f.name, relPath: f.relPath, size: f.size })),
-      partials: runDetails.files.partials.map((f) => ({ name: f.name, relPath: f.relPath, size: f.size })),
-      iterations: runDetails.files.iterations.map((f) => ({ name: f.name, relPath: f.relPath, size: f.size, iteration: f.iteration })),
-      branches: runDetails.files.branches.map((f) => ({ name: f.name, relPath: f.relPath, size: f.size })),
+      abc: runDetails.files.abc.map((f) => ({ name: f.name, relPath: f.relPath, size: f.size, mtimeMs: f.mtimeMs })),
+      partials: runDetails.files.partials.map((f) => ({ name: f.name, relPath: f.relPath, size: f.size, mtimeMs: f.mtimeMs, parts: (fs.readFileSync(f.absPath, 'utf-8').match(/^% SEGMENT \d+:/gm) || []).length })),
+      iterations: runDetails.files.iterations.map((f) => ({ name: f.name, relPath: f.relPath, size: f.size, mtimeMs: f.mtimeMs, iteration: f.iteration })),
+      branches: runDetails.files.branches.map((f) => ({ name: f.name, relPath: f.relPath, size: f.size, mtimeMs: f.mtimeMs })),
       midi: runDetails.files.midi.map((f) => ({ name: f.name, relPath: f.relPath, size: f.size })),
       markdowns: runDetails.files.markdowns.map((f) => ({ name: f.name, relPath: f.relPath, size: f.size })),
       scd: runDetails.files.scd.map((f) => ({ name: f.name, relPath: f.relPath, size: f.size })),

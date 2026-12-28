@@ -18,6 +18,7 @@ npm run check                        # note reader and bar edits, tested on the 
 | `BarEditor` | Changing one bar only | Before and After, the list of bars that would move, keep, one-step undo, notes pinned to bars |
 | `Gate` | Answering a run that waits for you | Review points you can hear, tick and send. Shows the exact text the composer gets |
 | `Takes` | Comparing and joining two forks | Swap while it plays, map of bars that differ, one choice per voice, clear warning before anything is deleted |
+| `Dossier` | Waiting for the notes | All that a run writes besides the notes, in tabs that fill while you read |
 | `RunLine` | Long runs | What it does now, time left by its own past speed, files at each step, redo of one step |
 | `Brief` | A wish about one player in one place | Who, what, where. Shows the full command. Empty fields are left out |
 | `Ramps` | What a sound does over the piece | One line per setting, with the reason and the words in the score. Drag to change |
@@ -41,10 +42,13 @@ To see your own run in the library, make a folder with `demo.json` (copy `sample
 
 ## The Studio page (`/studio/`)
 
-Two steps are joined, with a switch at the top of the page:
+The parts are joined in steps, with a switch at the top of the page:
 
-- **Score**: open a score of a run, see and hear it, change bars, and answer when the run waits for you.
+- **Plan**: how far the run is, movement by movement, and all it writes besides the notes: the text about the two styles, the drum kit, the movements, the parts, its text about the score and the sound plan. It opens first while there are no notes yet. Data: `/api/state`, which reads `_process.json`, `logs/trace.log` and `_studio_run.json`.
+- **Score**: open a score of a run, see and hear it, change bars, and answer when the run waits for you. Each new part comes in by itself while the run writes it; your place, marks and solos stay.
 - **Sounds**: see what each sound of the patch does bar by bar, drag a line to change it, make a sound playable in the browser, play it, and build it as VST3 and CLAP. It needs the `.scd` with its `_bespoke_manifest.json`, `_sc3_meta.json` and `_sc3_events.tsv`; the score itself may be missing.
+
+**Ask me**, at the top, sets how often the run stops and asks. You can change it at any time of the run.
 
 The other parts are connected (they send the right calls) but have no page yet.
 
