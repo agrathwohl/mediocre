@@ -11,6 +11,7 @@
  * and resolves when the browser UI POSTs to `/api/gate/:id/resolve`.
  */
 
+import fs from 'fs';
 import { EventEmitter } from 'events';
 import { CheckpointManager } from './checkpoint-manager.js';
 
@@ -106,6 +107,13 @@ export class WebGateController {
     this.humanDirectives = [];
   }
 
+  /** The file that holds the score after `pass` review passes, so the browser can open the version a gate is about */
+  _version(pass) {
+    if (!this.abcFilePath) return null;
+    const file = pass > 0 ? this.abcFilePath.replace(/\.abc$/, `_iter${pass}.abc`) : this.abcFilePath;
+    return fs.existsSync(file) ? file : this.abcFilePath;
+  }
+
   _shouldPause(gateType) {
     if (this.bridge.pauseAtNextBoundary) return true;
     if (this.bridge.autonomyMode === 'autopilot') return false;
@@ -137,7 +145,7 @@ export class WebGateController {
       gateType: 'segment',
       title: `Gate B · Segment ${segIndex}/${totalSegments} Check-In`,
       summary: `Completed "${segName}" — inspect engraved bars or redirect before Segment ${segIndex + 1}`,
-      payload: { segIndex, totalSegments, segName, barCount: segmentPlan?.segments?.[segIndex - 1]?.bars || null, abcLength: partialAbc?.length || 0 },
+      payload: { segIndex, totalSegments, segName, barCount: segmentPlan?.segments?.[segIndex - 1]?.bars || null, abcLength: partialAbc?.length || 0, versionPath: this.abcFilePath?.replace(/\.abc$/, '_partial.abc') || null },
     });
     if (res.directive) {
       this.humanDirectives.push({ type: 'segment_redirect', iteration: segIndex, directive: res.directive, timestamp: Date.now() });
@@ -159,6 +167,7 @@ export class WebGateController {
         maxIterations: context.maxIterations,
         lastQaResult: context.lastQaResult || null,
         abcFilePath: this.abcFilePath,
+        versionPath: this._version(context.iteration),
       },
     });
     if (res.directive) {
@@ -173,7 +182,7 @@ export class WebGateController {
       gateType: 'done',
       title: `Gate C2 · Orchestrator Claims Done (After ${iterations} Iter)`,
       summary: qaResult?.summary || 'Approve final score or push for another refinement pass',
-      payload: { iterations, qaResult, abcFilePath: this.abcFilePath },
+      payload: { iterations, qaResult, abcFilePath: this.abcFilePath, versionPath: this._version(iterations) },
     });
     if (res.action === 'reject' || res.action === 'direct') {
       this.humanDirectives.push({ type: 'override_done', iteration: iterations, directive: res.directive || 'Continue improving', timestamp: Date.now() });
@@ -198,6 +207,7 @@ export class WebGateController {
         decision: context?.decision || null,
         qaResult,
         abcFilePath: this.abcFilePath,
+        versionPath: this._version(iteration + 1),
       },
     });
     if (res.directive) {
@@ -212,7 +222,7 @@ export class WebGateController {
       gateType: 'max_iterations',
       title: `Gate C4 · Max Iterations Reached (${iterations})`,
       summary: 'Accept best iteration, extend iteration budget, or redirect',
-      payload: { iterations, qaResult, abcFilePath: this.abcFilePath },
+      payload: { iterations, qaResult, abcFilePath: this.abcFilePath, versionPath: this._version(iterations) },
     });
     if (res.directive) {
       this.humanDirectives.push({ type: 'max_iterations_feedback', iteration: iterations, directive: res.directive, timestamp: Date.now() });

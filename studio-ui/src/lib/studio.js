@@ -4,6 +4,7 @@ import { parseScoreModel, diffAbcScores } from './score.js';
 import { drumMap, readBar, rewrite } from './abc-notes.js';
 import { Player } from './player.js';
 
+export const fileUrl = (path) => `/api/file?download=1&path=${encodeURIComponent(path)}`;
 export class Studio extends EventTarget {
   constructor(run, { send } = {}) {
     super(); this.run = run; this.sendTo = send; this.player = new Player(this);
@@ -13,8 +14,16 @@ export class Studio extends EventTarget {
     if (this.abc) { this.model = parseScoreModel(this.abc); this.drums = drumMap(this.abc); }
   }
   say(what, detail) { this.dispatchEvent(new CustomEvent('change', { detail: { what, ...detail } })); }
-  // Every action that a server must hear about goes through here: method, path and body are the ones in src/console/server.js
+  // Every action that a server must hear about goes through here: method, path and body are the ones in src/console/server.js.
+  // With a server it waits for the answer and throws when the server refuses. Without one (the library page) it goes on at once.
   send(path, body) { this.dispatchEvent(new CustomEvent('request', { detail: { path, body } })); return this.sendTo?.(path, body); }
+  // Downloads finished files. paths come from the server; without one the library page only shows the call
+  take(paths) { for (const [i, p] of paths.entries()) { this.dispatchEvent(new CustomEvent('request', { detail: { path: `GET ${fileUrl(p)}` } })); if (this.sendTo) setTimeout(() => Object.assign(document.createElement('a'), { href: fileUrl(p), download: '' }).click(), i * 400); } }
+  // Sends a change and gives true when it is saved. When it is not, trouble holds the reason, and nothing here has changed.
+  async save(path, body) {
+    this.trouble = null; const wait = this.send(path, body); if (!wait) return true;
+    this.saving = true; this.say('draft'); try { await wait; return true; } catch (e) { this.trouble = e.message; return false; } finally { this.saving = false; this.say('draft'); }
+  }
 
   // time and bars
   barAt(t) { const b = this.run.bars; let lo = 0, hi = b.length - 2; while (lo < hi) { const m = lo + hi + 1 >> 1; b[m] <= t + 1e-4 ? lo = m : hi = m - 1; } return lo + 1; }
@@ -94,17 +103,25 @@ export class Studio extends EventTarget {
   }
   get where() { return { from: this.sel.from, to: this.sel.to, voices: this.marked }; }
   dropDraft() { if (!this.draft) return; this.draft = null; delete this.versions.draft; this.version = 'now'; this.say('draft'); }
-  keep() {
-    const d = this.draft; if (!d) return; this.edits.push({ label: d.labels.join(', '), places: d.places, abc: this.abc, model: this.model, events: this.versions.now });
+  async keep() {
+    const d = this.draft; if (!d || this.saving) return; const put = (model, voice, n) => model.voices[voice].bars[n - 1].rawAbc;
+    if (!await this.save('POST /api/score/edit-bars', { file: this.run.file, edits: d.places.map(([v, n]) => ({ voiceId: this.model.voices[v].id, barNum: n, newBarAbc: put(d.model, v, n), was: put(this.model, v, n) })) }) || this.draft !== d) return;
+    this.edits.push({ label: d.labels.join(', '), places: d.places, abc: this.abc, model: this.model, events: this.versions.now });
     this.abc = d.abc; this.model = d.model; this.versions.now = this.versions.draft; this.draft = null; delete this.versions.draft; this.version = 'now';
-    for (const p of d.patches.values()) this.send('POST /api/score/edit-bar', { voiceId: this.model.voices[p.v].id, barNum: p.n, newBarAbc: p.text });
     this.say('draft'); this.say('edits');
   }
-  undo() {
-    const e = this.edits.pop(); if (!e) return; this.dropDraft();
-    for (const [v, n] of e.places) this.send('POST /api/score/edit-bar', { voiceId: e.model.voices[v].id, barNum: n, newBarAbc: e.model.voices[v].bars[n - 1].rawAbc });
+  async undo() {
+    const e = this.edits.at(-1); if (!e || this.saving) return; this.dropDraft(); const put = (model, [v, n]) => model.voices[v].bars[n - 1].rawAbc;
+    if (!await this.save('POST /api/score/edit-bars', { file: this.run.file, edits: e.places.map((p) => ({ voiceId: e.model.voices[p[0]].id, barNum: p[1], newBarAbc: put(e.model, p), was: put(this.model, p) })) })) return;
+    this.edits.pop();
     this.abc = e.abc; this.model = e.model; this.versions.now = e.events; this.say('draft'); this.say('edits');
   }
+
+  // Bars you changed by hand and have not sent yet, as they are now: { id, bar, text }
+  get byHand() { const places = new Map(this.edits.slice(this.sent || 0).flatMap((e) => e.places).map((p) => [p.join(), p])); return [...places.values()].sort((a, b) => a[1] - b[1] || a[0] - b[0]).map(([v, n]) => ({ id: this.model.voices[v].id, bar: n, text: this.model.voices[v].bars[n - 1].rawAbc })); }
+
+  // The composer has your changed bars and pinned notes, so the next question starts without them
+  markSent() { this.sent = this.edits.length; this.asks = []; this.say('asks'); }
 
   // versions side by side
   addVersion(name, abc) {

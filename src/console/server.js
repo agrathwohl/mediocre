@@ -3,7 +3,7 @@
  *
  * Zero external server dependencies (pure Node.js `http` + SSE).
  * Serves:
- *   - Studio Web UI (`src/console/public/`)
+ *   - Studio Web UI (`studio-ui/dist/`, built from `studio-ui/`)
  *   - Local vendor assets: `abcjs-basic-min.js` & `crestiable.wasm`
  *   - Phase 1: ABC ScoreModel, safe abcjs window slicer, bar editor, transforms, musical diff, MIDI/MusicXML export
  *   - Phase 2: Crestiable WASM master save & deep multi-stem adjoint job runner
@@ -36,6 +36,7 @@ import {
   synthesizeAndReplaceForks,
 } from './branch-store.js';
 import { StudioJobRunner } from './job-runner.js';
+import { studioRoutes, sendFile } from './studio-routes.js';
 import { Sc3AuditionSession } from './sc3-audition-session.js';
 import { sharedGateBridge } from '../control/web-gate-controller.js';
 import { loadStudioCatalog, DEFAULT_STUDIO_MANIFEST } from '../sc3/voice-mapper.js';
@@ -44,7 +45,7 @@ import { designCustomSynthDef } from '../agents/sc3/synthdef-designer.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const PUBLIC_DIR = path.join(__dirname, 'public');
+const PUBLIC_DIR = path.resolve(__dirname, '..', '..', 'studio-ui', 'dist');   // made by `npm run build` in studio-ui/
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -67,6 +68,7 @@ function resolveSafeWorkspaceFile(rootDir, relPath) {
   const resolved = path.resolve(rootDir, relPath);
   const rel = path.relative(rootDir, resolved);
   if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  if (rel.split(path.sep).some((part) => part.startsWith('.'))) return null;   // .env and .git hold keys
   if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) return null;
   return resolved;
 }
@@ -249,6 +251,14 @@ export function startConsoleServer(options = {}) {
       const reqUrl = new URL(req.url || '/', `http://${host}:${port}`);
       const pathname = reqUrl.pathname;
       const method = req.method || 'GET';
+
+      // Only the Studio's own page may change files or start jobs, not another site open in the same browser
+      if (method !== 'GET' && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) {
+        sendJson(res, 403, { error: 'This call must come from the Studio page itself' }); return;
+      }
+
+      const mimeOf = (f) => MIME_TYPES[path.extname(f).toLowerCase()] || 'application/octet-stream';
+      if (await studioRoutes({ req, res, url: reqUrl, rootDir, find: resolveSafeWorkspaceFile, body: () => readJsonBody(req), reply: (status, obj) => sendJson(res, status, obj), mimeOf, jobs: jobRunner })) return;
 
       // ── Vendor Local Bundles (Zero CDN!) ──
       if (pathname === '/vendor/abcjs-basic-min.js') {
@@ -703,20 +713,21 @@ export function startConsoleServer(options = {}) {
       }
 
       // ── Static Frontend Assets ──
-      const cleanPath = pathname === '/' ? '/index.html' : pathname;
-      const assetPath = path.resolve(PUBLIC_DIR, `.${cleanPath}`);
-      if (!assetPath.startsWith(PUBLIC_DIR) || !fs.existsSync(assetPath) || !fs.statSync(assetPath).isFile()) {
+      if (!fs.existsSync(path.join(PUBLIC_DIR, 'studio', 'index.html'))) {
+        res.writeHead(503, { 'Content-Type': MIME_TYPES['.txt'] });
+        res.end('The Studio page is not built yet. Run this once:\n\n  cd studio-ui && npm install && npm run build\n\nThen load this page again.\n');
+        return;
+      }
+      if (pathname === '/' || pathname === '/studio') { res.writeHead(302, { Location: `/studio/${reqUrl.search}` }); res.end(); return; }
+      let assetPath = path.resolve(PUBLIC_DIR, `.${decodeURIComponent(pathname)}`);
+      if (pathname.endsWith('/')) assetPath = path.join(assetPath, 'index.html');
+      if (!assetPath.startsWith(PUBLIC_DIR + path.sep) || !fs.existsSync(assetPath) || !fs.statSync(assetPath).isFile()) {
         res.writeHead(404); res.end('Not found'); return;
       }
-      res.writeHead(200, {
-        'Content-Type': MIME_TYPES[path.extname(assetPath).toLowerCase()] || 'application/octet-stream',
-        'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
-        Pragma: 'no-cache',
-        Expires: '0',
-      });
-      fs.createReadStream(assetPath).pipe(res);
+      sendFile(res, assetPath, { mime: mimeOf(assetPath) });
     } catch (err) {
-      sendJson(res, 500, { error: err?.message || 'Internal server error' });
+      if (res.headersSent) { res.destroy(); return; }
+      sendJson(res, err?.status || 500, { error: err?.message || 'Internal server error', ...(err?.code && { code: err.code }), ...err?.more });
     }
   });
 

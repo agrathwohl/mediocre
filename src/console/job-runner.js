@@ -4,6 +4,7 @@
  * Spawns and tracks child CLI tasks triggered from the Web Studio:
  *   - Fork enhancement (`node src/index.js enhance <branch.abc> ...`)
  *   - Regenerate SC3 patch (`node src/index.js sc3 <file.abc> ...`)
+ *   - Make plugins from the new sounds (`plugin-shelf.js web | native <manifest> ...`)
  *   - Record 24-bit/48 kHz WAVs (`<stem>_sc3.sh --silent | --play`)
  * Clean SIGINT teardown guarantees zero orphan processes.
  */
@@ -11,6 +12,8 @@
 import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
+import { getAbc2midiBinary } from '../utils/llm-client.js';
 
 export class StudioJobRunner {
   constructor(rootDir, onEvent = () => {}) {
@@ -33,8 +36,8 @@ export class StudioJobRunner {
     }));
   }
 
-  _spawnJob({ kind, label, cmd, args, cwd = this.rootDir, env = process.env }) {
-    const id = `job-${kind}-${Date.now()}`;
+  _spawnJob({ kind, label, cmd, args, cwd = this.rootDir, env = { ...process.env, MEDIOCRE_ABC2MIDI: getAbc2midiBinary() } }) {
+    const id = `job-${kind}-${Date.now()}-${this.jobs.size}`;
     const child = spawn(cmd, args, { cwd, env });
     const job = {
       id,
@@ -92,10 +95,10 @@ export class StudioJobRunner {
     });
   }
 
-  runSc3Generate({ abcRelPath, deterministic = false, render = false, mode = 'silent' }) {
+  runSc3Generate({ abcRelPath, deterministic = false, render = false, mode = 'silent', providerFlag = '--claude-code', paidSinging = false }) {
     const abs = path.resolve(this.rootDir, abcRelPath);
     if (!fs.existsSync(abs)) throw new Error(`ABC file not found: ${abcRelPath}`);
-    const args = ['src/index.js', 'sc3', abs, '--mode', mode];
+    const args = ['src/index.js', ...(providerFlag ? [providerFlag] : []), 'sc3', abs, '--mode', mode, ...(paidSinging === true ? ['--elevenlabs', 'auto'] : ['--no-elevenlabs'])];   // the sc3 command would use a paid ElevenLabs key by itself
     if (deterministic) args.push('--deterministic');
     if (render) args.push('--render');
     return this._spawnJob({
@@ -118,6 +121,15 @@ export class StudioJobRunner {
       label: `Capture 24-bit WAV (${mode}) · ${path.basename(scriptRelPath)}`,
       cmd: 'bash',
       args,
+    });
+  }
+
+  runPlugins({ manifest, defs, native = false, install = false }) {
+    return this._spawnJob({
+      kind: native ? 'plugin' : 'plugin-web',
+      label: `${native ? 'VST3 and CLAP' : 'Browser version'} · ${defs.join(', ')}`,
+      cmd: process.execPath,
+      args: [fileURLToPath(new URL('./plugin-shelf.js', import.meta.url)), native ? 'native' : 'web', manifest, ...defs.flatMap((d) => ['--def', d]), ...(install ? ['--install'] : [])],
     });
   }
 

@@ -4,7 +4,7 @@ import { loadPlugin, Plugin } from '../lib/plugin.js'; import { Face } from '../
 const ROW = 'awsedftgyhujkolp';
 define('ms-bench', class extends El {
   start() {
-    this.list = this.studio.run.sounds.map((x) => ({ ...x, folder: this.props.folders[x.id] || this.props.folders[x.defName], needs: this.props.needs?.[x.defName] })); this.made = {}; this.i = Math.max(0, this.list.findIndex((x) => x.id === this.props.open || x.defName === this.props.open));
+    this.list = this.studio.run.sounds.map((x) => ({ ...x, folder: this.props.folders[x.id] || this.props.folders[x.defName], needs: this.props.needs?.[x.defName] })); this.files = { ...this.props.files }; this.made = {}; this.i = Math.max(0, this.list.findIndex((x) => x.id === this.props.open || x.defName === this.props.open));
     show(this, html`<div class="shell"><nav aria-label="Sounds from this piece"></nav><div class="work"></div></div>`); this.nav(); this.open(); this.on('play', () => { if (!this.studio.playing) this.takeOut(); this.src(); }); this.on('select', () => this.src()); this.studio.addEventListener('tick', () => this.moves());
     addEventListener('keydown', (e) => { if (e.repeat || e.metaKey || e.ctrlKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || !this.contains(document.activeElement)) return; const k = ROW.indexOf(e.key); if (k >= 0 && this.x.kind === 'sound') { this.down(this.base + k); const up = (u) => { if (u.key === e.key) { this.up(this.base + k); removeEventListener('keyup', up); } }; addEventListener('keyup', up); } });
   }
@@ -45,7 +45,13 @@ define('ms-bench', class extends El {
     if (this.auto === false || !this.inPiece || !this.studio.playing) return; const s = this.studio, x = this.x, bar = s.barAt(s.at), at = bar + (s.at - s.start(bar)) / (s.end(bar) - s.start(bar));
     const id = { paramA: 'param_a', paramB: 'param_b', macroA: 'macro_a', macroB: 'macro_b', amt: 'mix' }; for (const r of s.run.ramps) if ((r.target === x.id || r.target === x.defName) && at >= r.from && at < r.to + 1) { const i = this.p.spec.knobs.findIndex((k) => k.id === id[r.param]), q = r.now || r; if (i >= 0 && i !== this.held) this.set(i, q.a + (q.b - q.a) * (at - r.from) / (r.to + 1 - r.from)); }
   }
-  build() { const st = this.made[this.x.id]; show(this.$('.build'), st === 'done' ? html`<button class="b" data-do="get" data-key="h-get">${I.down} Get the VST3 and CLAP</button>` : st ? html`<button class="b" disabled>Building it now</button>` : html`<button class="b main" data-do="make" data-key="h-make">Build the plugin</button>`); }
-  make() { const x = this.x; this.studio.send('plugin <manifest> --def', { def: x.defName }); this.made[x.id] = 'work'; this.build(); this.tell('build-plugin', { def: x.defName, done: () => { this.made[x.id] = 'done'; this.nav(); if (this.x === x) this.build(); } }); } get() { this.studio.send('GET /api/file', { what: `${this.x.defName}.vst3, .clap` }); }
+  build() { const st = this.made[this.x.id] || (this.files[this.x.defName]?.length ? 'done' : null), why = this.wrong?.id === this.x.id && this.wrong.why; show(this.$('.build'), html`${why ? html`<p role="alert" class="small"><span class="tag bad">Not built</span> ${why}</p>` : ''}${st === 'done' ? html`<button class="b" data-do="get" data-key="h-get">${I.down} Get the VST3 and CLAP</button>` : st ? html`<button class="b" disabled>Building it now</button>` : html`<button class="b main" data-do="make" data-key="h-make">Build the plugin</button>`}`); }
+  // The page that holds this part calls done([{ name, path }]) when the job of the server ends well, or failed(why)
+  async make() {
+    const x = this.x, s = this.studio, end = (st, why) => { this.made[x.id] = st; this.wrong = why && { id: x.id, why }; this.nav(); if (this.x === x) this.build(); }; end('work');
+    if (!await s.save('POST /api/plugins/build', { manifest: s.run.manifest, defs: [x.defName] })) return end(null, s.trouble);
+    this.tell('build-plugin', { def: x.defName, done: (files) => { if (files) this.files[x.defName] = files; end('done'); }, failed: (why) => end(null, why) });
+  }
+  get() { const f = this.files[this.x.defName]; if (f) this.studio.take(f.map((q) => q.path)); }
   choose(b) { this.i = +b.dataset.i; this.studio.stop(); this.off = false; this.nav(); this.open(); }
 });

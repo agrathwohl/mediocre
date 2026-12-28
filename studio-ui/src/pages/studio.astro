@@ -1,0 +1,24 @@
+---
+// The Studio, step one: open a score of a run, hear it, change bars, answer the composer. Served by src/console/server.js.
+import '../styles/tokens.css'; import '../styles/base.css'; import '../styles/studio.css';
+import Studio from '../components/Studio.astro'; import ScoreMap from '../components/ScoreMap.astro'; import Notation from '../components/Notation.astro'; import BarEditor from '../components/BarEditor.astro'; import Transport from '../components/Transport.astro'; import Gate from '../components/Gate.astro';
+---
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mediocre Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;550;600;650;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+</head>
+<body>
+  <ms-open>
+    <header></header>
+    <div class="news" role="status"></div>
+    <main></main>
+    <template data-score><Studio><div class="desk"><div class="left"><ScoreMap /><Notation id="n1" as="sheet" /></div><BarEditor id="e1" /><div class="ask"></div></div><Transport /></Studio></template>
+    <template data-gate><Gate /></template>
+  </ms-open>
+  <script>import '../elements/open.js';</script>
+</body>
+</html>

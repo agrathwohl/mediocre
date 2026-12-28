@@ -9,15 +9,15 @@ export const clock = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).
 export const many = (n, one, more = one + 's') => `${n} ${n === 1 ? one : more}`;
 
 const runs = new Map();
-export const loadRun = (src) => { if (!runs.has(src)) runs.set(src, fetch(src).then((r) => { if (!r.ok) throw new Error(`${src}: ${r.status}`); return r.json(); })); return runs.get(src); };
+export const loadRun = (src) => { if (!runs.has(src)) runs.set(src, fetch(src).then(async (r) => { if (!r.ok) throw Object.assign(new Error(`${src}: ${r.status}`), { said: (await r.json().catch(() => ({}))).error }); return r.json(); })); return runs.get(src); };
 
 // <ms-studio src="run.json"> holds one run. Every component inside it shares the same marks, sound and changes.
 class MsStudio extends HTMLElement {
   ready = new Promise((ok) => { this.ok = ok; });
   async connectedCallback() {
-    if (this.studio) return;
+    if (this.studio || !this.getAttribute('src')) return;
     try { this.studio = new Studio(await loadRun(this.getAttribute('src')), { send: this.send }); const [, a, b, v] = /^(\d+)-(\d+)(?::(.+))?$/.exec(this.getAttribute('mark') || '') || []; if (a) this.studio.select(+a, +b, v ? v.split(',').map((id) => this.studio.run.voices.findIndex((x) => x.id === id)).filter((i) => i >= 0) : null); this.ok(this.studio); }
-    catch (e) { this.insertAdjacentHTML('afterbegin', '<p class="tag bad" role="alert">This run could not be opened. Reload the page to try again.</p>'); console.error(e); }
+    catch (e) { this.innerHTML = put(html`<p class="tag bad" role="alert">This score could not be opened. ${e.said || 'Reload the page to try again.'}</p>`); console.error(e); }
   }
 }
 customElements.define('ms-studio', MsStudio);
@@ -26,7 +26,7 @@ export class El extends HTMLElement {
   async connectedCallback() {
     if (this.begun) return; this.begun = true; const home = this.closest('ms-studio'); if (home) this.studio = await home.ready; const data = this.querySelector(':scope > script[type="application/json"]');
     if (data) this.props = JSON.parse(data.textContent); this.start?.();
-    this.addEventListener('click', (e) => { const b = e.target.closest('[data-do]'); if (b && this.contains(b) && !b.disabled) this[b.dataset.do]?.(b, e); });
+    this.addEventListener('click', (e) => { const b = e.target.closest('[data-do]'); let owner = b; while (owner && !(owner instanceof El)) owner = owner.parentElement; if (owner === this && !b.disabled) this[b.dataset.do]?.(b, e); });   // a component inside another one keeps its own buttons
   }
   on(what, fn) { for (const w of what.split(' ')) this.studio.addEventListener('change', (e) => { if (e.detail.what === w) fn.call(this, e.detail); }); }
   // Draws again and puts the keyboard focus and the text cursor back where they were

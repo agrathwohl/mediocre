@@ -260,59 +260,63 @@ export function createForkNode(rootDir, runDir, runStem, { parentId, label, dire
   return { node, tree };
 }
 
+// Cuts a score into the header and segment headings (no id) and one block per [V:id]. A block keeps every line it holds: notes, lyrics, comments, directives.
+// A block is named by its segment, its voice and how many times that voice came up in that segment.
+function cutByVoice(abcText) {
+  const parts = [{ seg: 0, lines: [] }];
+  const seen = new Map();
+  let seg = 0;
+  for (const line of String(abcText || '').replace(/\r\n/g, '\n').replace(/\n+$/, '').split('\n')) {
+    const segment = /^\s*%\s*SEGMENT\s+(\d+)\s*:/i.exec(line);
+    const voice = /^\s*\[?V:\s*([^\s\]]+)/.exec(line);
+    if (!segment && !voice) {
+      if (/^\s*K:/.test(line) && parts.every((p) => p.seg === 0)) parts.push({ seg: 0, lines: [line] });   // voices named above K: belong to the header
+      else parts.at(-1).lines.push(line);
+      continue;
+    }
+    // Comment lines right above a voice or a segment are about what follows
+    const above = [];
+    while (parts.at(-1).id && parts.at(-1).lines.length > 1 && /^\s*%(?!%)/.test(parts.at(-1).lines.at(-1))) above.unshift(parts.at(-1).lines.pop());
+    if (segment) { seg = Number(segment[1]); parts.push({ seg, lines: [...above, line] }); continue; }
+    const place = `${seg}:${voice[1]}`;
+    const n = (seen.get(place) || 0) + 1;
+    seen.set(place, n);
+    parts.push({ seg, id: voice[1], key: `${place}:${n}`, lines: [...above, line] });
+  }
+  return parts;
+}
+
 /**
  * Deterministic voice-level cherry-pick merger between Fork A and Fork B ABC scores.
  * `voiceAssignments`: Record<voiceId, 'A' | 'B'> (defaults to 'A' for unspecified voices).
+ * The header and the segment headings are A's. Every line of a chosen voice is taken as it is written, lyrics and comments too.
  */
 export function synthesizeAbcFromTwoForks(abcA, abcB, voiceAssignments = {}) {
-  const mA = parseScoreModel(abcA);
-  const mB = parseScoreModel(abcB);
-  const mapA = new Map(mA.voices.map((v) => [String(v.id), v]));
-  const mapB = new Map(mB.voices.map((v) => [String(v.id), v]));
+  const a = cutByVoice(abcA);
+  const b = cutByVoice(abcB);
+  const inA = new Set(a.map((p) => p.id));
+  const inB = new Set(b.map((p) => p.id));
+  const fromB = (id) => (voiceAssignments[id] === 'B' && inB.has(id)) || !inA.has(id);
+  const left = new Map(b.filter((p) => p.id && fromB(p.id)).map((p) => [p.key, p]));
 
-  const lines = [
-    `X:${mA.headers.X || '1'}`,
-    `T:${mA.headers.T || 'Synthesized Score'}`,
-    mA.headers.C ? `C:${mA.headers.C}` : null,
-    `M:${mA.headers.M || '4/4'}`,
-    `L:${mA.headers.L || '1/16'}`,
-    `Q:${mA.headers.Q || '1/4=120'}`,
-    `K:${mA.headers.K || 'C'}`,
-    ...(mA.headers.globalDirectives || []),
-  ].filter(Boolean);
-
-  const voiceIds = [...new Set([...mA.voices.map((v) => String(v.id)), ...mB.voices.map((v) => String(v.id))])];
-  const segments = mA.segments.length ? mA.segments : [{ seg: 1, name: 'Synthesized Movement', startBar: 1, endBar: Math.max(mA.totalBars, mB.totalBars) }];
-
-  for (const seg of segments) {
-    lines.push(`% SEGMENT ${seg.seg}: ${seg.name}`);
-    for (const vid of voiceIds) {
-      const pick = voiceAssignments[vid] === 'B' ? 'B' : 'A';
-      const chosen = (pick === 'B' ? mapB.get(vid) : mapA.get(vid)) || mapA.get(vid) || mapB.get(vid);
-      if (!chosen) continue;
-
-      if (seg.seg === segments[0].seg) {
-        lines.push(`[V:${chosen.id} name="${chosen.name}" clef=${chosen.clef}]`);
-        if (chosen.midiProgram !== null) lines.push(`%%MIDI program ${chosen.midiProgram}`);
-        if (chosen.isPerc) lines.push('%%MIDI channel 10');
-      } else {
-        lines.push(`[V:${chosen.id}]`);
-      }
-
-      const bStart = seg.startBar || 1;
-      const bEnd = seg.endBar || chosen.bars.length;
-      for (let bn = bStart; bn <= bEnd; bn++) {
-        const bar = chosen.bars[bn - 1];
-        if (!bar) continue;
-        for (const d of bar.directives) {
-          if (!/^%%MIDI\s+(?:program|channel)\b/i.test(d)) lines.push(d);
-        }
-        lines.push(`${bar.rawAbc} ${bar.barToken || '|'}`);
-      }
-    }
+  const out = [];
+  for (const part of a) {
+    if (!part.id || !fromB(part.id)) { out.push(part); continue; }
+    if (left.has(part.key)) { out.push(left.get(part.key)); left.delete(part.key); }
   }
+  // What only B has goes to the end of its own segment
+  for (const part of left.values()) {
+    const at = out.findLastIndex((p) => p.seg === part.seg);
+    out.splice(at < 0 ? out.length : at + 1, 0, part);
+  }
+  const joined = out.flatMap((p) => p.lines).join('\n') + '\n';
 
-  return lines.join('\n') + '\n';
+  const bars = (text) => new Map(parseScoreModel(text).voices.map((v) => [String(v.id), v.bars.map((x) => x.rawAbc).join('|')]));
+  const [wasA, wasB, now] = [bars(abcA), bars(abcB), bars(joined)];
+  for (const id of new Set([...wasA.keys(), ...wasB.keys()])) {
+    if (now.get(id) !== (fromB(id) ? wasB : wasA).get(id)) throw new Error(`Voice "${id}" would not come out whole, so nothing was joined and both forks are kept`);
+  }
+  return joined;
 }
 
 /**
