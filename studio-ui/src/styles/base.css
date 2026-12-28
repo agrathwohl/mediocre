@@ -17,6 +17,7 @@ a { color: inherit; } canvas, svg, img { display: block; max-width: 100%; }
 
 /* Buttons. .main is the one next step; a component shows at most one. */
 .b { min-height: var(--tap); min-width: var(--tap); padding: 0 14px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; font: 500 15px/1.2 var(--sans); color: var(--ink); background: var(--raised); border: 1px solid var(--line); border-radius: var(--round); cursor: pointer; text-align: center; text-decoration: none; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+.b.idea { border-radius: 22px; border-color: var(--line-strong); } .b.idea:hover { border-color: var(--you); }
 .b:hover { border-color: var(--line-strong); } .b:active { translate: 0 1px; }
 .b[aria-pressed=true], .b[aria-checked=true] { background: var(--ink); color: var(--ground); border-color: var(--ink); }
 .b.main { background: var(--you); border-color: var(--you); color: var(--on-you); font-weight: 650; }

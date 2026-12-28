@@ -35,7 +35,8 @@ export function commandOf(b, { abc2midi, out }, port) {
   const count = (k, most) => { const n = Number(b[k]); if (!Number.isInteger(n) || n < 1 || n > most) throw refuse(400, 'BAD_FORM', `This must be a whole number from 1 to ${most}: ${k}`); return String(n); };
   if (!PROVIDERS.includes(b.provider)) throw refuse(400, 'BAD_FORM', 'Choose who composes: Claude Code or agy');
   if (!word('classical') || !word('modern')) throw refuse(400, 'BAD_FORM', 'Say where the form and the sound come from');
-  const args = [b.provider, '--abc2midi', abc2midi, 'generate', '-o', out];
+  if (word('model') && !/^[\w.:/[\]-]{1,120}$/.test(word('model'))) throw refuse(400, 'BAD_FORM', 'This is not the name of a model');
+  const args = [b.provider, ...(word('model') ? ['--model', word('model')] : []), '--abc2midi', abc2midi, 'generate', '-o', out];
   for (const [k, flag] of Object.entries(TEXT)) if (word(k)) args.push(flag, word(k));
   if (b.solo === true) args.push('--solo');
   args.push('--movements', count('movements', 12), '--sequential', '--max-iterations', count('passes', 20), '--interactive', '--web', '--web-port', String(port), '--sc3');

@@ -4,8 +4,10 @@ import { planned, titleOf } from './progress.js';
 import { readCut, readNotes } from './partial.js';
 import { readBar } from './abc-notes.js';
 import { hue } from './studio.js';
-export const partName = (t) => (t || '').replace(/\s*\(bars?[^)]*\)/i, '').trim(); export const shortName = (t) => partName(t).split(/\s*[—–:]\s+/)[0];
-export const firstLine = (t, n = 150) => { const s = (t || '').replace(/\*\*|__|^#+\s*/gm, '').trim(), l = s.match(/[^]*?[.!?](?=\s|$)\s*|[^]+$/g) || [s]; let m = l[0]; for (const x of l.slice(1)) { if ((m + x).length > n) break; m += x; } m = m.trim(); return m.length > n ? `${m.slice(0, n).replace(/\s+\S*$/, '')} …` : m; };
+export const partName = (t) => (t || '').replace(/\s*\(bars?[^)]*\)/i, '').trim(); export const shortName = (t) => { const [a, ...b] = partName(t).split(/\s*[—–:]\s+/); return a.length < 5 && b.length ? `${a} ${b[0]}` : a; };
+// What is said about a movement, without its own title in front
+export const aboutText = (t) => { const s = (t || '').replace(/^\s*(['"“‘])[^"”]{2,70}?['"”’](?=[\s,:.—–-])[\s,:.—–-]*(?:is )?/, ''); return s && s[0].toUpperCase() + s.slice(1); };
+export const firstLine = (t, n = 150) => { const s = (t || '').replace(/\*\*|__|^#+\s*/gm, '').trim(), l = s.match(/[^]*?[.!?](?=\s|$)\s*|[^]+$/g) || [s]; let m = l[0]; for (const x of l.slice(1)) { if ((m + x).length > n && m.length > 40) break; m += x; } m = m.trim(); return m.length > n ? `${m.slice(0, n).replace(/\s+\S*$/, '')} …` : m; };
 
 export function pieceOf(s, live) {
   const call = live?.now, t = call?.task || {}, cut = ['movements', 'plan'].includes(t.kind) && call.write ? readCut(call.write) : null, half = cut?.final || cut, list = versions(s), moves = planned(s).length ? planned(s) : (t.kind === 'movements' && half?.movements || []).filter((m) => m?.character);

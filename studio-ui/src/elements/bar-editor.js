@@ -1,3 +1,4 @@
+import { deal } from '../lib/ideas.js';
 import { El, html, I, many, define } from '../lib/element.js';
 // Changes only what you marked. You hear the change against what you had before anything is kept, and every kept change is one step back.
 const LOUD = ['ppp', 'pp', 'p', 'mp', 'mf', 'f', 'ff', 'fff'];
@@ -15,7 +16,7 @@ define('ms-bar-editor', class extends El {
       : html`<p class="small soft">You hear it first. Nothing is kept until you say so.</p>`}
       ${s.trouble ? html`<p role="alert"><span class="tag bad">Not saved</span> ${s.trouble}. Nothing in the file has changed.</p>` : ''}
       ${s.edits.length ? html`<div class="kept"><p class="small soft">Kept changes</p><ol>${s.edits.map((e, i) => html`<li><span>${e.label}: ${[...new Set(e.places.map((p) => s.run.voices[p[0]].id))].join(', ')}, bar ${short(e.places.map((p) => p[1]))}</span>${i === s.edits.length - 1 ? html`<button class="b bare" data-do="back" data-key="e-undo">${I.undo} Undo</button>` : ''}</li>`)}</ol></div>` : ''}
-      <div class="ask"><label for="ask-${this.id}">Or tell the composer what you want here</label><div class="row"><textarea class="grow" id="ask-${this.id}" rows="1" placeholder="More broken, and leave a hole before the drop">${this.typed || ''}</textarea><button class="b" data-do="ask" data-key="e-ask">${s.wishTo ? 'Send' : 'Pin this note'}</button></div>
+      <div class="ask"><label for="ask-${this.id}">Or tell the composer what you want here</label><div class="row chips">${this.ideas().map((d, i) => html`<button class="b idea" data-do="idea" data-i="${i}" data-key="e-i${i}">${d.short}</button>`)}<button class="b bare" data-do="others" data-key="e-others">Other ideas</button></div><div class="row"><textarea class="grow" id="ask-${this.id}" rows="1" placeholder="More broken, and leave a hole before the drop">${this.typed || ''}</textarea><button class="b" data-do="ask" data-key="e-ask">${s.wishTo ? 'Send' : 'Pin this note'}</button></div>
       ${(s.asks || []).length ? html`<ul class="small">${s.asks.map((a, i) => html`<li>${a.sent ? html`<span class="tag ok">In the next pass</span> ` : ''}<button class="b bare" data-do="visit" data-i="${i}" data-key="e-v${i}">${I.play} ${a.where}</button> ${a.text}</li>`)}</ul>` : ''}</div></div>`;
   }
   move(b) { this.studio.transpose(+b.dataset.by); this.try(); } loud(b) { this.studio.loudness(b.dataset.l); this.try(); } hush() { this.studio.silence(); this.try(); }
@@ -23,6 +24,9 @@ define('ms-bar-editor', class extends El {
   was() { this.hear('now'); } will() { this.hear('draft'); } hear(v) { const s = this.studio; s.use(v); if (!s.playing) s.playSelection(); }
   keep() { this.studio.keep(); } drop() { this.studio.dropDraft(); } back() { this.studio.undo(); }
   // With a run that works here, your words go to the composer at once. Without one they wait for the next question
+  ideas() { return deal('review', this.studio.run.voices.map((v) => ({ ...v, clef: v.drum ? 'perc' : v.clef })), this.turned || 0, 2).slice(0, 3); }
+  others() { this.turned = (this.turned || 0) + 1; this.draw(); }
+  idea(b) { const t = this.$('textarea'); t.value = this.ideas()[+b.dataset.i].long; t.focus(); }
   async ask() { const t = this.$('textarea'), s = this.studio; if (!t.value.trim()) return t.focus(); if (s.wishTo) { const words = t.value.trim(), where = s.words(), sel = { ...s.sel }; try { await s.wishTo(where, words); } catch (e) { s.trouble = e.message; return this.draw(); } s.trouble = null; (s.asks ??= []).push({ where, sel, text: words, sent: true }); this.typed = ''; this.$('textarea').value = ''; return s.say('asks'); } (s.asks ??= []).push({ where: s.words(), sel: { ...s.sel }, text: t.value.trim() }); this.typed = ''; t.value = ''; s.say('asks'); }
   visit(b) { const s = this.studio, { sel } = s.asks[+b.dataset.i]; s.select(sel.from, sel.to, sel.voices); s.playSelection(); }
   draw() { const t = this.$('textarea'); if (t) this.typed = t.value; super.draw(); }

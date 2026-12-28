@@ -153,7 +153,7 @@ export function startConsoleServer(options = {}) {
   const watchDir = options.watchDir || null;
   const pollMs = Math.max(250, Number(options.pollMs || 500));
   const gateBridge = options.gateBridge || sharedGateBridge;
-  const runHere = options.runHere === true;   // the run is in this same process (--web), so it works for as long as this server answers
+  let runHere = options.runHere === true;   // the run is in this same process (--web), so it works until close() is called
 
   const clients = new Set();
   const sendSse = (res, eventName, payload) => {
@@ -780,6 +780,13 @@ export function startConsoleServer(options = {}) {
         server,
         url: `http://${host}:${boundPort}`,
         close: async () => {
+          if (runHere) {   // the piece has ended, but someone may still be looking at it: stay until they close the page
+            runHere = false;
+            for (const c of clients) c.lastSig = '';   // tell them now
+            const stay = options.stayMs ?? 8000;   // long enough to load the page again
+            if (clients.size) console.log(`\n✦ The Studio stays open at http://${host}:${boundPort} until you close its page, or press Ctrl+C here\n`);
+            for (let seen = clients.size ? Date.now() : 0; Date.now() - seen < stay; await new Promise((r) => setTimeout(r, 200))) if (clients.size) seen = Date.now();
+          }
           await cleanup();
           await new Promise((r) => server.close(() => r()));
         },

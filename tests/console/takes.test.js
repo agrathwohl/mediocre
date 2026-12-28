@@ -110,4 +110,19 @@ describe('Studio: recordings', () => {
       expect((await fetch(`${at}?patch=../../etc/passwd`)).status).toBe(404);
     } finally { await srv.close?.(); srv.server.close(); }
   });
+
+  test('the Studio of a run that ended stays for as long as a page is open', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stay-')), srv = await startConsoleServer({ rootDir: root, port: 0, runHere: true, stayMs: 300 });
+    const page = new AbortController(), res = await fetch(`${srv.url}/api/events`, { signal: page.signal }), words = res.body.getReader();
+    await words.read();
+    let gone = false;
+    const end = srv.close().then(() => { gone = true; });
+    await new Promise((r) => setTimeout(r, 900));
+    expect(gone).toBe(false);
+    expect((await (await fetch(`${srv.url}/api/state`)).json()).wishes).toBeNull();   // the run is over, so no more wishes
+    page.abort();
+    await words.read().catch(() => {});
+    await end;
+    expect(gone).toBe(true);
+  });
 });

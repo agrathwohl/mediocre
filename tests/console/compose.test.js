@@ -15,6 +15,8 @@ describe('Studio: a new piece', () => {
     const more = commandOf({ ...form, instructions: 'say "no"; rm $HOME', solo: true, record: true, sing: true }, base, 4000);
     expect(more[more.indexOf('--instructions') + 1]).toBe('say "no"; rm $HOME');   // one argument, no shell reads it
     expect(more).toEqual(expect.arrayContaining(['--solo', '--sc3-render', '--sc3-elevenlabs', 'auto']));
+    expect(commandOf({ ...form, model: 'claude-x-1' }, base, 4000).slice(0, 4)).toEqual(['--claude-code', '--model', 'claude-x-1', '--abc2midi']);
+    expect(() => commandOf({ ...form, model: '--help me' }, base, 4000)).toThrow('not the name of a model');
   });
 
   test.each([[{ provider: '--api-key' }], [{ provider: undefined }], [{ classical: ' ' }], [{ modern: '' }], [{ movements: 0 }], [{ movements: 1.5 }], [{ passes: 99 }], [{ style: ['a'] }]])('refuses %j', (wrong) => {
