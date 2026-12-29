@@ -9,12 +9,12 @@
  *
  * What a page needs to join late (synths, buffers, groups, effects) is kept, and sent first to every page that opens.
  */
-import dgram from 'dgram';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { createHash } from 'crypto';
 import { spawn } from 'child_process';
+import { Worker } from 'worker_threads';
 import { DEFAULT_STUDIO_MANIFEST } from '../sc3/voice-mapper.js';
 import { buildSc3DataFromAbcViaFork, writeSc3DataFiles } from '../sc3/midi-to-sc3-data.js';
 import { encodeOscPacket } from './sc3-audition-session.js';
@@ -24,6 +24,13 @@ import { readLevels, readWav } from './takes.js';
 
 const NTP = 2208988800;
 const clock = () => (performance.timeOrigin + performance.now()) / 1000;   // every command gets a time of its own, so that commands sent together keep their order
+// The line to sclang has a thread of its own, so that a busy Studio loses no command and the time of each one is right
+const LINE = `const { parentPort: up } = require('worker_threads'), s = require('dgram').createSocket('udp4');
+s.on('error', (e) => up.postMessage({ error: e.message }));
+s.on('message', (b, from) => up.postMessage({ b, port: from.port, at: (performance.timeOrigin + performance.now()) / 1000 }));
+s.bind(0, '127.0.0.1', () => { try { s.setRecvBufferSize(8388608); } catch {} up.postMessage({ open: s.address().port }); });
+up.on('message', ({ b, port }) => s.send(b, port, '127.0.0.1'));`;
+const ROOM = 48;   // answers that sclang gets before it must say that it has read them. Without this a big patch overflows sclang's own line
 const LATENCY = 0.04;   // seconds that a patch puts before every note (s.makeBundle(0.04, ...))
 const SEED = 42;
 const hash = (text) => createHash('sha256').update(text).digest('hex').slice(0, 20);
@@ -71,6 +78,7 @@ const frame = (kind, time, bytes) => { const h = Buffer.alloc(16); h.writeUInt32
 const runner = ({ scd, port, outs, name }) => `(
 var addr = NetAddr("127.0.0.1", ${port}), heard = Main.elapsedTime;
 // when the Studio is gone, this must not stay behind
+OSCdef(\\pgGot, { addr.sendMsg('/page/got') }, '/patch/got');
 OSCdef(\\pgAlive, { heard = Main.elapsedTime }, '/patch/alive');
 SystemClock.sched(5, { if(Main.elapsedTime - heard > 30) { 0.exit }; 5 });
 Server.default = Server.remote(\\${name}, addr);
@@ -89,6 +97,8 @@ Routine({
 	tries = 0;
 	while { (try { ~patch[\\graphArmed] == true } { false }).not and: { tries < 1200 } } { 0.05.wait; tries = tries + 1 };
 	Server.default.sync;
+	// a voice whose player broke (a new sound that left early) would stop the patch's own stop halfway
+	~studioClear = { (~patch[\\voiceRoutines] ? []).do { |r| try { r.stop } }; ~patch[\\voiceRoutines] = List.new };
 	OSCdef(\\pgPlay, { |m|
 		var id = m[1], from = m[2].asFloat, to = m[3].asFloat, back = m[5].asFloat, held = m[6..].clump(4), again;
 		addr.sendMsg('/page/halt', id);
@@ -96,14 +106,15 @@ Routine({
 		again = {
 			if(~studioTurn == id) {
 				addr.sendBundle(${LATENCY}, ['/page/play', id, from]);
-				~patch[\\play].value(from, to);
+				~studioClear.value; ~patch[\\play].value(from, to);
 				held.do { |h| SystemClock.sched(0, { ~patch[\\triggerEvent].value(h[0].asInteger, [from, h[1].asFloat, h[2].asFloat, h[3].asFloat, 0, 0, 1]); nil }) };   // notes that already sound where the music starts
 				held = []; if(m[4] > 0) { var len = to - from; from = back; len } { nil };   // a loop: the clock calls this again at the end
 			} { nil };
 		};
 		SystemClock.sched(0.2, again);   // the page first empties what was planned
 	}, '/patch/play');
-	OSCdef(\\pgStop, { |m| ~studioTurn = nil; addr.sendMsg('/page/halt', m[1]); ~patch[\\stop].value }, '/patch/stop');
+	OSCdef(\\pgStop, { |m| ~studioTurn = nil; addr.sendMsg('/page/halt', m[1]); ~studioClear.value; ~patch[\\stop].value }, '/patch/stop');
+	OSCdef(\\pgTrim, { |m| ~patch[\\setVoiceParam].value(m[1].asInteger, \\trim, m[2].asFloat) }, '/patch/trim');
 	OSCdef(\\pgLoad, { |m| ~patch[\\reloadEvents].value(m[1].asString, m[2].asString, m[3].asString); addr.sendMsg('/page/loaded', m[4]) }, '/patch/reload');
 	OSCdef(\\pgNote, { |m| ~patch[\\ctrl][\\dynGain].set(1.0); if((~patch[\\elOwnedVoices] ? [])[m[1].asInteger] != true) { ~patch[\\triggerEvent].value(m[1].asInteger, [0, 0.35, m[2].asFloat, m[3].asFloat, 0, 0, 1]) } }, '/patch/note');
 	// a new sound's code can leave early (^nil), which ends whatever it runs in, so the clock calls each note apart
@@ -121,7 +132,7 @@ Routine({
 		SystemClock.sched(at + 0.02, { addr.sendMsg('/page/scanned', m[2]); nil });
 	}, '/patch/scan');
 	// where the page finds each voice's level and the knobs of each new sound and effect
-	[\\vTrim, \\vMacroA, \\vMacroB].do { |k| (~patch[\\ctrl][k] ? []).do { |b, i| addr.sendMsg('/page/bus', k.asString ++ ":" ++ i, b.index) } };
+	[\\vTrim, \\vCcVol, \\vMacroA, \\vMacroB].do { |k| (~patch[\\ctrl][k] ? []).do { |b, i| addr.sendMsg('/page/bus', k.asString ++ ":" ++ i, b.index) } };
 	(~patch[\\ctrl][\\fxCustom] ? ()).keysValuesDo { |id, x| x.keysValuesDo { |k, b| addr.sendMsg('/page/bus', id.asString ++ ":" ++ k, b.index) } };
 	addr.sendMsg('/page/ready');
 }).play(AppClock);
@@ -145,10 +156,17 @@ class PageSound {
   }
 
   async start() {
-    this.udp = dgram.createSocket('udp4');
-    this.udp.on('message', (b, from) => { this.lang = from; try { this.take(b); } catch (e) { this.log.push(`studio: ${e.message}`); } });
-    await new Promise((ok, no) => { this.udp.once('error', no); this.udp.bind(0, '127.0.0.1', ok); });
-    this.udp.setRecvBufferSize(8 * 1024 * 1024);
+    this.queue = []; this.out = 0;
+    this.udp = new Worker(LINE, { eval: true }); this.udp.unref();
+    const port = await new Promise((ok, no) => {
+      this.udp.once('error', no);
+      this.udp.on('message', (m) => {
+        if (m.open) return ok(m.open);
+        if (m.error) return no(new Error(m.error));
+        this.lang = m.port;
+        try { this.take(Buffer.from(m.b.buffer, m.b.byteOffset, m.b.byteLength), m.at); } catch (e) { this.log.push(`studio: ${e.message}`); }
+      });
+    });
     this.alive = setInterval(() => this.lang && this.send('/patch/alive'), 5000); this.alive.unref();
     this.quit = () => this.proc?.kill('SIGKILL'); process.once('exit', this.quit);
     const name = `studio${process.pid}`;
@@ -156,7 +174,7 @@ class PageSound {
     fs.mkdirSync(path.join(this.home, 'config', 'SuperCollider'), { recursive: true });
     const conf = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'SuperCollider', 'sclang_conf.yaml');
     if (fs.existsSync(conf)) fs.copyFileSync(conf, path.join(this.home, 'config', 'SuperCollider', 'sclang_conf.yaml'));
-    fs.writeFileSync(file, runner({ scd: this.scd, port: this.udp.address().port, outs: this.outs, name }));
+    fs.writeFileSync(file, runner({ scd: this.scd, port, outs: this.outs, name }));
     this.proc = spawn('sclang', [file], { env: this.env, stdio: ['pipe', 'pipe', 'pipe'] });
     const hear = (d) => { for (const l of String(d).split('\n')) if (l.trim()) this.log.push(l.trim()); if (this.log.length > 400) this.log.splice(0, 200); };
     this.proc.stdout.on('data', hear); this.proc.stderr.on('data', hear); this.proc.stdin.on('error', () => {});
@@ -172,13 +190,18 @@ class PageSound {
   }
 
   // sclang asks, and this answers what a server would. Everything that makes sound goes to the pages.
-  answer(address, ...args) { const b = encodeOscPacket(address, args); this.udp.send(b, this.lang.port, this.lang.address); }
-  take(packet) {
-    const now = this.last = Math.max(clock(), this.last + 1e-6), time = isBundle(packet) ? timeOf(packet) : 0, on = [];
+  reply(b) { this.queue.push(b); this.pump(); }
+  pump() {
+    while (this.queue.length && this.out < ROOM) { this.udp.postMessage({ b: this.queue.shift(), port: this.lang }); if (++this.out === ROOM) this.udp.postMessage({ b: encodeOscPacket('/patch/got', []), port: this.lang }); }
+  }
+  answer(address, ...args) { this.reply(encodeOscPacket(address, args)); }
+  take(packet, at = clock()) {
+    const now = this.last = Math.max(at, this.last + 1e-6), time = isBundle(packet) ? timeOf(packet) : 0, on = [];
     for (let msg of messagesIn(packet)) {
       msg = named(msg);
       const [a, ...v] = readOsc(msg);
-      if (a === '/status') { this.udp.send(status(), this.lang.port, this.lang.address); continue; }
+      if (a === '/status') { this.reply(status()); continue; }
+      if (a === '/page/got') { this.out = 0; this.pump(); continue; }
       if (a === '/notify') { this.answer('/done', '/notify', 0, 1); continue; }
       if (a === '/sync') { this.answer('/synced', v[0]); continue; }
       if (a === '/version' || a === '/dumpOSC' || a === '/quit' || a === '/error' || a === '/clearSched' && !this.ready) continue;
@@ -207,7 +230,7 @@ class PageSound {
     const when = time || now;   // a command without a time is done on arrival, as a server does
     for (const m of on) for (const p of this.pages) p.write(frame(1, this.ready ? when : 0, m));
   }
-  info(n) { const s = this.samples.get(n); if (s) { const b = encodeOscPacket('/b_info', [n, s.frames, s.channels, s.rate + 0.0001]); this.udp.send(b, this.lang.port, this.lang.address); } }
+  info(n) { const s = this.samples.get(n); if (s) { const b = encodeOscPacket('/b_info', [n, s.frames, s.channels, s.rate + 0.0001]); this.reply(b); } }
   keep(msg) { this.kept.push(Buffer.from(msg)); }
   tell(what, to = this.pages) { const b = frame(2, 0, Buffer.from(JSON.stringify(what))); for (const p of to) p.write(b); }
 
@@ -224,7 +247,7 @@ class PageSound {
     res.on('close', () => { clearInterval(beat); this.pages.delete(res); if (!this.pages.size && !this.over) { this.halt(); this.left?.(); } });
   }
 
-  send(address, args = []) { const b = encodeOscPacket(address, args); this.udp.send(b, this.lang.port, this.lang.address); }
+  send(address, args = []) { this.reply(encodeOscPacket(address, args)); }
 
   /** Gives the patch the notes of this score. The same text is compiled only once. */
   async notes(abcText) {
@@ -245,6 +268,7 @@ class PageSound {
     if (files) await this.ask('/patch/reload', files);
     const rows = files ? fs.readFileSync(files[0], 'utf-8').trim().split('\n').map((l) => l.split('\t').map(Number)) : [];
     this.events = rows.map(([vi, t, dur, k, v]) => ({ vi, k, v, t, end: t + dur, key: `${vi}\t${k}\t${v >= 0.7 ? 0.8 : 0.5}\t` }));
+    this.events.sort((a, b) => a.t - b.t);
     const fresh = [...new Set(this.events.map((e) => e.key))].filter((k) => !this.uses.has(k));
     if (fresh.length) {   // a drum takes one of several samples each time, so ask often enough to see them all
       const list = path.join(this.home, 'scan.tsv'); this.keys = fresh; for (const k of fresh) this.uses.set(k, new Set());
@@ -257,6 +281,14 @@ class PageSound {
   playFrom(from, to, loop, back = from) {
     const id = ++this.turn, held = (this.events || []).filter((e) => e.t < from - 0.01 && e.end > from + 0.12 && !this.drums.has(e.vi)).flatMap((e) => [e.vi, Math.min(e.end, to) - from + 0.0001, e.k + 0.0001, e.v]);
     this.send('/patch/play', [id, from + 0.00001, to + 0.00001, loop ? 1 : 0, back + 0.00001, ...held]); return id;
+  }
+  // Levels that were kept in the file while the patch runs
+  retrim(trims) { trims.forEach((t, i) => { if (t !== this.trims[i]) this.send('/patch/trim', [i, t]); }); this.trims = trims; }
+  // Samples that the piece takes and this computer does not have: how many, and the voices they leave without a sound
+  get gone() {
+    const no = new Set([...this.samples].filter(([, s]) => !s.size).map(([n]) => n)), voices = new Set(), all = new Set();
+    for (const [key, list] of this.uses) for (const n of list) if (no.has(n)) { all.add(n); voices.add(Number(key.split('\t')[0])); }
+    return { samples: all.size, voices: [...voices].sort((a, b) => a - b), file: all.size ? this.samples.get([...all][0]).file : null };
   }
   halt() { const id = ++this.turn; this.send('/patch/stop', [id]); return id; }
   ask(address, args) {
@@ -275,7 +307,7 @@ class PageSound {
     clearInterval(this.alive); process.off('exit', this.quit);
     if (this.over) return; this.over = true;
     for (const r of this.pages) r.end();
-    this.proc?.kill('SIGTERM'); this.udp?.close();
+    this.proc?.kill('SIGTERM'); this.udp?.terminate();
   }
 }
 
@@ -286,7 +318,7 @@ const status = () => Buffer.concat([Buffer.from('/status.reply\0\0\0,iiiiiffdd\0
 
 /** The one patch that plays in the pages. Another patch takes its place. */
 export class PageSounds {
-  constructor() { this.root = null; this.line = Promise.resolve(); }
+  constructor() { this.all = new Set(); this.root = null; this.line = Promise.resolve(); }
   dir(name) { this.root ??= fs.mkdtempSync(path.join(os.tmpdir(), 'mediocre-sound-')); const d = path.join(this.root, name); fs.mkdirSync(d, { recursive: true }); return d; }
 
   /** The patch that a score plays through: its own, or the newest one of the same movement (a version from the review has none of its own). */
@@ -332,22 +364,22 @@ export class PageSounds {
       if (e.code !== 'OTHER_VOICES') throw e;   // the score has other voices than the patch, so the patch cannot play it
       made = true; s = await this.open(await this.make(file, text)); await s.notes(null);
     }
-    return { id: s.id, patch: made ? null : path.basename(scd), made };
+    return { id: s.id, patch: made ? null : path.basename(scd), made, gone: s.gone };
   }
   get(id) { if (!this.now || this.now.over || this.now.id !== id) throw refuse(409, 'OTHER_PATCH', 'Another patch is open now. Press Play again'); return this.now; }
 
   /** Starts a patch, or gives the one that already runs. */
   async open(scd) {
-    const print = hash(fs.readFileSync(scd, 'utf-8'));
-    if (this.now && !this.now.over && this.now.scd === scd && this.now.print === print) return this.starting;
-    await this.close();
-    const s = this.now = new PageSound(this.dir(`run-${Date.now()}`), scd, { manifest: process.env.SC3_SAMPLE_MANIFEST || DEFAULT_STUDIO_MANIFEST, print });
+    const src = fs.readFileSync(scd, 'utf-8'), print = hash(src.replace(/~patch\[\\voiceTrims\]\s*=.*/, '')), old = this.now;
+    if (old && !old.over && old.scd === scd && old.print === print) { old.retrim(readLevels(src)?.trims || []); return old; }
+    const s = new PageSound(this.dir(`run-${Date.now()}`), scd, { manifest: process.env.SC3_SAMPLE_MANIFEST || DEFAULT_STUDIO_MANIFEST, print });
     s.left = () => { clearTimeout(this.idle); this.idle = setTimeout(() => { if (this.now === s && !s.pages.size) this.close(); }, 60_000); this.idle.unref(); };   // nobody listens any more
-    s.left();
-    this.starting = s.start();
-    this.starting.catch(() => { if (this.now === s) this.now = null; s.stop(); });
-    return this.starting;
+    this.all.add(s);
+    try { await s.start(); } catch (e) { this.all.delete(s); await s.stop(); throw e; }
+    this.now = s; s.left();
+    if (old) setTimeout(() => this.close(old), 1500).unref();   // what plays goes on until the page has changed over
+    return s;
   }
-  async close() { const s = this.now; this.now = null; await s?.stop(); }
-  async end() { clearTimeout(this.idle); await this.close(); if (this.root) fs.rmSync(this.root, { recursive: true, force: true }); this.root = null; }
+  async close(s = this.now) { if (!s) return; if (this.now === s) this.now = null; this.all.delete(s); await s.stop(); }
+  async end() { clearTimeout(this.idle); await Promise.all([...this.all].map((s) => this.close(s))); if (this.root) fs.rmSync(this.root, { recursive: true, force: true }); this.root = null; }
 }

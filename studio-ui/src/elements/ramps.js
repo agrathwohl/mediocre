@@ -36,7 +36,7 @@ define('ms-ramps', class extends El {
   put(q, to) { const same = to.a === q.a && to.b === q.b; same ? this.edits.delete(q) : this.edits.set(q, { ...q, ...to }); if (same) delete q.now; else q.now = this.edits.get(q); this.trouble = null; this.rows(); this.one(); this.studio.say('moves'); }
   async send(list) {   // list: [ramp, new ends]. Both files change together or not at all.
     const s = this.studio, ok = await s.save('POST /api/sc3/ramps', { manifest: s.run.manifest, changes: list.map(([q, to]) => ({ index: q.index ?? s.run.ramps.indexOf(q), was: { startVal: q.a, endVal: q.b }, startVal: to.a, endVal: to.b })) });
-    this.trouble = ok ? null : s.trouble; return ok;
+    this.trouble = ok ? null : s.trouble; if (ok) { const p = s.patch ?? s.player; s.playing ? p.swap?.() : p.warm?.(); } return ok;   // the patch in the file is new now
   }
   async keep() {
     if (this.studio.saving) return; const list = [...this.edits].map(([q, v]) => [q, { a: v.a, b: v.b }]), before = list.map(([q]) => [q, { a: q.a, b: q.b }]);

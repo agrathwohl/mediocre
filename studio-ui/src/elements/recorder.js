@@ -9,7 +9,7 @@ define('ms-recorder', class extends El {
   view() { return html`<div class="pad stack"><div><h3 class="title">Record</h3><p class="small soft">SuperCollider plays the patch on this computer and writes 24-bit files. It takes as long as the music.</p></div><div class="go stack"></div></div><div class="takes"></div>`; }
   draw() { super.draw(); this.buttons(); this.list(); }
   // From the page: what the server knows about this patch
-  stock({ takes, lacks }) { const had = this.takes.map((t) => t.id); this.takes = takes; this.lacks = lacks; this.buttons(); const s = this.studio, fresh = takes.find((t) => t.file && !had.includes(t.id)), now = takes.find((t) => t.id === s.tape?.id); if (fresh && (this.waited === fresh.id || !now)) this.pick(fresh); else if (now && now.lead !== s.tape.lead) s.setTape(now); else { if (now) s.tape = now; this.list(); } }
+  stock({ takes, lacks }) { const had = this.takes.map((t) => t.id); this.takes = takes; this.lacks = lacks; this.buttons(); const s = this.studio, fresh = takes.find((t) => t.file && !had.includes(t.id)), now = takes.find((t) => t.id === s.tape?.id); if (fresh && this.waited === fresh.id) this.pick(fresh); else if (now && now.lead !== s.tape.lead) s.setTape(now); else { if (now) s.tape = now; this.list(); } }
   feed(jobs) { const j = jobs.findLast((x) => x.kind === 'take'); if (j?.status === 'running') this.waited = j.about.take; this.job = j?.status === 'running' ? j : null; this.buttons(); }
   buttons() {
     const s = this.studio, { from, to } = s.sel, part = to - from + 1 < s.nBars, at = this.$('.go'); if (!at) return; if (this.job) return this.busy(true);
@@ -26,7 +26,7 @@ define('ms-recorder', class extends El {
   }
   list() {
     const s = this.studio, at = this.$('.takes'), now = s.tape; if (!at) return;
-    show(at, !this.takes.length ? html`<div class="pad"><p class="soft">No recordings of this patch yet.</p></div>` : html`<ul>${this.takes.map((t) => { const on = now?.id === t.id, bad = { failed: 'Failed', broken: 'Broken off', stopped: 'Stopped early', working: 'Recording' }[t.state]; return html`<li class="${on ? 'on' : ''}"><button class="t" data-do="choose" data-id="${t.id}" data-key="rc-${t.id}" aria-pressed="${String(on)}" ${t.file ? '' : 'disabled'}>
+    show(at, html`<ul><li class="${now ? '' : 'on'}"><button class="t" data-do="now" data-key="rc-now" aria-pressed="${String(!now)}"><span class="apart"><b>The patch, live</b><span class="small soft">as it is now</span></span><span class="small soft">SuperCollider plays it in this page. No recording is needed.</span></button></li>${this.takes.map((t) => { const on = now?.id === t.id, bad = { failed: 'Failed', broken: 'Broken off', stopped: 'Stopped early', working: 'Recording' }[t.state]; return html`<li class="${on ? 'on' : ''}"><button class="t" data-do="choose" data-id="${t.id}" data-key="rc-${t.id}" aria-pressed="${String(on)}" ${t.file ? '' : 'disabled'}>
       <span class="apart"><b>${t.bars ? (t.bars[0] === t.bars[1] ? `Bar ${t.bars[0]}` : `Bars ${t.bars[0]} to ${t.bars[1]}`) : 'Whole piece'}</b><span class="small soft">${t.id === 'first' ? 'from the terminal, ' : ''}${day(t.at)}</span></span>
       ${t.shape && t.file ? this.wave(t) : ''}<span class="row small">${bad ? html`<span class="tag ${t.state === 'working' ? '' : 'bad'}">${bad}</span>` : ''}${t.same === false ? html`<span class="tag">Older patch</span>` : ''}${t.lufs != null ? html`<span class="num soft">${t.lufs} LUFS, peak ${t.peak} dB</span>` : ''}</span></button>${on || t.why ? this.notes(t) : ''}</li>`; })}</ul>`);
   }
@@ -38,6 +38,7 @@ define('ms-recorder', class extends El {
     else if (t.missing?.length) say.push(html`These samples are missing: ${t.missing.join(', ')}.`); if (t.breaks) say.push(html`${many(t.breaks, 'possible break')} in the sound. Record it again to be safe.`);
     if (t.same === false) say.push(html`The patch was changed after this recording.`); if (t.unread) say.push(html`Finding bar 1 in this file.`); return say.length ? html`<div class="pad small stack">${say.map((x) => html`<p>${x}</p>`)}</div>` : '';
   }
+  now() { if (this.studio.tape) this.studio.setTape(null); this.tell('take', { take: null }); }
   choose(b) { this.pick(this.takes.find((t) => t.id === b.dataset.id)); }
   pick(t) { const s = this.studio; if (t.bars && s.tape?.id !== t.id) s.select(t.bars[0], t.bars[1], null); s.setTape(t); this.tell('take', { take: t }); }
   async rec(b) { const s = this.studio, { from, to } = s.sel, part = b.dataset.part; this.wrong = null; this.stopping = false; b.disabled = true; if (!await s.save('POST /api/takes/record', { patch: s.run.patch, play: !!this.aloud, ...(part && { start: s.start(from), end: s.end(to), bars: [from, to] }) })) { this.wrong = s.trouble; this.buttons(); } }

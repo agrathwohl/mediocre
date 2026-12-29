@@ -145,7 +145,7 @@ export class Studio extends EventTarget {
   putBack() { this.gains = this.gains.map(() => 1); this.mixed(); }
   async keepLevels(changes = this.turned, undo = false) {
     if (!changes.length || this.saving) return; const got = await this.save('POST /api/sc3/levels', { patch: this.run.patch, changes }); if (!got) return this.say('mix');
-    if (got.trims) this.levels.trims = got.trims; else for (const c of changes) this.levels.trims[c.voice] = c.trim; const kept = (this.keptLevels ??= []); undo ? kept.pop() : kept.push(changes.map((c) => ({ voice: c.voice, was: c.trim, trim: c.was }))); this.live = !!this.tape; this.putBack(); this.say('levels'); if (this.playing) this.player.swap?.();
+    if (got.trims) this.levels.trims = got.trims; else for (const c of changes) this.levels.trims[c.voice] = c.trim; const kept = (this.keptLevels ??= []); undo ? kept.pop() : kept.push(changes.map((c) => ({ voice: c.voice, was: c.trim, trim: c.was }))); this.live = !!this.tape; (this.patch ?? this.player).rebase?.(this.levels.trims); this.putBack(); this.say('levels'); if (this.playing) this.player.swap?.();
   }
   undoLevels() { const last = this.keptLevels?.at(-1); if (last) return this.keepLevels(last, true); }
 

@@ -51,7 +51,16 @@ The parts are joined in steps, with a switch at the top of the page:
 - **Score**: open a score of a run, see and hear it, change bars, and answer when the run waits for you. Each new part comes in by itself while the run writes it; your place, marks and solos stay.
 - **Forks**: two ideas from the same version. Type an idea and the run's composer changes a copy to fit it (one round, with `--claude-code`), or take a copy and change its bars yourself. Swap the two while they play, then join them voice by voice. A fork that you join or let go is copied to `studio_history/` first. The work files are in `studio_forks/`.
 - **Sounds**: see what each sound of the patch does bar by bar, drag a line to change it, make a sound playable in the browser, play it, and build it as VST3 and CLAP. It needs the `.scd` with its `_bespoke_manifest.json`, `_sc3_meta.json` and `_sc3_events.tsv`; the score itself may be missing.
-- **Record and mix**: record the patch with its own `_sc3.sh`, all of it or the marked bars, into a new folder in `studio_takes/`. Then hear the recording: each voice of the multitrack file is a track of its own in Web Audio, so you can solo, mute and set levels while it plays. Keep writes the levels into the `.scd`, after a copy. Take the mix, one file per voice, all channels, or the patch. Recording needs `sclang`, `supernova`, `jack_capture` and a running JACK on the computer where the server runs. A very loud voice is held back by the limiter that the patch has on each voice, so alone it can be a bit quieter than in the mix.
+- **Record and mix**: record the patch with its own `_sc3.sh`, all of it or the marked bars, into a new folder in `studio_takes/`. Until then you hear the patch itself, live, with your levels. Pick a recording to hear that: each voice of the multitrack file is a track of its own in Web Audio, so you can solo, mute and set levels while it plays. Keep writes the levels into the `.scd`, after a copy. Take the mix, one file per voice, all channels, or the patch. Recording needs `sclang`, `supernova`, `jack_capture` and a running JACK on the computer where the server runs. A very loud voice is held back by the limiter that the patch has on each voice, so alone it can be a bit quieter than in the mix.
+
+## Where the sound comes from
+
+Play runs the score's own SuperCollider patch. scsynth, the part of SuperCollider that makes the sound, runs inside the page (package `supersonic-scsynth`, a WebAssembly build). `sclang` runs the patch on the Studio's computer, and `src/console/page-sound.js` passes its commands to the page (`src/lib/scsynth.js`). So you hear the patch's synths, samples, effects and mix. It needs `sclang` and the samples on that computer. It does not need JACK or supernova.
+
+- A bar you changed, a fork or an older version goes through your own abc2midi first (`--abc2midi`), so marks and `%%` commands sound as that program plays them.
+- A version without a patch of its own uses the newest patch of the same movement. A movement with no patch at all gets one in a temporary folder, with standard sounds. No model and no ElevenLabs call is made for that.
+- Samples are read into the page before the music starts: only those the marked bars need, then the rest while it plays.
+- `supersonic-scsynth` has the AGPL-3.0-or-later license. The build copies it, with its license, into `public/scsynth/`, which git ignores.
 
 **Ask me**, at the top, sets how often the run stops and asks. You can change it at any time of the run.
 
@@ -94,5 +103,5 @@ Jobs always use `--claude-code`, and never paid singing unless the call says `pa
 ## Limits
 
 - The score reader (`src/console/abc-service.js`) needs each voice's notes on the lines after `[V:id]`, not on the same line. That is how the composer writes them.
-- Playing in the browser uses sketch sounds, except for a voice or effect with its plugin loaded. The finished sound is the SuperCollider patch.
+- The library page has no server, so nothing plays there. In the Studio, a sound module of SuperCollider that the browser version does not have (known: DFM1) is silent, and the play bar says so.
 - Trills and a few notes next to a tempo change can start slightly off in the browser. On a 96-bar test piece with 11 voices, 1043 of 1056 bars had exactly the notes abc2midi makes.

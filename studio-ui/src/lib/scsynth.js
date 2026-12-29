@@ -8,11 +8,11 @@ export const wake = () => { audio().resume(); return ctx; };
 const text = (b, at = 0) => { let e = at; while (b[e]) e++; return String.fromCharCode(...b.subarray(at, e)); };
 
 class Scsynth extends EventTarget {
-  constructor() { super(); this.level = {}; this.held = {}; this.base = {}; this.loaded = new Map(); this.lost = new Set(); this.moved = () => null; }
+  constructor() { super(); this.level = {}; this.held = {}; this.base = {}; this.loaded = new Map(); this.lost = new Set(); this.busy = new Set(); this.moved = this.movedFlat = () => null; }
   // Starts the patch on the server with these notes, and this scsynth with everything the patch has set up
   async ready(file, abc, quick) { const got = await call('POST /api/sound/ready', { file, abc, quick }); if (got.none) return got; if (got.id !== this.id) { this.id = got.id; this.opened = this.open(got.id); this.opened.catch(() => { if (this.id === got.id) this.id = null; }); } await this.opened; return got; }
   async open(id) {
-    this.reader?.cancel().catch(() => {}); await this.sonic?.shutdown().catch(() => {}); this.sonic = null; Object.assign(this, { level: {}, held: {}, base: {} }); this.loaded.clear(); this.lost.clear();
+    const old = this.reader; this.reader = null; old?.cancel().catch(() => {}); await this.sonic?.shutdown().catch(() => {}); this.sonic = this.out = null; clearTimeout(this.due); Object.assign(this, { halted: 0, due: null, ending: null, level: {}, held: {}, base: {} }); this.loaded.clear(); this.lost.clear(); this.busy.clear();
     const [{ SuperSonic }, r] = await Promise.all([this.lib ??= import(/* @vite-ignore */ `${home()}supersonic.js`), fetch(`/api/sound/stream?id=${id}`)]); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The patch does not answer');
     this.osc = SuperSonic.osc; this.S = SuperSonic; this.reader = r.body.getReader(); const set = new Promise((ok, no) => { this.isSet = ok; this.notSet = no; }); this.read(id, this.reader); await set;
   }
@@ -34,9 +34,12 @@ class Scsynth extends EventTarget {
     if (m.now) { const off = this.sonic ? this.sonic.clock.now() - NTP - m.now : 0; this.off = this.off == null || Math.abs(off - this.off) > .25 ? off : this.off + Math.max(-.002, Math.min(.002, off - this.off)); return; }   // the server's clock against the sound card's
     if (m.hello) { this.patch = m.hello; return this.boot(m.hello); }
     if (m.set) return this.isSet();
-    if (m.halt != null) { const t = ctx.currentTime, g = this.out.gain; g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(0, t + .012); await new Promise((r) => setTimeout(r, 25)); await this.sonic.purge(); return; }   // nothing that was planned may still sound
-    if (m.play != null) { const when = this.at(m.at + LAG); this.out.gain.setValueAtTime(1, Math.max(ctx.currentTime, when - .005)); this.dispatchEvent(Object.assign(new Event('play'), { id: m.play, from: m.from, when })); }
+    if (m.halt != null) { const t = ctx.currentTime, g = this.out.gain; g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(0, t + .012); await new Promise((r) => setTimeout(r, 25)); await this.clear(); this.halted = m.halt; this.dispatchEvent(new Event('halt')); return; }   // nothing that was planned may still sound
+    if (m.play != null) { const when = this.at(m.at + LAG); this.from = { from: m.from, when }; this.out.gain.setValueAtTime(1, Math.max(ctx.currentTime, when - .005)); this.dispatchEvent(Object.assign(new Event('play'), { id: m.play, from: m.from, when })); }
   }
+  // Drops everything that is planned. A sample that is just coming in must land first, or it would be dropped too
+  async clear() { let done; this.clearing = new Promise((r) => { done = r; }); await Promise.race([Promise.allSettled([...this.busy]), new Promise((r) => setTimeout(r, 1000))]); try { await this.sonic?.purge(); } finally { this.clearing = null; done(); } }
+  async into(n, bytes) { while (this.clearing) await this.clearing; const p = this.sonic.loadSample(n, bytes); this.busy.add(p); try { return await p; } finally { this.busy.delete(p); } }
   at(unix) { return ctx.currentTime + unix + this.off + NTP - this.sonic.clock.now(); }   // server time as time of the sound card
   async boot({ outs, size }) {
     audio(); const s = this.sonic = new this.S({ audioContext: ctx, autoConnect: false, mode: 'postMessage', workerBaseURL: `${home()}workers/`, coreBaseURL: `${home()}core/`, maxBufferMemory: 1536 * 2 ** 20, bufferPoolSize: Math.min(1400, Math.ceil(size * 1.4 / 2 ** 20) + 48) * 2 ** 20, bufferGrowIncrement: 128 * 2 ** 20, scsynthOptions: { numOutputBusChannels: outs, numInputBusChannels: 0, maxNodes: 8192, maxWireBufs: 512, numBuffers: 2048, numAudioBusChannels: 1024, numControlBusChannels: 4096, maxGraphDefs: 2048, realTimeMemorySize: 262144 } });
@@ -50,7 +53,7 @@ class Scsynth extends EventTarget {
     if (!this.sonic) return; const out = [];
     for (let b of batch) {
       const a = text(b); if (a.startsWith('/b_')) { const [x, ...v] = this.osc.decode(b); this.sonic.send(x, ...v); continue; }
-      if (a === '/c_set') { const [, ...v] = this.osc.decode(b); for (let i = 0; i < v.length; i += 2) { this.base[v[i]] = v[i + 1]; v[i + 1] = this.real(v[i]); } b = this.osc.encodeMessage(a, v); }
+      if (a === '/c_set') { let [, ...v] = this.osc.decode(b); const line = v.length === 2 && this.flat(v[0], v[1], batch.time); if (line) { out.push(line); continue; } for (let i = 0; i < v.length; i += 2) { this.base[v[i]] = v[i + 1]; v[i + 1] = this.real(v[i]); } b = this.osc.encodeMessage(a, v); }
       else if (a === '/s_new') { const m = this.osc.decode(b), v = m.slice(1), arg = (k) => v.findIndex((x, i) => i >= 4 && i % 2 === 0 && x === k) + 1; if (v[0] === 'mcCtrlRamp') { b = this.ramp(v, arg); if (!b) continue; } else { const need = v.filter((x, i) => i >= 4 && i % 2 && typeof v[i - 1] === 'string' && /buf$/i.test(v[i - 1]) && this.patch.samples.some((s) => s.n === x) && this.loaded.get(x) !== true); if (need.length) { const time = batch.time; this.load(need).then(() => this.send([b], time)); continue; } } }
       out.push(b);
     }
@@ -64,16 +67,20 @@ class Scsynth extends EventTarget {
   ramp(v, arg) {
     const bus = v[arg('bus')]; if (this.held[bus] != null) return null; const a = arg('startVal'), b = arg('endVal'), name = this.names?.[bus], new_ = name && this.moved(name, v[a], v[b]); if (new_) [v[a], v[b]] = new_; const k = this.level[bus] ?? 1; v[a] *= k; v[b] *= k; this.base[bus] = v[b] / (k || 1); return this.osc.encodeMessage('/s_new', v);
   }
+  // The patch sets a line that does not move only once. When you moved it, it becomes a real line
+  flat(bus, value, time) { const name = this.names[bus], to = name && time && this.from && this.held[bus] == null && this.movedFlat(name, value, this.from.from + this.at(time + LAG) - this.from.when); if (!to) return null; const k = this.level[bus] ?? 1; this.base[bus] = to[1]; return this.osc.encodeMessage('/s_new', ['mcCtrlRamp', -1, 0, 0, 'bus', bus, 'startVal', to[0] * k, 'endVal', to[1] * k, 'dur', to[2], 'curve', 0]); }
   get names() { return this.patch.names ??= Object.fromEntries(Object.entries(this.patch.bus).map(([k, n]) => [n, k])); }
   real(bus) { return this.held[bus] ?? (this.base[bus] ?? 1) * (this.level[bus] ?? 1); }
   put(bus) { if (this.sonic) this.sonic.sendOSC(this.osc.encodeMessage('/c_set', [bus, this.real(bus)])); }
   // How loud a voice is against the level in the patch
-  voice(i, level) { const bus = this.patch?.bus[`vTrim:${i}`]; if (bus == null || (this.level[bus] ?? 1) === level) return; this.level[bus] = level; this.base[bus] ??= this.patch.trims[i]; this.put(bus); }
+  voice(i, level) { const bus = this.patch?.bus[`vTrim:${i}`]; if (bus == null || (this.level[bus] ?? 1) === level) return; this.level[bus] = level; this.base[bus] ??= this.patch.trims[i]; this.put(bus); const vol = this.patch.bus[`vCcVol:${i}`]; if (vol != null) { this.level[vol] = level ? 1 : 0; this.put(vol); } }   // a patch never goes below 2% of a level, so silence is made with the voice's volume
+  // Levels that are now in the patch itself
+  rebase(trims) { trims.forEach((t, i) => { const bus = this.patch?.bus[`vTrim:${i}`]; if (bus != null && this.patch.trims[i] !== t) { this.patch.trims[i] = t; this.base[bus] = t; } }); }
   // Holds one knob of the patch at a value, or gives it back to the patch (null)
   hold(name, value) { const bus = this.patch?.bus[name]; if (bus == null) return; if (value == null) { if (this.held[bus] == null) return; delete this.held[bus]; } else this.held[bus] = value; if (this.base[bus] != null || value != null) this.put(bus); }
   free() { for (const b of Object.keys(this.held)) { delete this.held[b]; if (this.base[b] != null) this.put(+b); } }
   // Its memory grows in steps, and two samples that come in the same moment can both find it full: try again, one at a time
-  async fit(n, bytes) { try { return await this.sonic.loadSample(n, bytes.slice(0)); } catch (e) { if (!/pool/i.test(e.message)) throw e; } const turn = (this.line || Promise.resolve()).then(() => this.sonic.loadSample(n, bytes)); this.line = turn.catch(() => {}); return turn; }
+  async fit(n, bytes) { try { return await this.into(n, bytes.slice(0)); } catch (e) { if (!/pool/i.test(e.message)) throw e; } const turn = (this.line || Promise.resolve()).then(() => this.into(n, bytes)); this.line = turn.catch(() => {}); return turn; }
   // Reads samples into scsynth. Tells how far it is in bytes
   async load(list, tell, many = 6) {
     const size = Object.fromEntries(this.patch.samples.map((s) => [s.n, s.size])), id = this.id, todo = [...new Set(list)].filter((n) => this.loaded.get(n) !== true && size[n]), all = todo.reduce((a, n) => a + size[n], 0); let done = 0; tell?.(0, all);
@@ -82,6 +89,9 @@ class Scsynth extends EventTarget {
   }
   peak(i) { const m = this.meters?.[i]; if (!m) return 0; m.a.getFloatTimeDomainData(m.data); let p = 0; for (const v of m.data) p = Math.max(p, Math.abs(v)); const now = performance.now(), fell = m.peak * .5 ** ((now - (m.seen || 0)) / 90); m.seen = now; return m.peak = Math.max(p, fell); }
   letIn() { this.out?.gain.cancelScheduledValues(0); this.out?.gain.setValueAtTime(1, ctx.currentTime); }   // lets a single note through
-  halt(fade = .06) { if (!this.sonic || !this.id) return; const t = ctx.currentTime, g = this.out.gain; g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(0, t + fade); const id = this.id; setTimeout(() => call('POST /api/sound/stop', { id }).catch(() => {}), fade * 1000); }
+  halt(fade = .06) { if (!this.sonic || !this.id || !this.out) return; const t = ctx.currentTime, g = this.out.gain; g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(0, t + fade); clearTimeout(this.due); this.due = setTimeout(() => this.end(), fade * 1000); }
+  end() { this.due = null; const id = this.id; this.ending = call('POST /api/sound/stop', { id }).then(({ halt }) => new Promise((ok) => { const late = setTimeout(ok, 500), see = () => { if (this.id !== id || this.halted >= halt) { clearTimeout(late); this.removeEventListener('halt', see); ok(); } }; this.addEventListener('halt', see); see(); })).catch(() => {}); return this.ending; }
+  // A stop that is still on its way must not end what starts now
+  async quiet() { if (this.due) { clearTimeout(this.due); this.end(); } await this.ending; }
 }
 export const scsynth = new Scsynth();
