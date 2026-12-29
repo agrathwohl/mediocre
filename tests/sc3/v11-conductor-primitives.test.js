@@ -199,4 +199,60 @@ C2 D2 E2 F2 | G2 A2 B2 c2 |
     expect(out).toContain('V11_COMPILE_OK');
     expect(out).not.toContain('V11_COMPILE_ERR');
   }, 30000);
+
+  test('chunk-wraps 450+ Conductor timeCues so sclang never hits the 256-slot Selector table limit', async () => {
+    const abc = `X:1
+T:Selector Table Stress Test
+M:4/4
+L:1/8
+Q:1/4=120
+K:C
+[V:1 name="French Horn" clef=treble]
+%%MIDI program 60
+C4 D4 | E4 F4 |
+`;
+    const abcPath = path.join(tmpDir, 'stress_450.abc');
+    await fs.promises.writeFile(abcPath, abc, 'utf-8');
+    const data = await buildSc3DataFromAbcViaFork(abcPath);
+    const ctx = { genre: 'Mahler_x_Andy_Stott', classicalGenre: 'Mahler', modernGenre: 'Andy Stott', style: 'Tape', section6Text: '' };
+    const plan = buildDeterministicMixPlan(data, ctx);
+    plan.timeCues = Array.from({ length: 240 }, (_, i) => ({
+      t0: Number((i * 0.5).toFixed(3)),
+      t1: Number((i * 0.5 + 0.4).toFixed(3)),
+      vi: 0,
+      action: 'detune',
+      value: -0.3,
+      resetValue: 0.0,
+      reason: `sag ${i}`,
+    }));
+
+    const scd = generateSc3PatchSource({
+      stem: 'stress_450',
+      parsedData: data,
+      mixPlan: plan,
+      companionCtx: ctx,
+      dataFiles: { evPath: '/tmp/e.tsv', ccPath: '/tmp/c.tsv', pbPath: '/tmp/p.tsv', metaPath: '/tmp/m.json' },
+    });
+
+    // 240 ON + 240 OFF = 480 closures chunked into { tc.addAll([...]) }.value blocks
+    expect(scd).toContain('var tc = List.new;');
+    expect(scd).toContain('tc.addAll([');
+    const scdPath = path.join(tmpDir, 'stress_450.scd');
+    await fs.promises.writeFile(scdPath, scd, 'utf-8');
+    const checkPath = path.join(tmpDir, 'check_stress_450.scd');
+    await fs.promises.writeFile(
+      checkPath,
+      `(\nvar fn = thisProcess.interpreter.compileFile("${scdPath}");\nif(fn.isNil) { "STRESS_COMPILE_ERR".postln; 1.exit; };\n"STRESS_COMPILE_OK".postln;\n0.exit;\n)\n`,
+      'utf-8'
+    );
+    const res = await execa('sclang', [checkPath], {
+      input: '',
+      timeout: 15000,
+      reject: false,
+      env: { ...process.env, XDG_CONFIG_HOME: '/tmp/sc_no_startup', QT_QPA_PLATFORM: 'offscreen' },
+    });
+    const out = `${res.stdout || ''}\n${res.stderr || ''}`;
+    expect(out).toContain('STRESS_COMPILE_OK');
+    expect(out).not.toContain('Selector table too big');
+  }, 30000);
 });

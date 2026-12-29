@@ -546,6 +546,20 @@ ${bankPickCode}
   });
 
   const timeCueLines = buildScTimeCueLines(mixPlan.timeCues, mixPlan.automationRamps || []);
+  // SC3 caps each FunctionDef literal/selector table at 256 slots.
+  // Wrap >40 cue closures in chunked `{ tc.addAll([...]) }.value` blocks inside a single
+  // outer closure so `waitForBoot` spends only 1 slot even for 5,000+ Conductor cues
+  // while keeping every `[t, { |e| ... }], // ...` line 100% byte-identical for Studio ramp-edit!
+  let timeCuesInitSc;
+  if (timeCueLines.length <= 40) {
+    timeCuesInitSc = `\tp[\\timeCues] = [\n${timeCueLines.join('\n')}\n\t];`;
+  } else {
+    const chunkBlocks = [];
+    for (let i = 0; i < timeCueLines.length; i += 40) {
+      chunkBlocks.push(`\t\t{ tc.addAll([\n${timeCueLines.slice(i, i + 40).join('\n')}\n\t\t]) }.value;`);
+    }
+    timeCuesInitSc = `\tp[\\timeCues] = {\n\t\tvar tc = List.new;\n${chunkBlocks.join('\n')}\n\t\ttc.asArray;\n\t}.value;`;
+  }
   const customVoiceDefs = Array.isArray(mixPlan.customVoiceDefs) ? mixPlan.customVoiceDefs : [];
   const customFxDefs = Array.isArray(mixPlan.customFxDefs) ? mixPlan.customFxDefs : [];
   const customFxChains = Array.isArray(mixPlan.customFxChains) ? mixPlan.customFxChains : [];
@@ -1422,9 +1436,7 @@ ${customDefInitLines ? `${customDefInitLines}\n` : ''}	p[\\reloadEvents] = { |ev
 	);
 ${fxCustomBusInitLines ? `${fxCustomBusInitLines}\n` : ''}
 
-	p[\\timeCues] = [
-${timeCueLines.join('\n')}
-	];
+${timeCuesInitSc}
 
 	p[\\pickZone] = { |bk, targetMidi, wantVel = 2|
 		var arr = p[\\banks][bk], best = nil, bestSc = 1e9;
