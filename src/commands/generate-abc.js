@@ -342,6 +342,8 @@ HYBRID BALANCE: the classical and modern influences are balanced across the TOTA
           agentArgs.segmentPlan = savedStep('segment_plan', m.number)?.plan ?? await planSegments(agentArgs);
           if (!savedStep('segment_plan', m.number)?.plan) await logStep('segment_plan', { movement: m.number, voices: agentArgs.segmentPlan.voices.length, segments: agentArgs.segmentPlan.segments.length, plan: agentArgs.segmentPlan });
 
+          const partialPath = mvtAbcFilePath.replace(/\.abc$/, '_partial.abc');
+
           // Optional Gate A (Web HITM Studio): pause for human blueprint review/edits before composing
           const preComposeGate = options.web ? new WebGateController({ abcFilePath: mvtAbcFilePath }) : null;
           if (preComposeGate) {
@@ -355,8 +357,11 @@ HYBRID BALANCE: the classical and modern influences are balanced across the TOTA
             if (bpGate?.action === 'quit') break;
             if (bpGate?.editedSegmentPlan) agentArgs.segmentPlan = bpGate.editedSegmentPlan;
             if (bpGate?.editedDrums) agentArgs.drumPrescription = bpGate.editedDrums;
-            agentArgs.onSegmentComplete = async (partialAbc, segIdx, totalSegs) => {
-              await fs.promises.writeFile(partialPath, partialAbc);
+          }
+          // Always checkpoint _partial.abc after every segment (so Studio Score tab and --resume work even without --web)
+          agentArgs.onSegmentComplete = async (partialAbc, segIdx, totalSegs) => {
+            await fs.promises.writeFile(partialPath, partialAbc);
+            if (preComposeGate) {
               const segGate = await preComposeGate.onSegment({
                 segIndex: segIdx,
                 totalSegments: totalSegs,
@@ -365,9 +370,8 @@ HYBRID BALANCE: the classical and modern influences are balanced across the TOTA
                 segmentPlan: agentArgs.segmentPlan,
               });
               if (segGate?.action === 'quit') throw new Error('Stopped by human at Segment Gate');
-            };
-          }
-          const partialPath = mvtAbcFilePath.replace(/\.abc$/, '_partial.abc');
+            }
+          };
           if (resume && fs.existsSync(partialPath)) agentArgs.resumeAbc = await fs.promises.readFile(partialPath, 'utf8');
 
           let mvtAbc;
@@ -607,6 +611,10 @@ ${mvtDescription.analysis}`;
           };
           agentArgs.segmentPlan = await planSegments(agentArgs);
           await logStep('segment_plan', { voices: agentArgs.segmentPlan.voices.length, segments: agentArgs.segmentPlan.segments.length, plan: agentArgs.segmentPlan });
+          const singlePartialPath = path.join(outputDir, `${filename}_partial.abc`);
+          agentArgs.onSegmentComplete = async (partialAbc) => {
+            await fs.promises.writeFile(singlePartialPath, partialAbc);
+          };
           // Retry once on SIGSEGV — a fresh generation often avoids whatever caused the crash
           try {
             abcNotation = await generateMusicWithAgent(agentArgs);

@@ -492,7 +492,7 @@ export function scanAbcHeaderMetadata(abcText) {
       }
       continue;
     }
-    const forkM = s.match(/^%%(PNEUMA|ENSEMBLE|BREATH|GRAVITY|ARTICULATE|DYNAMICS|SPECTRAL|SPATIAL|TRANSFORM|SHADOW|GHOSTTRANCE)\b/i);
+    const forkM = s.match(/^%%(PNEUMA|ENSEMBLE|BREATH|GRAVITY|ARTICULATE|DYNAMICS|SPECTRAL|SPATIAL|GLISS|GROOVE|METER|TRANSFORM|SHADOW|GHOSTTRANCE)\b/i);
     if (forkM) {
       forkDirectives.add(forkM[1].toUpperCase());
       continue;

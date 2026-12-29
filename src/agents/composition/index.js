@@ -81,8 +81,8 @@ export function formatVoiceNotes(notes) {
 }
 
 const EXPRESSIVE_ABC_GUIDE = `EXPRESSIVE ABC YOU MAY WRITE INLINE IN notes:
-- Dynamics: !pp! !p! !mp! !mf! !f! !ff! before a note; crescendo/decrescendo with !<(! ... !<)! and !>(! ... !>)!
-- Articulation: !staccato! (or a leading dot, .A), !accent! (or !>!), !tenuto!, !marcato!, !fermata!
+- Dynamics: !pppp! !ppp! !pp! !p! !mp! !mf! !f! !ff! !fff! !ffff!, !fp!, !sfz!, !rfz! before a note; smooth hairpins with !<(! ... !<)! and !>(! ... !>)!
+- Articulation & Pitch: !staccato! (or leading dot .A), !wedge!/!staccatissimo!, !accent! (or !>!), !tenuto!, !marcato!, !fermata!, !slide! (short upward scoop into the note), !gliss! (continuous glissando to the next note)
 - Mid-piece tempo change: an inline field [Q:1/4=140] at the start of the measure where the tempo changes
 - Repeats & endings: |: ... :| to repeat a section; first/second endings as |1 ... :|2 ... ; part labels P:A , P:B
 Reach for these when the music calls for them — they shape the performance, not just the page.`;
@@ -512,7 +512,14 @@ ${ABC2MIDI_REFERENCE}${usingFork ? '\n\n' + FORK_DIRECTIVES_REFERENCE + '\n\nThe
 }
 
 // Default instance for backwards compatibility (no drum constraints)
-export const compositionAgent = createCompositionAgent();
+let _compositionAgent = null;
+export const compositionAgent = new Proxy({}, {
+  get(_, prop) {
+    if (!_compositionAgent) _compositionAgent = createCompositionAgent();
+    const val = _compositionAgent[prop];
+    return typeof val === 'function' ? val.bind(_compositionAgent) : val;
+  },
+});
 
 const isAbcCrash = (errs) => errs.some(e => e.includes('crashed') || e.includes('SIGSEGV') || e.includes('SIGABRT'));
 
