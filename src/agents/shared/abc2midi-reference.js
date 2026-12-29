@@ -201,8 +201,10 @@ GM Percussion Map (channel 10):
     %%MIDI control 91 n  — reverb depth
     %%MIDI control 93 n  — chorus depth
 
-%%MIDI pitchbend [bass/chord] <high byte> <low byte>
-  Generate a pitchbend event on the current (or bass/chord) channel.
+%%MIDI pitchbend [bass/chord] <low byte> <high byte>
+  Generate a 14-bit pitchbend event on the current (or bass/chord) channel.
+  IMPORTANT: byte order is LSB first, MSB second (range 0-127 each; value = (high << 7) | low).
+  Neutral center (in tune) is: %%MIDI pitchbend 0 64 (NOT 64 0, which bends nearly full down!).
 
 ---
 
