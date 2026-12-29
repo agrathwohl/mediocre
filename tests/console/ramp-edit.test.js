@@ -27,6 +27,7 @@ const RAMPS = [
   { targetKind: 'voiceMacro', targetId: '0', vi: 0, param: 'macroA', t0: 1, t1: 3, startVal: 0.2, endVal: 0.95, resetVal: null, curve: 'exp', reason: 'Swell' },
   { targetKind: 'strip', targetId: '1', vi: 1, param: 'pan', t0: 0, t1: 4, startVal: -0.7, endVal: 0.7, resetVal: 0, curve: 'lin', reason: 'Across' },
   { targetKind: 'strip', targetId: '1', vi: 1, param: 'pan', t0: 4, t1: 5, startVal: 0.3, endVal: 0.3, resetVal: null, curve: 'lin' },
+  { targetKind: 'strip', targetId: '0', vi: 0, param: 'detune', t0: 2, t1: 3.5, startVal: 0, endVal: -1.5, resetVal: 0, curve: 'lin', reason: 'Tape sag' },
 ];
 const list = (ramps) => JSON.stringify({ automationRamps: ramps }, null, 2);
 let patch;

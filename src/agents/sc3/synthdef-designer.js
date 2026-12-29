@@ -142,7 +142,7 @@ NON-NEGOTIABLE GUARDRAILS:
 1. ${CORE_UGEN_GUARDRAILS}
 2. EXACT ARGUMENT CONTRACT (must accept ALL of these args so MEDIOCRE's live event dispatcher can drive it):
 ${sampleContract}
-   - Read pitchbend via: var pb = In.kr(pbBus).lag(0.015).clip(-24.0, 24.0); var freq = (midinote + pb).midicps.clip(18.0, 18000.0);
+   - Read pitchbend via: var pb = In.kr(pbBus).lag(0.015).clip(-36.0, 36.0); var freq = (midinote + pb).midicps.clip(18.0, 18000.0);
    - Read CC1 mod via: var mod = In.kr(modBus).lag(0.04).clip(0.0, 1.0);
    - Read CC74 cutoff via: var cut = In.kr(cutBus).lag(0.04).clip(0.05, 1.0);
    - Read CC71 resonance via: var res = In.kr(resBus).lag(0.04).clip(0.0, 1.0);

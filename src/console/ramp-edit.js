@@ -9,7 +9,7 @@ import { keepCopies, writeWhole, refuse } from './studio-files.js';
 
 const num = (n, digits) => (Number.isFinite(Number(n)) ? Number(Number(n).toFixed(digits)).toString() : '0.0');
 const quoted = (s) => String(s ?? '').replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, ' ');
-const BUS = { macroA: 'vMacroA', macroB: 'vMacroB', hpf: 'vHpf', lpf: 'vSecLpf', trim: 'vTrim', pan: 'vCcPan', fxSend: 'vCcRev', dynEq: 'vDynEq' };
+const BUS = { macroA: 'vMacroA', macroB: 'vMacroB', hpf: 'vHpf', lpf: 'vSecLpf', trim: 'vTrim', pan: 'vCcPan', fxSend: 'vCcRev', dynEq: 'vDynEq', detune: 'vDetune' };
 function bus(r) {
   if (r.param === 'hardGate') throw refuse(422, 'ON_OFF', 'This one only opens and closes. It has no line to drag');
   if (r.targetKind === 'fx') return `e[\\ctrl][\\fxCustom][\\${r.targetId}][\\${r.param}]`;

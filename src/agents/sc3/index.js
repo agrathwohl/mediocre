@@ -24,6 +24,7 @@ import {
 import { loadSynthDefCatalog } from '../../sc3/synthdef-catalog.js';
 import { designCustomSynthDef, designCustomFxSynthDef } from './synthdef-designer.js';
 import { proveCustomVoiceSynthDef, proveCustomFxSynthDef } from '../../sc3/directive-verifier.js';
+import { conductScoreDirectivesWithAgent, mergeConductorIntoMixPlan } from './conductor.js';
 
 const ARCHETYPES = [
   'acousticSus',
@@ -118,7 +119,7 @@ const AUTOMATION_RAMP_SCHEMA = z.object({
   targetId: z.string().describe('For fx: chain id; for voiceMacro/strip: 0-based voice index string e.g. "2"; for global: "global"'),
   param: z
     .string()
-    .describe('For fx: amt|paramA|paramB; for voiceMacro: macroA|macroB; for strip: hpf|lpf|trim|pan|fxSend|dynEq; for global: fxAmt|fxDecay|glueAmt|mbSubDepth|hardGate'),
+    .describe('For fx: amt|paramA|paramB; for voiceMacro: macroA|macroB; for strip: hpf|lpf|trim|pan|fxSend|dynEq|detune; for global: fxAmt|fxDecay|glueAmt|mbSubDepth|hardGate'),
   barStart: z.number().int().min(1).describe('1-based global bar start'),
   barEnd: z.number().int().min(1).describe('1-based global bar end (inclusive)'),
   startVal: z.number().describe('Value at barStart'),
@@ -241,6 +242,7 @@ export async function designSc3MixWithAgent({
   manifestPath = DEFAULT_STUDIO_MANIFEST,
   designBespoke = true,
   proveNrt = true,
+  runConductor = true,
 }) {
   const baseline = buildDeterministicMixPlan(parsedData, companionCtx, manifestPath);
   const catalog = loadStudioCatalog(manifestPath);
@@ -642,11 +644,51 @@ ${companionCtx.section6Text || '(None provided — honor the inline score direct
       } else if (r.targetKind === 'strip') {
         const vi = parseInt(r.targetId, 10);
         if (!Number.isInteger(vi) || vi < 0 || vi >= mergedVoices.length) continue;
-        if (!['hpf', 'lpf', 'trim', 'pan', 'fxSend', 'dynEq'].includes(r.param)) continue;
+        if (!['hpf', 'lpf', 'trim', 'pan', 'fxSend', 'dynEq', 'detune'].includes(r.param)) continue;
         automationRamps.push({ ...r, vi, targetId: String(vi), t0, t1 });
       } else if (r.targetKind === 'global') {
         if (!['fxAmt', 'fxDecay', 'glueAmt', 'mbSubDepth', 'hardGate'].includes(r.param)) continue;
         automationRamps.push({ ...r, targetId: 'global', t0, t1 });
+      }
+    }
+
+    let finalTimeCues = agentCues.length > 0 ? agentCues : baseline.timeCues;
+    let finalRamps = automationRamps;
+    let conductorSummary = null;
+    const switchedBanks = [];
+
+    if (runConductor && (parsedData.allDirectives || []).length > 0) {
+      try {
+        const cond = await conductScoreDirectivesWithAgent({
+          parsedData,
+          companionCtx,
+          voices: mergedVoices,
+          customVoiceDefs,
+          customFxChains: verifiedFxChains,
+          validBanks,
+        });
+        const merged = mergeConductorIntoMixPlan({
+          existingCues: finalTimeCues,
+          existingRamps: finalRamps,
+          conductorCues: cond.timeCues,
+          conductorRamps: cond.automationRamps,
+        });
+        finalTimeCues = merged.timeCues;
+        finalRamps = merged.automationRamps;
+        switchedBanks.push(...(cond.switchedBanks || []));
+        conductorSummary = {
+          directivesRead: cond.directivesRead,
+          cuesAdded: cond.timeCues.length,
+          rampsAdded: cond.automationRamps.length,
+          ignoredEditorialCount: cond.ignoredEditorialCount,
+          switchedBanks: cond.switchedBanks,
+          summaries: cond.summaries,
+        };
+        console.log(
+          `     🎼 Conductor: realized ${cond.timeCues.length} cue(s) + ${cond.automationRamps.length} ramp(s) from ${cond.directivesRead} score directive(s) (ignored ${cond.ignoredEditorialCount} editorial label(s)${cond.switchedBanks.length ? `; switched banks: ${cond.switchedBanks.join(', ')}` : ''})`
+        );
+      } catch (condErr) {
+        console.warn(`  ⚠️ [Conductor] Non-fatal error (${condErr.message}) — keeping Mix Architect plan.`);
       }
     }
 
@@ -657,6 +699,9 @@ ${companionCtx.section6Text || '(None provided — honor the inline score direct
       for (const ab of v.altBanks || []) {
         if (ab) bankSet.add(ab);
       }
+    }
+    for (const sb of switchedBanks) {
+      if (sb && sb !== 'harmonium') bankSet.add(sb);
     }
     const neededBanks = [...bankSet].filter((b) => validBanks.size === 0 || validBanks.has(b));
 
@@ -678,9 +723,10 @@ ${companionCtx.section6Text || '(None provided — honor the inline score direct
       customVoiceDefs,
       customFxDefs,
       customFxChains: verifiedFxChains,
-      automationRamps,
-      timeCues: agentCues.length > 0 ? agentCues : baseline.timeCues,
+      automationRamps: finalRamps,
+      timeCues: finalTimeCues,
       neededBanks,
+      conductorSummary,
       elevenLabsVocalPrompt: output.elevenLabsVocalPrompt || null,
       vocalStrategy: output.vocalStrategy,
       section6Summary: output.mixNotes,

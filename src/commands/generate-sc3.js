@@ -224,6 +224,7 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
           scdPath,
           generatedAt: new Date().toISOString(),
           directivesScanned: (parsedData.allDirectives || []).length,
+          conductorSummary: mixPlan.conductorSummary || null,
           customVoiceDefs: mixPlan.customVoiceDefs || [],
           customFxChains: mixPlan.customFxChains || [],
           customFxDefs: mixPlan.customFxDefs || [],
