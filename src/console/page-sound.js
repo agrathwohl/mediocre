@@ -211,7 +211,7 @@ class PageSound {
       if (a === '/page/loaded' || a === '/page/scanned') { this.scan = null; this.waiting.get(v[0])?.(); this.waiting.delete(v[0]); continue; }
       if (a === '/page/key') { this.scan = this.uses.get(this.keys[v[0]]); continue; }
       if (this.scan) { if (a === '/s_new') for (let i = 4; i < v.length; i += 2) if (/buf$/i.test(v[i])) this.scan.add(v[i + 1]); continue; }   // only looks which samples a note takes
-      if (a === '/page/play') { this.tell({ play: v[0], from: v[1], at: time }); continue; }
+      if (a === '/page/play') { this.tell({ play: v[0], from: v[1], at: time, by: this.by }); continue; }
       if (a === '/d_loadDir') continue;
       if (a === '/d_load') { try { msg = blob('/d_recv', fs.readFileSync(v[0])); } catch { continue; } this.answer('/done', '/d_load'); this.keep(msg); on.push(msg); continue; }
       if (a === '/d_recv') { this.answer('/done', '/d_recv'); this.keep(msg); on.push(msg); continue; }
@@ -278,7 +278,8 @@ class PageSound {
     this.loaded = key;
   }
   /** Plays seconds from..to of the piece. A loop goes on with back..to, again and again. */
-  playFrom(from, to, loop, back = from) {
+  playFrom(from, to, loop, back = from, by = null) {
+    this.by = by;   // the page that pressed Play: only that one sounds
     const id = ++this.turn, held = (this.events || []).filter((e) => e.t < from - 0.01 && e.end > from + 0.12 && !this.drums.has(e.vi)).flatMap((e) => [e.vi, Math.min(e.end, to) - from + 0.0001, e.k + 0.0001, e.v]);
     this.send('/patch/play', [id, from + 0.00001, to + 0.00001, loop ? 1 : 0, back + 0.00001, ...held]); return id;
   }

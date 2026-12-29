@@ -8,7 +8,7 @@ export const wake = () => { audio().resume(); return ctx; };
 const text = (b, at = 0) => { let e = at; while (b[e]) e++; return String.fromCharCode(...b.subarray(at, e)); };
 
 class Scsynth extends EventTarget {
-  constructor() { super(); this.level = {}; this.held = {}; this.base = {}; this.loaded = new Map(); this.lost = new Set(); this.busy = new Set(); this.moved = this.movedFlat = () => null; }
+  constructor() { super(); this.me = Math.random().toString(36).slice(2); this.level = {}; this.held = {}; this.base = {}; this.loaded = new Map(); this.lost = new Set(); this.busy = new Set(); this.moved = this.movedFlat = () => null; }
   // Starts the patch on the server with these notes, and this scsynth with everything the patch has set up
   async ready(file, abc, quick) { const got = await call('POST /api/sound/ready', { file, abc, quick }); if (got.none) return got; if (got.id !== this.id) { this.id = got.id; this.opened = this.open(got.id); this.opened.catch(() => { if (this.id === got.id) this.id = null; }); } await this.opened; return got; }
   async open(id) {
@@ -35,6 +35,7 @@ class Scsynth extends EventTarget {
     if (m.hello) { this.patch = m.hello; return this.boot(m.hello); }
     if (m.set) return this.isSet();
     if (m.halt != null) { const t = ctx.currentTime, g = this.out.gain; g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(0, t + .012); await new Promise((r) => setTimeout(r, 25)); await this.clear(); this.halted = m.halt; this.dispatchEvent(new Event('halt')); return; }   // nothing that was planned may still sound
+    if (m.play != null && m.by && m.by !== this.me) { this.dispatchEvent(new Event('taken')); return; }   // another tab pressed Play
     if (m.play != null) { const when = this.at(m.at + LAG); this.from = { from: m.from, when }; this.out.gain.setValueAtTime(1, Math.max(ctx.currentTime, when - .005)); this.dispatchEvent(Object.assign(new Event('play'), { id: m.play, from: m.from, when })); }
   }
   // Drops everything that is planned. A sample that is just coming in must land first, or it would be dropped too

@@ -17,7 +17,7 @@
  *   POST /api/sound/need                     { id, from, to }                                              the samples that part takes
  *   GET  /api/sound/stream?id=               every command of the patch, for scsynth in the page (see page-sound.js)
  *   GET  /api/sound/sample?id=&n=            one sample that the patch loaded
- *   POST /api/sound/play | stop | note       { id, from, to, loop, back } | { id } | { id, voice, key, vel }
+ *   POST /api/sound/play | stop | note       { id, from, to, loop, back, by } | { id } | { id, voice, key, vel }
  *   POST /api/wishes                         { to: part | movement | review | sound, movement, part, text }  for the run in this process
  *   POST /api/wishes/drop                    { id }                                                         while the composer does not have it
  *   GET  /api/file?path=FILE&download=1      the file itself
@@ -77,7 +77,7 @@ export async function studioRoutes({ req, res, url, rootDir, find, body, reply, 
     if (at === 'POST /api/sound/ready') { reply(200, await sounds.ready(file(String(o.file || ''), String(o.file).endsWith('.scd') ? '.scd' : '.abc', 'The score'), { abc: typeof o.abc === 'string' ? o.abc : undefined, quick: !!o.quick })); return true; }
     const s = sounds.get(o.id), n = (x) => { if (!Number.isFinite(Number(x))) throw refuse(400, 'BAD_NUMBER', 'A number is missing'); return Number(x); };
     if (at === 'POST /api/sound/need') reply(200, { need: s.need(n(o.from), n(o.to)) });
-    else if (at === 'POST /api/sound/play') reply(200, { play: s.playFrom(n(o.from), n(o.to), !!o.loop, n(o.back ?? o.from)) });
+    else if (at === 'POST /api/sound/play') reply(200, { play: s.playFrom(n(o.from), n(o.to), !!o.loop, n(o.back ?? o.from), o.by ? String(o.by) : null) });
     else if (at === 'POST /api/sound/stop') reply(200, { halt: s.halt() });
     else if (at === 'POST /api/sound/note') { s.send('/patch/note', [n(o.voice), n(o.key) + 0.0001, Math.min(1, Math.max(0.05, n(o.vel)))]); reply(200, { ok: true }); }
     else return false;
