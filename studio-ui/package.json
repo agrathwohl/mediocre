@@ -13,6 +13,8 @@
   },
   "dependencies": {
     "abcjs": "^6.6.1",
-    "astro": "^7.5.3"
+    "astro": "^7.5.3",
+    "supersonic-scsynth": "^0.107.2",
+    "supersonic-scsynth-core": "^0.107.2"
   }
 }

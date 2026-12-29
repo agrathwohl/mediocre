@@ -1,5 +1,5 @@
 // Loads one finished plugin and plays it in the browser. This is the plugin's own code, the same C++ the VST3 and CLAP are made from, not an imitation.
-import { wake } from './player.js';
+let ctx; export const wake = () => { ctx ??= new AudioContext({ latencyHint: 'interactive' }); ctx.resume(); return ctx; };   // the keys must answer at once, so this is not the sound card clock of the piece
 let added; const up = '../worklet.js', worklet = () => import.meta.env.DEV ? '/worklet.js' : new URL(up, import.meta.url).href;   // next to the page's own files, so it is found from any page
 export async function loadPlugin(folder) {
   const [spec, face] = await Promise.all(['plugin', 'face'].map((n) => fetch(`${folder}/${n}.json`).then((r) => { if (!r.ok) throw new Error(`${folder}: ${r.status}`); return r.json(); })));

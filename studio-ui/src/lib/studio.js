@@ -7,8 +7,8 @@ import { Tape } from './tape.js';
 
 export const fileUrl = (path) => `/api/file?download=1&path=${encodeURIComponent(path)}`;
 export class Studio extends EventTarget {
-  constructor(run, { send } = {}) {
-    super(); this.run = run; this.sendTo = send; this.player = new Player(this);
+  constructor(run, { send, source } = {}) {
+    super(); this.run = run; this.sendTo = send; this.source = source || run.file || run.patch; this.player = new Player(this);
     this.nBars = run.bars.length - 1; this.sel = { from: 1, to: Math.min(4, this.nBars), voices: null };
     this.solo = new Set(); this.mute = new Set(); this.gains = run.voices.map(() => 1); this.faint = false; this.loop = false; this.at = 0;
     this.versions = { now: run.voices.map((v) => v.events) }; this.version = 'now'; this.abc = run.abc || null; this.edits = []; this.draft = null;
@@ -57,7 +57,13 @@ export class Studio extends EventTarget {
 
   // playing
   notes() { return this.versions[this.version]; }
-  use(version) { if (!this.versions[version] || version === this.version) return; this.version = version; this.say('version'); }
+  // The score that you hear, as text. Nothing when it is what the file holds
+  get text() {
+    if (this.version === 'draft') return this.draft?.abc; const side = this.sides?.[this.version]; if (side) return side.abc; if (this.version !== 'joined') return undefined;
+    const a = this.sides.a, bars = (a?.places || []).filter(([v]) => this.versions.joined[v] === this.versions.a[v]).map(([v, n]) => [this.model.voices[v].bars[n - 1], a.model.voices[v].bars[n - 1]?.rawAbc]).filter((x) => x[0] && x[1] != null).sort((x, y) => y[0].startOffset - x[0].startOffset);
+    return bars.reduce((abc, [bar, text]) => abc.slice(0, bar.startOffset) + text + abc.slice(bar.endOffset), this.abc);
+  }
+  use(version) { if (!this.versions[version] || version === this.version) return; this.version = version; this.say('version'); if (this.playing) this.player.swap?.(); }
   play(from = this.at, to = this.run.duration, loop = null) { this.playing = true; this.player.play(from, to, loop); this.say('play'); const tick = () => { if (!this.playing) return; this.at = this.player.pos(); this.dispatchEvent(new Event('tick')); requestAnimationFrame(tick); }; requestAnimationFrame(tick); }
   playSelection(sel = this.sel) { const a = this.start(sel.from), b = this.end(sel.to); this.at = a; this.play(a, b, this.loop ? [a, b] : null); this.single = true; }
   // Hears a place without moving what you marked, with only its own voices in front
@@ -127,19 +133,19 @@ export class Studio extends EventTarget {
   // A trial that is not kept yet: bars, or how far a sound moves
   get unsaved() { return !!this.draft || !!this.moves?.size || this.turned.length > 0; }
 
-  // A recording takes the place of the sketch sounds. now: the levels in the patch. It goes on playing at the same place in the music.
+  // A recording takes the place of the patch itself. now: the levels in the patch. It goes on playing at the same place in the music.
   setTape(take, now = this.levels) {
-    const on = this.playing, at = this.player.on ? this.player.pos() : this.at; if (on) this.stop(); this.levels = now; this.sketch ??= this.player; this.tape = take; this.player = take ? new Tape(this, take, now) : this.sketch; this.say('tape'); this.say('mix'); if (on) this.play(at);
+    const on = this.playing, at = this.player.on ? this.player.pos() : this.at; if (on) this.stop(); this.levels = now; this.patch ??= this.player; this.tape = take; this.player = take ? new Tape(this, take, now) : this.patch; this.say('tape'); this.say('mix'); if (on) this.play(at);
   }
   // Hear the recording as it is, or with the levels that are on the faders
   setLive(on) { this.live = on; this.mixed(); }
 
-  // Faders you moved while a recording is open: [{ voice, was, trim }], as the patch counts levels. The patch itself stays between .02 and 3.5.
-  get turned() { return this.tape && this.levels ? this.gains.map((g, voice) => ({ voice, was: this.levels.trims[voice], trim: +Math.max(.02, Math.min(3.5, this.levels.trims[voice] * g)).toFixed(4) })).filter((c) => c.trim !== c.was) : []; }
+  // Faders you moved in the record step: [{ voice, was, trim }], as the patch counts levels. The patch itself stays between .02 and 3.5.
+  get turned() { return this.levels ? this.gains.map((g, voice) => ({ voice, was: this.levels.trims[voice], trim: +Math.max(.02, Math.min(3.5, this.levels.trims[voice] * g)).toFixed(4) })).filter((c) => c.trim !== c.was) : []; }
   putBack() { this.gains = this.gains.map(() => 1); this.mixed(); }
   async keepLevels(changes = this.turned, undo = false) {
     if (!changes.length || this.saving) return; const got = await this.save('POST /api/sc3/levels', { patch: this.run.patch, changes }); if (!got) return this.say('mix');
-    if (got.trims) this.levels.trims = got.trims; else for (const c of changes) this.levels.trims[c.voice] = c.trim; const kept = (this.keptLevels ??= []); undo ? kept.pop() : kept.push(changes.map((c) => ({ voice: c.voice, was: c.trim, trim: c.was }))); this.live = true; this.putBack(); this.say('levels');
+    if (got.trims) this.levels.trims = got.trims; else for (const c of changes) this.levels.trims[c.voice] = c.trim; const kept = (this.keptLevels ??= []); undo ? kept.pop() : kept.push(changes.map((c) => ({ voice: c.voice, was: c.trim, trim: c.was }))); this.live = !!this.tape; this.putBack(); this.say('levels'); if (this.playing) this.player.swap?.();
   }
   undoLevels() { const last = this.keptLevels?.at(-1); if (last) return this.keepLevels(last, true); }
 

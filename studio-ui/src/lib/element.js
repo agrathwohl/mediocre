@@ -16,7 +16,7 @@ class MsStudio extends HTMLElement {
   ready = new Promise((ok) => { this.ok = ok; });
   async connectedCallback() {
     if (this.studio || !this.getAttribute('src')) return;
-    try { this.studio = new Studio(await loadRun(this.getAttribute('src')), { send: this.send }); const [, a, b, v] = /^(\d+)-(\d+)(?::(.+))?$/.exec(this.getAttribute('mark') || '') || []; if (a) this.studio.select(+a, +b, v ? v.split(',').map((id) => this.studio.run.voices.findIndex((x) => x.id === id)).filter((i) => i >= 0) : null); this.ok(this.studio); }
+    try { this.studio = new Studio(await loadRun(this.getAttribute('src')), { send: this.send, source: new URLSearchParams(this.getAttribute('src').split('?')[1]).get('file') }); const [, a, b, v] = /^(\d+)-(\d+)(?::(.+))?$/.exec(this.getAttribute('mark') || '') || []; if (a) this.studio.select(+a, +b, v ? v.split(',').map((id) => this.studio.run.voices.findIndex((x) => x.id === id)).filter((i) => i >= 0) : null); this.ok(this.studio); }
     catch (e) { this.innerHTML = put(html`<p class="tag bad" role="alert">This score could not be opened. ${e.said || 'Reload the page to try again.'}</p>`); console.error(e); }
   }
 }

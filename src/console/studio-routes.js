@@ -13,6 +13,11 @@
  *   GET  /api/takes/voice?patch=&take=&voice=N   one voice of a recording as a WAV file (voice=echo: the echo of all)
  *   GET  /api/takes/voices?patch=&take=      all voices as WAV files in one ZIP
  *   POST /api/sc3/levels                     { patch, changes: [{ voice, was, trim }] }                    the patch, and its list when that names levels
+ *   POST /api/sound/ready                    { file, abc, quick }                                          starts the patch in SuperCollider for the page, with these notes
+ *   POST /api/sound/need                     { id, from, to }                                              the samples that part takes
+ *   GET  /api/sound/stream?id=               every command of the patch, for scsynth in the page (see page-sound.js)
+ *   GET  /api/sound/sample?id=&n=            one sample that the patch loaded
+ *   POST /api/sound/play | stop | note       { id, from, to, loop, back } | { id } | { id, voice, key, vel }
  *   POST /api/wishes                         { to: part | movement | review | sound, movement, part, text }  for the run in this process
  *   POST /api/wishes/drop                    { id }                                                         while the composer does not have it
  *   GET  /api/file?path=FILE&download=1      the file itself
@@ -48,7 +53,7 @@ const headName = (name) => `attachment; filename="${name.replace(/[^\x20-\x7e]|[
 const idsOf = (stem) => (fs.existsSync(`${stem}_sc3_meta.json`) ? JSON.parse(fs.readFileSync(`${stem}_sc3_meta.json`, 'utf-8')).voices.map((v) => String(v.abcV || v.id).replace(/[^\w-]+/g, '_')) : []);
 
 /** Answers one request. Gives false when the path is not one of these. */
-export async function studioRoutes({ req, res, url, rootDir, find, body, reply, mimeOf, jobs, runOf, watchDir, runHere }) {
+export async function studioRoutes({ req, res, url, rootDir, find, body, reply, mimeOf, jobs, runOf, watchDir, runHere, sounds }) {
   const at = `${req.method} ${url.pathname}`;
   const rel = (abs) => path.relative(rootDir, abs).split(path.sep).join('/');
   const web = (abs) => '/files/' + rel(abs).split('/').map(encodeURIComponent).join('/');
@@ -59,6 +64,25 @@ export async function studioRoutes({ req, res, url, rootDir, find, body, reply, 
   };
   const patchOf = (given) => file(given, '.scd', 'The patch');
   const list = (given) => file(given, '_bespoke_manifest.json', 'The list of new sounds');
+
+  if (url.pathname.startsWith('/api/sound/')) {
+    if (at === 'GET /api/sound/stream') { sounds.get(url.searchParams.get('id')).join(res); return true; }
+    if (at === 'GET /api/sound/sample') {
+      const s = sounds.get(url.searchParams.get('id')).samples.get(Number(url.searchParams.get('n')));
+      if (!s || !fs.existsSync(s.file)) throw refuse(404, 'NO_SAMPLE', `This sample is not on this computer: ${s ? path.basename(s.file) : url.searchParams.get('n')}`);
+      sendFile(res, s.file, { mime: 'audio/wav' }); return true;
+    }
+    if (req.method !== 'POST') return false;
+    const o = await body();
+    if (at === 'POST /api/sound/ready') { reply(200, await sounds.ready(file(String(o.file || ''), String(o.file).endsWith('.scd') ? '.scd' : '.abc', 'The score'), { abc: typeof o.abc === 'string' ? o.abc : undefined, quick: !!o.quick })); return true; }
+    const s = sounds.get(o.id), n = (x) => { if (!Number.isFinite(Number(x))) throw refuse(400, 'BAD_NUMBER', 'A number is missing'); return Number(x); };
+    if (at === 'POST /api/sound/need') reply(200, { need: s.need(n(o.from), n(o.to)) });
+    else if (at === 'POST /api/sound/play') reply(200, { play: s.playFrom(n(o.from), n(o.to), !!o.loop, n(o.back ?? o.from)) });
+    else if (at === 'POST /api/sound/stop') reply(200, { halt: s.halt() });
+    else if (at === 'POST /api/sound/note') { s.send('/patch/note', [n(o.voice), n(o.key) + 0.0001, Math.min(1, Math.max(0.05, n(o.vel)))]); reply(200, { ok: true }); }
+    else return false;
+    return true;
+  }
 
   if (at === 'GET /api/studio/run') {
     const given = url.searchParams.get('file') || '';

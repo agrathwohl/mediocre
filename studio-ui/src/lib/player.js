@@ -1,93 +1,47 @@
-// Plays a run in the browser: any bars, any voices, any version of the notes, with no wait.
-// These are sketch sounds, for judging notes and timing. A voice whose own plugin is loaded plays through that plugin instead (use()).
-let ctx, room, playing = null;
-export const audio = () => ctx;
-export function wake() {
-  if (!ctx) {
-    ctx = new AudioContext({ latencyHint: 'interactive' });
-    const n = ctx.sampleRate * 1.8, ir = ctx.createBuffer(2, n, ctx.sampleRate);
-    for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 3; }
-    room = ctx.createConvolver(); room.buffer = ir; const g = ctx.createGain(); g.gain.value = .16; room.connect(g).connect(ctx.destination);
-  }
-  ctx.resume(); return ctx;
-}
-export function silenceOthers(who) { if (playing && playing !== who) playing.stop(); playing = who; }
-
-const family = (v) => v.drum ? 'drum' : v.sung || (v.program >= 52 && v.program <= 54) ? 'voice' : v.program >= 32 && v.program <= 39 ? 'sub' : v.program >= 40 && v.program <= 51 ? 'string' : v.program <= 15 || v.program === 45 ? 'pluck' : 'metal';
-let noise; const hiss = () => { if (!noise) { noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate); const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; } const s = ctx.createBufferSource(); s.buffer = noise; s.loop = true; return s; };
-const hz = (k) => 440 * 2 ** ((k - 69) / 12);
-
-function tone(kind, out, t, dur, key, vel, live) {
-  const g = ctx.createGain(), f = hz(key), stopAt = [], osc = (type, freq, to = g, amp = 1) => { const o = ctx.createOscillator(); o.type = type; o.frequency.value = freq; if (amp !== 1) { const a = ctx.createGain(); a.gain.value = amp; o.connect(a).connect(to); } else o.connect(to); o.start(t); stopAt.push(o); return o; };
-  let end = t + dur, last = g; g.gain.value = 0;
-  const shape = (peak, attack, release) => { g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + attack); g.gain.setValueAtTime(peak, Math.max(t + attack, end - .02)); g.gain.linearRampToValueAtTime(0, (end = Math.max(end, t + attack) + release)); };
-  const fall = (peak, len) => { g.gain.setValueAtTime(peak, t); g.gain.exponentialRampToValueAtTime(.0008, t + len); end = t + len; };
-  const filter = (type, freq, q = .7) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = freq; b.Q.value = q; last.connect(b); return last = b; };
-  if (kind === 'string') { osc('sawtooth', f * 1.002); osc('sawtooth', f * .998); filter('lowpass', Math.min(9000, f * 3 + 1200 * vel)); shape(.11 * vel, Math.min(.05, dur / 3), .09); }
-  else if (kind === 'voice') { const o = osc('sawtooth', f), l = osc('sine', 5.2, o.frequency, f * .006); void l; const a = ctx.createBiquadFilter(), b = ctx.createBiquadFilter(), m = ctx.createGain(); a.type = b.type = 'bandpass'; a.frequency.value = 720; b.frequency.value = 1250; a.Q.value = b.Q.value = 5; g.connect(a).connect(m); g.connect(b).connect(m); last = m; shape(.75 * vel, .03, .08); }
-  else if (kind === 'sub') { const o = osc('sine', f * 2), p = osc('triangle', f, g, .5); o.frequency.exponentialRampToValueAtTime(f, t + .07); p.frequency.value = f; shape(.42 * vel, .004, .07); }
-  else if (kind === 'pluck') { osc('sawtooth', f); osc('square', f * 2.003, g, .25); filter('lowpass', 3200 + 2600 * vel); fall(.16 * vel, Math.min(1.1, .25 + 60 / f)); }
-  else if (kind === 'metal') { const o = osc('sine', f), m = osc('sine', f * 2.76, o.frequency, f * 2.2 * vel); void m; fall(.2 * vel, Math.max(.12, Math.min(.7, dur + .15))); }
-  else {
-    const k = Math.round(key), low = k <= 36, tom = [41, 43, 45, 47, 48, 50, 64, 65, 66].includes(k), metal = [42, 44, 46, 49, 51, 52, 53, 55, 57, 59].includes(k), click = [37, 56, 60, 61, 62, 63, 67, 68, 75, 76, 77].includes(k);
-    if (low || tom) { const base = low ? 48 : 60 + (k - 41) * 9, o = osc('sine', base * 3); o.frequency.exponentialRampToValueAtTime(base, t + .05); fall((low ? .6 : .36) * vel, low ? .32 : .26); }
-    else if (click) { osc('triangle', 500 + (k - 37) * 38); fall(.2 * vel, .05); }
-    else { const n = hiss(); n.connect(g); n.start(t, Math.random() * .8); stopAt.push(n); filter(metal ? 'highpass' : 'bandpass', metal ? 7200 : 1900, .8); fall((metal ? .15 : .4) * vel, [46, 49, 57, 52].includes(k) ? .42 : metal ? .06 : .16); }
-  }
-  last.connect(out);
-  for (const o of stopAt) o.stop(end + .02);
-  const item = { g, end }; live.add(item); stopAt[0].onended = () => { live.delete(item); last.disconnect(); g.disconnect(); };
-}
+// Plays a score through its own SuperCollider patch, in the page (scsynth.js). Any bars, any voices, any version of the notes.
+import { scsynth, audio, wake } from './scsynth.js';
+import { call } from './server.js';
+export { wake, audio };
+const mb = (n) => `${Math.max(1, Math.round(n / 1e6))}`;
+let playing = null; export function silenceOthers(who) { if (playing && playing !== who) playing.stop(); playing = who; }
+const PART = { paramA: 'paramA', paramB: 'paramB', macroA: 'vMacroA', macroB: 'vMacroB', amt: 'amt' };
 
 export class Player {
-  constructor(studio) { this.s = studio; this.live = new Set(); this.own = new Map(); }
-  build() {
-    if (this.main) return; wake();
-    this.main = ctx.createDynamicsCompressor(); this.main.threshold.value = -14; this.main.ratio.value = 5; this.main.connect(ctx.destination);
-    this.strips = this.s.run.voices.map((v, i) => {
-      const input = ctx.createGain(), pan = ctx.createStereoPanner(), fader = ctx.createGain(), meter = ctx.createAnalyser(), send = ctx.createGain(); meter.fftSize = 512;
-      const n = this.s.run.voices.length; pan.pan.value = v.drum || family(v) === 'sub' || v.sung ? 0 : ((i * 0.618 * 2) % 2 - 1) * .55 * (n > 1); send.gain.value = family(v) === 'sub' ? 0 : .5;
-      input.connect(fader).connect(pan); pan.connect(this.main); pan.connect(meter); pan.connect(send).connect(room);
-      return { input, fader, pan, meter, data: new Float32Array(512), kind: family(v), peak: 0 };
-    });
-    this.mix();
-  }
-  // Puts a real plugin into the piece. An instrument plays the voice's notes; an effect works on the voice's sound, and may listen to another voice.
-  use(plugin, voices, listensTo) {
-    this.build(); const undo = [];
-    if (voices.length > 1 && plugin.spec.kind !== 'synth') { for (const i of voices) { const x = this.strips[i]; x.pan.disconnect(this.main); x.pan.connect(plugin.node, 0, 0); undo.push(() => { x.pan.disconnect(plugin.node); x.pan.connect(this.main); }); } plugin.node.connect(this.main); undo.push(() => plugin.node.disconnect(this.main)); }   // one effect on many voices works on their sum
-    else for (const i of voices) { const x = this.strips[i]; if (plugin.spec.kind === 'synth') { this.own.set(i, plugin); plugin.node.connect(x.input); undo.push(() => { this.own.delete(i); plugin.quiet(); plugin.node.disconnect(x.input); }); } else { x.input.disconnect(x.fader); x.input.connect(plugin.node, 0, 0); plugin.node.connect(x.fader); undo.push(() => { x.input.disconnect(plugin.node); plugin.node.disconnect(x.fader); x.input.connect(x.fader); }); } }
-    if (listensTo != null) { const k = this.strips[listensTo]; (this.keys ??= new Set()).add(listensTo); k.input.connect(plugin.node, 0, 1); undo.push(() => { this.keys.delete(listensTo); k.input.disconnect(plugin.node); }); }
-    return () => undo.forEach((f) => f());
-  }
-  mix() { if (!this.main) return; this.strips.forEach((x, i) => x.fader.gain.setTargetAtTime(this.s.level(i), ctx.currentTime, .012)); }
-  level(i) { const x = this.strips?.[i]; if (!x || !this.on) return 0; x.meter.getFloatTimeDomainData(x.data); let p = 0; for (const v of x.data) p = Math.max(p, Math.abs(v)); const now = performance.now(), fell = x.peak * .5 ** ((now - (x.seen || 0)) / 90); x.seen = now; return x.peak = Math.max(p, fell); }
-  // Plays song seconds a..b. With loop it starts again at the loop point.
+  constructor(studio) { this.s = studio; this.turn = 0; scsynth.addEventListener('play', (e) => { if (this.on && e.id === this.id) { if (this.marks[0][0] === Infinity) this.marks = []; this.marks.push([e.when, e.from]); this.tell(null); } }); scsynth.addEventListener('gone', () => { if (this.on) { this.trouble = 'SuperCollider stopped. Press Play to start it again.'; this.stop(); } }); }
+  get engine() { return scsynth; }
+  tell(step) { if (step === this.step) return; this.step = step; this.s.say('sound'); }
+  // What this player plays: the file, and its text when that is not what the file holds now
+  get score() { const s = this.s; return [s.source, s.text]; }
+  async prepare(quick) { if (!this.s.sendTo) throw new Error('The sound comes from SuperCollider on your computer. Start the Studio there to hear it.'); const got = await scsynth.ready(...this.score, quick); if (!got.none) this.patch = got; return got; }
+  // Gets the patch ready before anyone presses Play. Nothing to say when that does not work: Play says it
+  warm() { this.warmed = (async () => { const got = await this.prepare(true); if (got.none) return; const { need } = await this.ask('need', { from: 0, to: 1e6 }); await scsynth.load(need); })().catch(() => {}); }
+  ask(what, body) { return call(`POST /api/sound/${what}`, { id: scsynth.id, ...body }); }
   play(a, b, loop) {
-    this.build(); silenceOthers(this); this.hush(); this.a = loop ? loop[0] : a; this.b = b; this.loop = loop; this.on = true;
-    const t = ctx.currentTime + .06; this.marks = [[t, a]]; this.done = a; this.fresh = true; clearInterval(this.timer); this.timer = setInterval(() => this.fill(), 35); this.fill();
+    wake(); silenceOthers(this); this.s.sendTo && scsynth.halt(.02); const turn = ++this.turn; this.id = null; this.a = loop ? loop[0] : a; this.b = loop ? loop[1] : b; this.first = a; this.loop = loop; this.on = true; this.trouble = null; this.marks = [[Infinity, a]];
+    this.start(turn).catch((e) => { if (turn !== this.turn) return; console.error(e); this.trouble = e.message; this.stop(); });
   }
+  // Other notes, while the music goes on: the old ones play until the new ones are ready
+  swap() { if (!this.on || !this.id) return; const turn = ++this.turn; this.start(turn, true).catch((e) => { if (turn !== this.turn) return; console.error(e); this.trouble = e.message; this.stop(); }); }
+  async start(turn, swap) {
+    const slow = setTimeout(() => turn === this.turn && this.tell('Starting SuperCollider'), 250), mine = () => turn === this.turn && this.on;
+    try { await this.prepare(); } finally { clearTimeout(slow); } if (!mine()) return;
+    const { need } = await this.ask('need', { from: this.a, to: this.b }); await scsynth.load(need, (done, all) => mine() && all && this.tell(done < all ? `Loading samples, ${mb(done)} of ${mb(all)} MB` : null)); if (!mine()) return;
+    scsynth.moved = (name, x, y) => this.moved(name, x, y); this.mix(); if (scsynth.sonic) await Promise.race([scsynth.sonic.clock.settled(), new Promise((r) => setTimeout(r, 600))]); if (!mine()) return;
+    this.id = -1; const from = swap ? Math.min(this.pos() + .2, this.b - .05) : this.first, wait = this.hear(turn), { play } = await this.ask('play', { from, to: this.b, loop: !!this.loop, back: this.a }); wait(play); clearInterval(this.timer); this.timer = setInterval(() => { if (this.on && !this.loop && this.pos() >= this.b - .005) this.stop(true); }, 30);
+    this.ask('need', { from: 0, to: 1e6 }).then((r) => mine() && scsynth.load(r.need, null, 1)).catch(() => {});   // the rest of the piece, while this plays
+  }
+  // The mark that the music has started can come before the answer to the call
+  hear(turn) { const early = [], on = (e) => early.push(e); scsynth.addEventListener('play', on); return (id) => { scsynth.removeEventListener('play', on); if (turn !== this.turn) return; this.id = id; for (const e of early) if (e.id === id) { { if (this.marks[0][0] === Infinity) this.marks = []; this.marks.push([e.when, e.from]); } this.tell(null); } }; }
+  // A line that was moved in the sounds step and is not kept yet: [new start, new end]
+  moved(name, x, y) {
+    const near = (p, q) => Math.abs(p - q) < .0006; for (const [r, to] of this.s.moves || []) { const own = r.of === 'voiceMacro' ? this.s.run.sounds.find((q) => q.id === r.target || q.defName === r.target)?.voices[0] : r.target; if (name === (r.of === 'voiceMacro' ? `${PART[r.param]}:${own}` : `${r.target}:${PART[r.param]}`) && near(x, r.a) && near(y, r.b)) return [to.a, to.b]; } return null;
+  }
+  mix() { if (playing === this || !playing) this.s.run.voices.forEach((_, i) => scsynth.voice(i, this.s.level(i))); }
+  level(i) { return this.on && this.id ? scsynth.peak(i) : 0; }
   // One note, now: what you hear while you drag a note
-  touch(i, key, vel = .7) { this.build(); const t = ctx.currentTime; tone(this.strips[i].kind, this.strips[i].input, t, .22, key, vel, this.live); }
+  touch(i, key, vel = .7) { if (!this.s.sendTo) return; wake(); this.last = [i, key, vel]; if (this.touching) return; this.touching = (async () => { while (this.last) { await this.prepare(); const [voice, k, v] = this.last || []; this.last = null; if (voice == null) break; if (!this.on) scsynth.letIn(); await this.ask('note', { voice, key: k, vel: v }); } })().catch((e) => { this.trouble = e.message; this.s.say('sound'); }).finally(() => { this.touching = null; }); }
   // Song time heard right now
-  pos() { const now = ctx.currentTime; while (this.marks.length > 1 && this.marks[1][0] <= now) this.marks.shift(); const [t, p] = this.marks[0]; return Math.max(p, p + now - t); }
-  fill() {
-    if (this.stopAt && ctx.currentTime > this.stopAt) return this.stop();
-    for (let guard = 0; guard < 8; guard++) {
-      const [t, p] = this.marks.at(-1), want = p + ctx.currentTime + .16 - t, to = Math.min(want, this.b); if (to <= this.done || this.stopAt) return;
-      this.send(this.done, to, t - p); this.done = to; this.fresh = false;
-      if (to < this.b) return;
-      if (this.loop) { this.marks.push([t + this.b - p, this.loop[0]]); this.done = this.loop[0]; this.b = this.loop[1]; this.fresh = true; } else this.stopAt = t + this.b - p + .1;
-    }
-  }
-  send(from, to, shift) {
-    this.s.notes().forEach((list, i) => {
-      if (!this.s.level(i) && !this.keys?.has(i)) return; let lo = 0, hi = list.length; while (lo < hi) { const m = lo + hi >> 1; list[m][0] < from ? lo = m + 1 : hi = m; }
-      const one = ([t, d, k, v], start) => { const len = Math.min(t + d, this.b) - start; if (len < .012) return; const own = this.own.get(i); own ? own.note(start + shift, k, v, len) : tone(this.strips[i].kind, this.strips[i].input, start + shift, len, k, v, this.live); };
-      if (this.fresh) for (let j = lo - 1; j >= Math.max(0, lo - 24); j--) if (list[j][0] + list[j][1] > from + .05) one(list[j], from);      // a note that is already sounding when you press play
-      for (; lo < list.length && list[lo][0] < to; lo++) one(list[lo], list[lo][0]);
-    });
-  }
-  hush() { if (!ctx) return; const t = ctx.currentTime; for (const { g } of this.live) { g.gain.cancelScheduledValues(t); g.gain.setTargetAtTime(0, t, .008); } this.live.clear(); for (const o of this.own.values()) o.quiet(); this.stopAt = 0; }
-  stop() { if (!this.on) return; this.on = false; clearInterval(this.timer); const at = this.pos(); this.hush(); this.s.stopped(at); }
+  pos() { const now = audio().currentTime - (audio().outputLatency || 0); while (this.marks.length > 1 && this.marks[1][0] <= now) this.marks.shift(); const [t, p] = this.marks[0]; return t === Infinity ? p : Math.min(this.b, Math.max(p, p + now - t)); }
+  stop(end) { if (!this.on) return; const at = this.pos(); this.on = false; this.turn++; clearInterval(this.timer); this.step = null; if (this.s.sendTo) end && this.b >= this.s.run.duration - .1 ? this.ring() : scsynth.halt(); this.s.stopped(at); if (this.trouble) this.s.say('sound'); }
+  ring() { const turn = this.turn; setTimeout(() => { if (turn === this.turn && playing === this) scsynth.halt(1); }, 3000); }   // the last chord may fade out
 }

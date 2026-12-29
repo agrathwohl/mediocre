@@ -1,5 +1,6 @@
 import { El, html, I, define, show, markup, loadRun, many } from '../lib/element.js';
 import { Studio } from '../lib/studio.js';
+import { call } from '../lib/server.js';
 import { pieceOf, writtenNow, sectionNotes, drawNotes, firstLine, aboutText } from '../lib/piece.js';
 import { deal } from '../lib/ideas.js';
 // The whole piece as blocks. A written part can be heard, the one that is being written fills while you look, and one that is not written yet can still be changed.
@@ -41,7 +42,7 @@ define('ms-piece', class extends El {
     for (const m of this.moves) { if (!m.file) continue; const f = ['abc', 'partials', 'iterations', 'branches'].flatMap((k) => this.s.artifacts[k] || []).find((x) => x.relPath === m.file), stamp = `${m.file}:${f?.size}:${f?.mtimeMs}`, was = this.runs[m.n]; if (was?.stamp === stamp || was?.loading === stamp) continue;
       const slot = this.runs[m.n] ??= { run: { sections: [] } }; slot.loading = stamp; loadRun(`/api/studio/run?file=${encodeURIComponent(m.file)}&t=${encodeURIComponent(stamp)}`).then((run) => { if (slot.loading !== stamp) return; slot.stamp = stamp; slot.loading = null; slot.run = run; slot.notes = []; if (!slot.studio?.playing) slot.studio = null; this.rows(); this.panel(); this.paint(); }, () => { slot.loading = null; }); }
   }
-  studioOf(m) { const x = this.runs[m.n]; if (!x?.stamp) return null; if (!x.studio) { x.studio = new Studio(x.run); x.studio.addEventListener('tick', () => this.words()); x.studio.addEventListener('change', (e) => { if (e.detail.what === 'play') { this.rows(); this.panel(); } }); } return x.studio; }
+  studioOf(m) { const x = this.runs[m.n]; if (!x?.stamp) return null; if (!x.studio) { x.studio = new Studio(x.run, { send: call, source: m.file }); x.studio.addEventListener('tick', () => this.words()); x.studio.addEventListener('change', (e) => { if (e.detail.what === 'play') { this.rows(); this.panel(); } }); } return x.studio; }
 
   rows() {
     const one = (m) => {
