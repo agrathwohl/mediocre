@@ -715,6 +715,7 @@ export async function orchestratePostProcessing(options) {
     objectMode = true,
     userInstructions = '',
     cueContext = null,
+    onIterationComplete = null,
   } = options;
 
   let maxIterations = configMaxIterations;
@@ -933,6 +934,17 @@ export async function orchestratePostProcessing(options) {
       // Calculate average score
       const scoreValues = Object.values(qaResult.scores);
       const avgScore = scoreValues.reduce((sum, s) => sum + s, 0) / scoreValues.length;
+
+      // Optional hook before Gate 3 (e.g. build bespoke SC3 patch right after iteration 1 in --web mode)
+      if (typeof onIterationComplete === 'function') {
+        await onIterationComplete({
+          iteration: iteration + 1,
+          iterPath,
+          abc: newAbc,
+          qaResult,
+          decision,
+        });
+      }
 
       // ── GATE 3: Agent produced output, QA scored it ──
       if (gateController) {

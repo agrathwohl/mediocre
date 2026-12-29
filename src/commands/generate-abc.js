@@ -23,6 +23,34 @@ import { WebGateController } from '../control/web-gate-controller.js';
 import { selectDrumKit } from '../agents/drum-arranger/index.js';
 import { planMovements } from '../agents/movement-planner/index.js';
 
+/**
+ * In --web interactive mode with --sc3 enabled, build the full bespoke SC3 patch
+ * (honoring --sc3-elevenlabs, --sc3-manifest, etc., without blocking on JACK render
+ * or a redundant sc3_mix gate) right after Iteration 1 completes so browser SuperSonic
+ * plays the real bespoke SynthDefs, insert FX, and vocals during all interactive reviews,
+ * bar edits, and forks.
+ */
+function makeEarlyWebSc3Hook(options) {
+  if (!options.web || !options.sc3) return null;
+  let built = false;
+  return async ({ iteration, iterPath }) => {
+    if (built || iteration !== 1 || !iterPath) return;
+    built = true;
+    try {
+      console.log(`\n⚡ Building early bespoke SC3 patch for interactive Studio preview (${path.basename(iterPath)})...`);
+      const { runSc3WorkflowForFiles } = await import('./generate-sc3.js');
+      await runSc3WorkflowForFiles([iterPath], {
+        ...(options.sc3Options || {}),
+        render: false,
+        gateController: null,
+        reuseExistingMidi: false,
+      });
+    } catch (sc3Err) {
+      console.warn(`⚠️ Early interactive SC3 patch build failed (Studio will fall back to deterministic preview until final SC3): ${sc3Err.message}`);
+    }
+  };
+}
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -493,6 +521,7 @@ ${mvtDescription.analysis}`;
                 gateController: mvtGate,
                 objectMode: options.objectMode !== false,
                 userInstructions: mvtPostProcessInstructions,
+                onIterationComplete: makeEarlyWebSc3Hook(options),
               });
               if (mvtGate) mvtGate.close();
 
@@ -833,6 +862,7 @@ ${description.analysis}`;
               gateController,
               objectMode: options.objectMode !== false,
               userInstructions,
+              onIterationComplete: makeEarlyWebSc3Hook(options),
             });
 
             if (gateController) gateController.close();

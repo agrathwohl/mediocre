@@ -297,6 +297,8 @@ addSc3Options(
           refreshResearch: options.refreshResearch || false,
           temperature: options.temperature,
           skipDescription: options.description === false,
+          sc3: runSc3,
+          sc3Options: runSc3 ? buildSc3Options(options) : null,
         };
 
         const files = await generateAbc(genreOptions);
