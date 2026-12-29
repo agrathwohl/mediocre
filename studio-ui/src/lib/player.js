@@ -22,6 +22,8 @@ export class Player {
   }
   // Other notes, while the music goes on: the old ones play until the new ones are ready
   swap() { if (!this.on || !this.id) return; const turn = ++this.turn; this.start(turn, true).catch((e) => { if (turn !== this.turn) return; console.error(e); this.trouble = e.message; this.stop(); }); }
+  // The run has made a patch for this score: hear that one from here on. When it does not start, the old one goes on
+  fresh() { if (!this.on) return this.warm(); if (!(this.id > 0)) return void setTimeout(() => this.fresh(), 1500); const turn = ++this.turn; this.start(turn, true).catch((e) => { console.error(e); if (turn === this.turn) this.tell(null); }); }
   async start(turn, swap) {
     const slow = setTimeout(() => turn === this.turn && this.tell('Starting SuperCollider'), 250), mine = () => turn === this.turn && this.on;
     try { await this.prepare(); } finally { clearTimeout(slow); } if (!mine()) return;

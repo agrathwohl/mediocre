@@ -24,7 +24,7 @@ define('ms-open', class extends El {
     this.stopListening = listen(q.get('run'), (what, data) => {
       if (what === 'live') { this.live.take(data); return this.breathe(); } if (what === 'wishes') { if (this.state) this.state.wishes = data; const n = this.$('ms-gate'); if (n?.gate && !n.busy && !n.done) { n.wishes = this.reviews; n.draw(); } this.tellNews(); return this.plan(); } if (what === 'pulse') { if (!this.live.now) this.live.beats.push([Date.now(), data.bytesDelta || 0]); return; }
       if (what === 'lost') this.lost = true; else if (what === 'found') this.lost = false; else if (what === 'state') { this.state = data; this.gates = data.gateStatus; this.jobs = data.jobs; } else if (what === 'gate') this.gates = data; else if (what === 'studio_event') { if (data.type === 'jobs') { this.jobs = data.jobs; this.work(); this.plan(); this.forks(); this.$('ms-brief')?.feed?.(this.jobs); } return; } else return;
-      this.top(); if (this.state) { this.settle(); this.breathe(); }
+      this.top(); if (this.state) { this.settle(); this.breathe(); } if (what === 'state') this.newPatch();
     });
     this.addEventListener('go-to', (e) => this.jump(e.detail.step, e.detail.file, e.detail.bars)); this.addEventListener('again', (e) => this.again(e.detail));
     this.addEventListener('halt', async (e) => { try { this.gates = await call('POST /api/gate/mode', { pauseAtNextBoundary: e.detail.on }); } catch (x) { this.trouble = x.message; } this.breathe(); this.tellNews(); this.trouble = null; }); this.addEventListener('answered', () => { this.follow = true; }); addEventListener('beforeunload', (e) => { if (this.studio?.unsaved) e.preventDefault(); });
@@ -37,6 +37,12 @@ define('ms-open', class extends El {
   node(file) { return this.state.tree?.nodes.find((n) => n.files?.abc === file); } get gate() { return this.gates?.pendingGate; }
   // A question that needs no page of its own: go on, or stop. Before the notes are written you change the parts in the piece itself
   get quick() { const g = this.gate; return g && this.state?.wishes && ['blueprint', 'segment', 'sc3_mix'].includes(g.gateType) ? STOPS[g.gateType] : null; }
+  // The run can make the patch long before it is finished. What plays with standard sounds, or with an older patch, changes over by itself
+  newPatch() {
+    const move = (f) => +(/_mvt(\d+)-/.exec(f)?.[1] || 1), now = {}, was = this.scds; for (const f of this.state.artifacts.scd || []) (now[move(f.name)] ??= []).push(`${f.relPath}:${f.mtimeMs}`); this.scds = Object.fromEntries(Object.entries(now).map(([m, l]) => [m, l.sort().join()])); if (!was) return;
+    const pieces = Object.values(this.$('ms-piece')?.runs || {}).map((x) => x.studio).filter((s) => s?.playing);
+    for (const s of [this.studio, ...pieces]) if (s && String(s.source).endsWith('.abc') && this.scds[move(s.source)] !== was[move(s.source)]) (s.patch ?? s.player).fresh?.();
+  }
   // What is being done at this second, on every page
   breathe() {
     const s = this.state; if (!s) return; const now = this.live.now; let old = null; if (!now && s.isLive) { const p = progress({ ...s, gateStatus: this.gates }, this.jobs), at = [...(s.steps || []).map((x) => Date.parse(x.at)), ...['partials', 'iterations', 'abc'].flatMap((k) => (s.artifacts[k] || []).map((f) => f.mtimeMs || 0)), Date.parse(s.run?.startedAt) || 0]; old = { text: s.activeCall?.displayLabel || p.now || nowText(p), says: s.runHere && s.wishes ? 'Getting ready' : 'This run began with the older program, so its words come only when a step ends', since: Math.max(...at) }; }
