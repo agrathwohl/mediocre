@@ -1,5 +1,8 @@
 /* The bar stays in view. What scrolls under it fades out, and a part you jump to or tab into stops above it. */
 ms-transport { position: sticky; bottom: 0; z-index: 5; padding: 34px 0 10px; margin-top: -34px; background: linear-gradient(transparent, var(--ground) 34px); border: 0; border-radius: 0; pointer-events: none; }
 ms-transport .pad { padding-block: 10px; pointer-events: auto; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 10px; }
-html:has(ms-transport) { scroll-padding-bottom: 100px; }
+ms-transport .seek { display: block; width: 100%; height: 22px; min-height: 0; margin: -6px 0 4px; appearance: none; cursor: pointer; } ms-transport .seek::-webkit-slider-runnable-track { height: 5px; border-radius: 3px; background: linear-gradient(90deg, var(--sound) var(--at, 0%), var(--line-strong) 0); } ms-transport .seek::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; margin-top: -4.5px; border-radius: 50%; background: var(--sound); }
+ms-transport .seek::-moz-range-track { height: 5px; border-radius: 3px; background: var(--line-strong); } ms-transport .seek::-moz-range-progress { height: 5px; border-radius: 3px; background: var(--sound); } ms-transport .seek::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: var(--sound); }
+html:has(ms-transport) { scroll-padding-bottom: 120px; }
 @media (max-width: 600px) { ms-transport .small > span { display: none; } ms-transport .where { font-size: 14px; } html:has(ms-transport) { scroll-padding-bottom: 130px; } }
+ms-transport .lack { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 6px; }

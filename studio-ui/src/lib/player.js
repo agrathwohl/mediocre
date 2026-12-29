@@ -4,6 +4,7 @@ import { call } from './server.js';
 export { wake, audio };
 const mb = (n) => `${Math.max(1, Math.round(n / 1e6))}`;
 let playing = null; export function silenceOthers(who) { if (playing && playing !== who) playing.stop(); playing = who; }
+const STRIP = { hpf: 'vHpf', lpf: 'vSecLpf', trim: 'vTrim', pan: 'vCcPan', fxSend: 'vCcRev', dynEq: 'vDynEq', detune: 'vDetune' };   // the same names as in src/console/ramp-edit.js
 const PART = { paramA: 'paramA', paramB: 'paramB', macroA: 'vMacroA', macroB: 'vMacroB', amt: 'amt' };
 
 export class Player {
@@ -37,7 +38,7 @@ export class Player {
   hear(turn) { const early = [], on = (e) => early.push(e); scsynth.addEventListener('play', on); return (id) => { scsynth.removeEventListener('play', on); if (turn !== this.turn) return; this.id = id; for (const e of early) if (e.id === id) { { if (this.marks[0][0] === Infinity) this.marks = []; this.marks.push([e.when, e.from]); } this.tell(null); } }; }
   // A line that was moved in the sounds step and is not kept yet: [new start, new end]
   moved(name, x, y, at) {
-    const near = (p, q) => Math.abs(p - q) < .0006; for (const [r, to] of this.s.moves || []) { const own = r.of === 'voiceMacro' ? this.s.run.sounds.find((q) => q.id === r.target || q.defName === r.target)?.voices[0] : r.target; if (name === (r.of === 'voiceMacro' ? `${PART[r.param]}:${own}` : `${r.target}:${PART[r.param]}`) && near(x, r.a) && near(y, r.b) && (at == null || Math.abs(this.s.start(r.from) - at) < .4)) return [to.a, to.b, this.s.end(r.to) - this.s.start(r.from)]; } return null;
+    const near = (p, q) => Math.abs(p - q) < .0006; for (const [r, to] of this.s.moves || []) { const own = r.of === 'voiceMacro' ? this.s.run.sounds.find((q) => q.id === r.target || q.defName === r.target)?.voices[0] : r.target; if (name === (r.of === 'strip' ? `${STRIP[r.param]}:${r.target}` : r.of === 'global' ? r.param : r.of === 'voiceMacro' ? `${PART[r.param]}:${own}` : `${r.target}:${PART[r.param]}`) && near(x, r.a) && near(y, r.b) && (at == null || Math.abs(this.s.start(r.from) - at) < .4)) return [to.a, to.b, this.s.end(r.to) - this.s.start(r.from)]; } return null;
   }
   mix() { if (playing === this || !playing) this.s.run.voices.forEach((_, i) => scsynth.voice(i, this.s.level(i))); }
   rebase(trims) { scsynth.rebase(trims); }
@@ -48,6 +49,6 @@ export class Player {
   touch(i, key, vel = .7) { if (!this.s.sendTo) return; wake(); this.last = [i, key, vel]; if (this.touching) return; this.touching = (async () => { while (this.last) { await this.prepare(); const [voice, k, v] = this.last || []; this.last = null; if (voice == null) break; if (!this.on) { await scsynth.quiet(); if (!this.on) scsynth.letIn(); } await this.ask('note', { voice, key: k, vel: v }); } })().catch((e) => { this.trouble = e.message; this.s.say('sound'); }).finally(() => { this.touching = null; }); }
   // Song time heard right now
   pos() { const now = audio().currentTime - (audio().outputLatency || 0); while (this.marks.length > 1 && this.marks[1][0] <= now) this.marks.shift(); const [t, p] = this.marks[0]; return t === Infinity ? p : Math.min(this.b, Math.max(p, p + now - t)); }
-  stop(end, taken) { if (!this.on) return; const at = this.pos(); this.on = false; this.turn++; clearInterval(this.timer); this.step = null; if (this.s.sendTo && !taken) end && this.b >= this.s.run.duration - .1 ? this.ring() : scsynth.halt(); this.s.stopped(at); if (this.trouble) this.s.say('sound'); }
+  stop(end, taken) { if (!this.on) return; const at = this.pos(); this.on = false; this.turn++; clearInterval(this.timer); this.step = null; if (this.s.sendTo && !taken) end && (this.ringOut || this.b >= this.s.run.duration - .1) ? this.ring() : scsynth.halt(); this.s.stopped(at); if (this.trouble) this.s.say('sound'); }
   ring() { const turn = this.turn; setTimeout(() => { if (turn === this.turn && playing === this) scsynth.halt(1); }, 3000); }   // the last chord may fade out
 }

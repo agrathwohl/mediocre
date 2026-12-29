@@ -1,7 +1,7 @@
 // What every component on the page agrees on: the run, what you have marked, who you hear, what is playing, and every change you made.
 // A component changes nothing by itself. It calls a method here, and everything that shows the same thing follows.
 import { parseScoreModel, diffAbcScores } from './score.js';
-import { drumMap, readBar, rewrite } from './abc-notes.js';
+import { drumMap, mark, readBar, rewrite } from './abc-notes.js';
 import { Player } from './player.js';
 import { Tape } from './tape.js';
 
@@ -9,7 +9,7 @@ export const fileUrl = (path) => `/api/file?download=1&path=${encodeURIComponent
 export class Studio extends EventTarget {
   constructor(run, { send, source } = {}) {
     super(); this.run = run; this.sendTo = send; this.source = source || run.file || run.patch; this.player = new Player(this);
-    this.nBars = run.bars.length - 1; this.sel = { from: 1, to: Math.min(4, this.nBars), voices: null };
+    this.nBars = run.bars.length - 1; this.sel = this.nothing; label(run.voices);
     this.solo = new Set(); this.mute = new Set(); this.gains = run.voices.map(() => 1); this.faint = false; this.loop = false; this.at = 0;
     this.versions = { now: run.voices.map((v) => v.events) }; this.version = 'now'; this.abc = run.abc || null; this.edits = []; this.draft = null;
     if (this.abc) { this.model = parseScoreModel(this.abc); this.drums = drumMap(this.abc); }
@@ -32,7 +32,9 @@ export class Studio extends EventTarget {
   end(bar) { return this.run.bars[bar]; }
   section(bar) { return this.run.sections.find((s) => bar >= s.from && bar <= s.to); }
 
-  // marking
+  // marking. With nothing marked, sel is the whole piece and none is true: Play plays it all, and nothing can be changed by one click.
+  get nothing() { return { from: 1, to: this.nBars, voices: null, none: true }; }
+  unmark() { if (this.sel.none) return; this.sel = this.nothing; if (this.loop) this.setLoop(false); this.say('select'); }
   select(from, to = from, voices = this.sel.voices) {
     if (from > to) [from, to] = [to, from]; const cap = (b) => Math.max(1, Math.min(this.nBars, Math.round(b)));
     const all = !voices || voices.length === 0 || voices.length === this.run.voices.length;
@@ -40,9 +42,10 @@ export class Studio extends EventTarget {
     if (this.playing && this.loop) this.playSelection();
   }
   get marked() { return this.sel.voices ?? this.run.voices.map((_, i) => i); }
-  words(sel = this.sel) {
-    const v = sel.voices, bars = sel.from === sel.to ? `bar ${sel.from}` : `bars ${sel.from} to ${sel.to}`, names = (v || []).map((i) => this.run.voices[i].id);
-    return `${!v ? 'all voices' : names.length > 3 ? `${names.length} voices` : names.join(' + ')}, ${bars}`;
+  // How a person says it. For the composer the names are the ones in the score: words(sel, 'id')
+  words(sel = this.sel, name = 'label') {
+    if (sel.none) return 'the whole piece'; const v = sel.voices, bars = sel.from === sel.to ? `bar ${sel.from}` : `bars ${sel.from} to ${sel.to}`, names = (v || []).map((i) => this.run.voices[i][name]);
+    return `${!v ? 'all voices' : names.length > 3 && name === 'label' ? `${names.length} voices` : names.join(' + ')}, ${bars}`;
   }
 
   // who you hear
@@ -108,7 +111,10 @@ export class Studio extends EventTarget {
     const before = new Map(where.voices.map((v) => [v, where.to < this.nBars ? near(this.opts(v, where.to + 1).loud) : null]));
     return this.change(`Loudness ${mark}`, (t, v, n) => n > where.to ? (LEAD.test(t) || !before.get(v) ? t : `!${before.get(v)}!${t}`) : (n === where.from ? `!${mark}!` : '') + t.replace(/!(?:p+|mp|mf|f+)!/g, ''), { ...where, to: Math.min(this.nBars, where.to + 1) });
   }
-  get where() { return { from: this.sel.from, to: this.sel.to, voices: this.marked }; }
+  // Puts a mark on every note, or takes it off when every note has it
+  has(name, where = this.where) { let any = false; for (const v of where.voices) for (let n = where.from; n <= where.to; n++) { const t = this.bar(v, n)?.rawAbc; if (!t) continue; const state = mark(t, name, null, this.opts(v, n)); if (state === false) return false; any ||= state === true; } return any; }
+  mark(name, word, where = this.where) { const on = !this.has(name, where); return this.change(`${on ? word : `No ${word.toLowerCase()}`}`, (t, v, n) => mark(t, name, on, this.opts(v, n), /-\s*$/.test((this.bar(v, n - 1)?.rawAbc || '').replace(/[|\]:]+\s*$/, ''))), where); }
+  get where() { return this.sel.none ? { from: 1, to: 0, voices: [] } : { from: this.sel.from, to: this.sel.to, voices: this.marked }; }
   dropDraft() { if (!this.draft) return; this.draft = null; delete this.versions.draft; this.version = 'now'; this.say('draft'); }
   async keep() {
     const d = this.draft; if (!d || this.saving) return; const put = (model, voice, n) => model.voices[voice].bars[n - 1].rawAbc;
@@ -156,3 +162,5 @@ export class Studio extends EventTarget {
   }
 }
 export const hue = (i, n) => `oklch(.8 .13 ${Math.round((i * 360 / Math.max(n, 6) + 25) % 360)})`;
+// The name a person reads. What stands in brackets is left out, unless two voices would then have the same name. When they are still the same, they get a number
+function label(voices) { const plain = voices.map((v) => (!v.name || /^Voice \d+$/.test(v.name) ? v.id : v.name.replace(/\s*\([^)]*\)/g, '').trim() || v.name)); voices.forEach((v, i) => { v.label = plain.indexOf(plain[i]) === plain.lastIndexOf(plain[i]) ? plain[i] : v.name; }); const now = voices.map((v) => v.label); voices.forEach((v, i) => { if (now.indexOf(now[i]) !== now.lastIndexOf(now[i])) v.label = `${now[i]} ${now.slice(0, i + 1).filter((x) => x === now[i]).length}`; }); }

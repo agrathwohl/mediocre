@@ -178,10 +178,10 @@ export class StudioJobRunner {
   }
 
   /** Measures a recording that was made in the terminal (`first`) or was broken off */
-  runLook({ patch, patchRel, take = 'first' }) {
+  runLook({ patch, patchRel, take = 'first', page = false }) {
     const same = [...this.jobs.values()].find((j) => j.kind === 'take-look' && j.about.patch === patchRel && j.about.take === take && j.status === 'running');
     if (same) return this.list().find((j) => j.id === same.id);
-    return this._spawnJob({ kind: 'take-look', about: { patch: patchRel, take }, label: `Measuring · ${path.basename(patch)}`, cmd: process.execPath, args: [fileURLToPath(new URL('./take-job.js', import.meta.url)), 'look', patch, '--id', take] });
+    return this._spawnJob({ kind: 'take-look', about: { patch: patchRel, take }, label: `Measuring · ${path.basename(patch)}`, cmd: process.execPath, args: [fileURLToPath(new URL('./take-job.js', import.meta.url)), page ? 'page' : 'look', patch, '--id', take] });
   }
 
   runPlugins({ manifest, manifestRel, defs, native = false, install = false }) {

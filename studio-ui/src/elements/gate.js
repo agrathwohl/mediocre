@@ -16,7 +16,7 @@ define('ms-gate', class extends El {
   get issues() { const rank = { major: 0, critical: 0, minor: 1 }; return this.sorted ??= [...this.review?.issues || []].sort((a, b) => (rank[a.severity] ?? 1) - (rank[b.severity] ?? 1)); }
   get replanned() { return this.plan ? this.plan.segments.filter((x, i) => x.brief !== this.p.segmentPlan.segments[i].brief).length : 0; }
   get message() {
-    if (!this.stop.words) return ''; const s = this.studio, own = [...(this.wishes || []).map((w) => w.text), ...(s?.asks || []).filter((a) => !a.sent).map((a) => `${a.where}: ${a.text}`)], hand = s?.byHand || [], fix = [...this.picked].map((i) => { const x = this.issues[i]; return `${x.description}${x.location ? ` (${x.location})` : ''}`; });
+    if (!this.stop.words) return ''; const s = this.studio, own = [...(this.wishes || []).map((w) => w.text), ...(s?.asks || []).filter((a) => !a.sent).map((a) => `${a.at || a.where}: ${a.text}`)], hand = s?.byHand || [], fix = [...this.picked].map((i) => { const x = this.issues[i]; return `${x.description}${x.location ? ` (${x.location})` : ''}`; });
     const bars = hand.length ? `I changed ${many(hand.length, 'bar')} by hand. Put ${hand.length > 1 ? 'them' : 'it'} in exactly as written here:\n${hand.map((h) => `   Voice ${h.id}, bar ${h.bar}: ${h.text}`).join('\n')}` : '', all = [this.extra, bars, ...own, ...fix].filter(Boolean); this.count = own.length + fix.length + !!this.extra + hand.length;
     return all.length ? all.map((t, i) => `${i + 1}. ${t}`).join('\n') + '\nLeave everything else as it is.' : '';
   }
@@ -33,7 +33,7 @@ define('ms-gate', class extends El {
       ${this.issues.length > 4 ? html`<div class="pad"><button class="b bare" data-do="all" data-key="g-all">${this.more ? 'Show fewer' : `Show the other ${this.issues.length - 4}`}</button></div>` : ''}</div>` : ''}
       <div class="pad stack">${stop.words ? html`<div><label for="g-own">Or in your own words</label><textarea id="g-own" rows="2" placeholder="Anything about the whole piece">${this.extra || ''}</textarea></div>` : ''}
       ${this.wishes?.length && stop.words ? html`<div class="small"><span class="tag you">${many(this.wishes.length, 'wish', 'wishes')} from you</span><ul>${this.wishes.map((w) => html`<li>${w.text}</li>`)}</ul></div>` : ''}
-      ${(s?.asks || []).some((a) => !a.sent) && stop.words ? html`<p class="small"><span class="tag you">${many(s.asks.filter((a) => !a.sent).length, 'pinned note')}</span> ${s.asks.filter((a) => !a.sent).map((a) => a.where).join('; ')}</p>` : ''}
+      ${(s?.asks || []).some((a) => !a.sent) && stop.words ? html`<p class="small"><span class="tag you">${many(s.asks.filter((a) => !a.sent).length, 'saved wish', 'saved wishes')}</span> ${s.asks.filter((a) => !a.sent).map((a) => a.where).join('; ')}</p>` : ''}
       ${hand && stop.words ? html`<p class="small"><span class="tag you">${many(hand, 'bar')} changed by hand</span> The run holds its own copy of the score, so it only gets your bars if you send them.</p>` : ''}
       ${msg ? html`<details class="small"><summary>Read exactly what the composer gets</summary><pre class="msg">${msg}</pre></details>` : ''}
       ${this.trouble ? html`<p role="alert"><span class="tag bad">Not sent</span> ${this.trouble}</p>` : ''}

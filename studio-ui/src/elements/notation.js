@@ -16,10 +16,11 @@ define('ms-notation', class extends El {
   turn(b) { this.as = b.dataset.as; this.go(); }
   get span() { const { from, to } = this.studio.sel; return [from, Math.min(to, from + MAX - 1)]; }
   go() {
+    this.hidden = !!this.studio.sel.none || !this.studio.abc; if (this.hidden) return;
     const s = this.studio, [a, b] = this.span, cut = b < s.sel.to; for (const x of this.$$('[role=radio]')) { x.setAttribute('aria-checked', x.dataset.as === this.as); }
     this.$('.what').textContent = s.words()[0].toUpperCase() + s.words().slice(1) + (cut ? `. Showing bars ${a} to ${b}` : '');
     this.page.className = 'page ' + this.as; this[this.as](a, b);
-    this.$('.tip').textContent = { sheet: 'Click a bar to mark it. Changed bars are yellow, and the bar you hear is blue.', roll: 'Drag a note up or down to change it. Hold Alt for quarter tones. Click a note, then use the arrow keys, or Delete to take it out.', text: 'Type in a bar. The sheet music, the piano roll and what you hear all follow.' }[this.as];
+    this.$('.tip').textContent = { sheet: 'Click a bar to mark only that one. Changed bars are yellow, and the bar you hear is blue.', roll: 'Drag a note up or down to change it. Hold Alt for quarter tones. Click a note, then use the arrow keys, or Delete to take it out.', text: 'Type in a bar. The sheet music, the piano roll and what you hear all follow.' }[this.as];
   }
   get score() { return this.studio.draft?.abc || this.studio.abc; }
 
@@ -74,7 +75,7 @@ define('ms-notation', class extends El {
   // ABC text, one bar a line
   text(a, b) {
     const s = this.studio, vs = s.marked, isNew = new Set((s.draft?.places || []).map((p) => p.join(':'))), focus = document.activeElement; if (this.page.contains(focus) && focus.dataset.v) { this.sums(); return; }
-    show(this.page, html`<div class="lines">${vs.slice(0, 4).map((v) => html`<h4 class="small"><i class="lane-dot" style="--c:${hue(v, s.run.voices.length)}"></i> ${s.run.voices[v].name}</h4>${Array.from({ length: b - a + 1 }, (_, i) => a + i).map((n) => html`<div class="line ${isNew.has(`${v}:${n}`) ? 'new' : ''}" data-n="${n}" data-v="${v}"><label for="${this.id}-t${v}-${n}" class="num">${n}</label><textarea id="${this.id}-t${v}-${n}" data-v="${v}" data-n="${n}" rows="1" spellcheck="false">${s.bar(v, n)?.rawAbc.trim() ?? ''}</textarea><span class="sum small"></span></div>`)}`)}${vs.length > 4 ? html`<p class="soft small">Showing the first 4 voices. Mark one voice to see it alone.</p>` : ''}</div>`); this.sums();
+    show(this.page, html`<div class="lines">${vs.slice(0, 4).map((v) => html`<h4 class="small"><i class="lane-dot" style="--c:${hue(v, s.run.voices.length)}"></i> ${s.run.voices[v].label}</h4>${Array.from({ length: b - a + 1 }, (_, i) => a + i).map((n) => html`<div class="line ${isNew.has(`${v}:${n}`) ? 'new' : ''}" data-n="${n}" data-v="${v}"><label for="${this.id}-t${v}-${n}" class="num">${n}</label><textarea id="${this.id}-t${v}-${n}" data-v="${v}" data-n="${n}" rows="1" spellcheck="false">${s.bar(v, n)?.rawAbc.trim() ?? ''}</textarea><span class="sum small"></span></div>`)}`)}${vs.length > 4 ? html`<p class="soft small">Showing the first 4 voices. Mark one voice to see it alone.</p>` : ''}</div>`); this.sums();
     this.page.firstChild.oninput = (e) => { const v = +e.target.dataset.v, n = +e.target.dataset.n; if (!e.target.value.trim()) return; this.busy = true; s.change('Typed a change', () => e.target.value.trim(), { from: n, to: n, voices: [v] }); this.busy = false; this.sums(); };
   }
   sums() { const s = this.studio; for (const r of this.$$('.line')) { const v = +r.dataset.v, n = +r.dataset.n, was = readBar(s.model.voices[v].bars[n - 1]?.rawAbc || '').total, now = readBar(r.querySelector('textarea').value).total, off = now - was, w = r.querySelector('.sum'); r.classList.toggle('new', !!s.draft?.patches.has(`${v}:${n}`)); r.classList.toggle('off', Math.abs(off) > .001); w.textContent = Math.abs(off) > .001 ? `${+Math.abs(off).toFixed(2)} ${off > 0 ? 'too long' : 'too short'}` : ''; } }

@@ -4,6 +4,7 @@
  *
  *   node src/console/take-job.js record PATCH.scd --id NAME [--start SEC --end SEC] [--from BAR --to BAR] [--play] [--stereo-only]
  *   node src/console/take-job.js look PATCH.scd [--id NAME]   measures a recording that was made in the terminal, or one that was broken off; does not change it
+ *   node src/console/take-job.js page PATCH.scd --id NAME      measures a recording that the page made. The patch itself need not be there
  *
  * SIGINT stops the recording. What was recorded until then is kept.
  */
@@ -17,7 +18,7 @@ const [, , what, given, ...rest] = process.argv;
 const has = (flag) => rest.includes(flag);
 const value = (flag) => (has(flag) ? rest[rest.indexOf(flag) + 1] : null);
 const patch = path.resolve(given || '');
-if (!['record', 'look'].includes(what) || !patch.endsWith('.scd') || !fs.existsSync(patch)) { console.error('ABORT: give record or look, and a .scd patch'); process.exit(2); }
+if (!['record', 'look', 'page'].includes(what) || !patch.endsWith('.scd') || (what !== 'page' && !fs.existsSync(patch))) { console.error('ABORT: give record or look, and a .scd patch'); process.exit(2); }
 const stem = path.basename(patch, '.scd');
 const home = takesHome(patch);
 const save = (file, data) => { fs.writeFileSync(`${file}.tmp`, JSON.stringify(data, null, 1)); fs.renameSync(`${file}.tmp`, file); };
@@ -41,13 +42,14 @@ function run(cmd, args, onChild = () => {}) {
   });
 }
 
-if (what === 'look') {
+if (what === 'look' || what === 'page') {
   const id = value('--id') || 'first';
   const t = readTakes(patch).find((x) => x.id === id);
   if (!t) { console.error('ABORT: there is no such recording of this patch'); process.exit(1); }
   const of = fs.statSync(t.multi || t.stereo).mtimeMs;
-  const own = id === 'first' ? { of } : { ...JSON.parse(fs.readFileSync(path.join(home, id, 'take.json'), 'utf-8')), state: 'stopped', why: 'The Studio was closed during this recording' };
+  const own = id === 'first' ? { of } : what === 'page' ? JSON.parse(fs.readFileSync(path.join(home, id, 'take.json'), 'utf-8')) : { ...JSON.parse(fs.readFileSync(path.join(home, id, 'take.json'), 'utf-8')), state: 'stopped', why: 'The Studio was closed during this recording' };
   const info = { ...own, ...lookAt({ stem: path.join(path.dirname(patch), stem), stereo: t.stereo, multi: t.multi, start: own.start || 0, end: own.end ?? null }) };
+  if (what === 'page') info.lead = 0;   // the page starts the file exactly at the first bar
   const log = path.join(home, id, `${stem}-sc3.log`);
   if (id !== 'first' && fs.existsSync(log)) Object.assign(info, samplesGone(fs.readFileSync(log, 'utf-8')));
   if (t.stereo) {

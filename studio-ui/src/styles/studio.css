@@ -1,24 +1,22 @@
 /* The Studio page: the score on the left, what you do to it on the right */
 ms-open { display: block; max-width: 1720px; margin: 0 auto; padding: 14px clamp(12px, 1.6vw, 26px) 0; }
-ms-open > header { display: grid; gap: 12px; padding-bottom: 14px; } ms-open header > div { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; } ms-open header .end { margin-left: auto; } ms-open h1 { font-size: 22px; font-weight: 680; margin-right: 6px; } ms-open header select { width: auto; max-width: min(340px, 100%); } ms-open .take { margin-left: auto; position: relative; } ms-open .take summary { list-style: none; } ms-open .take > summary::before { content: none; } ms-open .take > summary::-webkit-details-marker { display: none; } ms-open .take > div { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; display: grid; min-width: 100%; background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--round); overflow: hidden; box-shadow: 0 12px 30px #000a; } ms-open .take > div a { padding: 12px 16px; color: var(--ink, inherit); text-decoration: none; } ms-open .take > div a:hover { background: var(--line); }
+ms-open > header { display: grid; gap: 12px; padding-bottom: 14px; } ms-open header > div { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; } ms-open header .end { margin-left: auto; } ms-open h1 { font-size: 22px; font-weight: 680; margin-right: 6px; } ms-open header select { width: auto; max-width: min(340px, 100%); } ms-open .take { position: relative; } ms-open .take summary { list-style: none; } ms-open .take > summary::before { content: none; } ms-open .take > summary::-webkit-details-marker { display: none; } ms-open .take > div { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; display: grid; min-width: 100%; background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--round); overflow: hidden; box-shadow: 0 12px 30px #000a; } ms-open .take > div a { padding: 12px 16px; color: var(--ink, inherit); text-decoration: none; } ms-open .take > div a:hover { background: var(--line); }
 ms-open .news:not(:empty) { position: sticky; top: 8px; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 10px 16px; margin-bottom: 14px; background: #34390f; border-radius: 10px; }
 ms-open main { display: grid; gap: 16px; } ms-open main > ms-gate { max-width: 980px; }
 .desk { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 460px); gap: 16px; align-items: start; padding-bottom: 60px; } .desk > .ask:empty { display: none; }
-/* While the run waits, its question has the right side for itself and the bar editor stands under the score */
-.desk:has(ms-gate) { grid-template-rows: auto 1fr; } .desk:has(ms-gate) > .ask { grid-area: 1 / 2 / 3 / 3; } .desk:has(ms-gate) > ms-bar-editor { grid-area: 2 / 1; }
-.desk > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
-@media (max-width: 1180px) { .desk, .desk:has(ms-gate) { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; padding-bottom: 90px; } .desk > .ask, .desk:has(ms-gate) > .ask, .desk:has(ms-gate) > ms-bar-editor { grid-area: auto; } }
+/* The panel stays in view while you scroll, and scrolls by itself */
+.desk > ms-side { position: sticky; top: 8px; max-height: calc(100dvh - 124px); overflow: auto; overscroll-behavior: contain; }
+/* While the run waits, its question has the right side for itself and the panel stands under the score */
+.desk:has(ms-gate) { grid-template-rows: auto 1fr; } .desk:has(ms-gate) > .ask { grid-area: 1 / 2 / 3 / 3; } .desk:has(ms-gate) > ms-side { grid-area: 2 / 1; position: static; max-height: none; }
+.desk > .left, .desk > .ask { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+@media (max-width: 1180px) { .desk, .desk:has(ms-gate) { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; padding-bottom: 90px; } .desk > .ask, .desk:has(ms-gate) > .ask, .desk:has(ms-gate) > ms-side { grid-area: auto; } .desk > ms-side { position: static; max-height: none; } }
 ms-gate .plan ol { display: grid; gap: 18px; } ms-gate .plan li { display: grid; gap: 6px; } ms-gate .plan label { color: var(--ink); font-size: 15px; } ms-gate .plan textarea { max-height: 260px; } ms-gate .plan details li { display: block; padding: 4px 0; font-size: 14px; }
 /* In the narrow column every point gets its button on its own line */
 .ask ms-gate .points li { grid-template-columns: 22px minmax(0, 1fr); } .ask ms-gate .points li > :last-child { grid-column: 2; justify-self: start; text-align: left; }
-/* Sounds: the rows are the list, so the bench does not repeat it */
-.desk.sounds { grid-template-columns: repeat(2, minmax(0, 1fr)); } .desk.sounds ms-bench .shell { grid-template-columns: minmax(0, 1fr); } .desk.sounds ms-bench nav { display: none; } .desk.sounds ms-bench .apart { align-items: start; } .desk.sounds ms-bench pre { max-height: 240px; overflow: auto; background: var(--ground); padding: 12px; border-radius: var(--round); }
 .none { padding: 40px 24px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; } .none p { margin-top: 6px; color: var(--soft); }
-@media (max-width: 1180px) { .desk.sounds { grid-template-columns: minmax(0, 1fr); } }
-/* Record and mix */
-.desk.record ms-desk .levels .trial { margin: 0; } ms-desk[data-fixed] .strips { opacity: .35; pointer-events: none; }
 /* Plan */
 ms-open .plan { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding-bottom: 40px; } ms-open .ask-me { display: inline-flex; align-items: center; gap: 8px; } ms-run-line .call { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+ms-open .plan > .bar { display: contents; }
 ms-open .deep > summary { padding: 12px 4px; cursor: pointer; color: var(--soft); min-height: var(--tap); }
 /* A step that has nothing in it yet */
 .coming { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: clamp(20px, 3vw, 40px); display: grid; gap: 28px; } .coming h2 { font-size: 28px; margin-bottom: 8px; } .coming ol { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 28px; } .coming li { display: grid; gap: 4px; border-top: 2px solid var(--line-strong); padding-top: 14px; } .coming li .num { color: var(--sound); }

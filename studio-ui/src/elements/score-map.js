@@ -1,15 +1,15 @@
 import { El, html, I, define, show } from '../lib/element.js';
 import { hue } from '../lib/studio.js';
-// The whole movement on one screen. Drag across it to mark bars and voices; what you mark is what every other component works on.
-const HEAD = 34;
+// The whole movement on one screen, with a name, S, M and a level for each voice. Click to play from there. Drag to mark bars and voices; what you mark is what every other component works on.
+const HEAD = 62, DRAG = 6;   // three lines for the names of the parts, one for the bar numbers; a click may move this many pixels
+const db = (g) => g < .004 ? 'off' : `${20 * Math.log10(g) > 0 ? '+' : ''}${(20 * Math.log10(g)).toFixed(1)} dB`;
 define('ms-score-map', class extends El {
   start() {
-    const s = this.studio, n = s.run.voices.length; this.view0 = [1, s.nBars]; this.h = Math.max(30, Math.min(44, 440 / n));
-    show(this, html`<div class="pad apart"><div><h3 class="title">${s.run.title}</h3><p class="small soft">${n} voices, ${s.nBars} bars</p></div>
-      <div class="row"><div class="join" role="group" aria-label="Zoom"><button class="b" data-do="whole" data-key="m-all">Whole</button><button class="b" data-do="near" data-key="m-near">Marked bars</button></div></div></div>
-      <div class="map"><div class="names"></div><div class="field" tabindex="0" role="application" aria-label="Score map. Left and right move the mark, Shift with left and right makes it longer, up and down choose the voice, Enter plays it."><canvas></canvas><canvas class="top"></canvas></div></div><div class="pad under"></div>`);
-    this.field = this.$('.field'); [this.c, this.t] = this.$$('canvas'); this.names(); this.under(); this.paint();
-    this.on('select', () => { this.keepInView(); this.over(); this.under(); this.names(); }); this.on('mix', () => { this.names(); this.paint(); }); this.on('version draft edits versions', () => { this.paint(); this.under(); }); this.on('play', this.under); this.studio.addEventListener('tick', () => this.over());
+    const s = this.studio, n = s.run.voices.length; this.view0 = [1, s.nBars]; this.h = Math.max(34, Math.min(44, 430 / n));
+    show(this, html`<div class="map"><div class="names"></div><div class="field" tabindex="0" role="application" aria-label="Score of ${s.run.title}: ${n} voices, ${s.nBars} bars. Enter plays from the line. Left and right mark a bar, Shift with left and right marks more, up and down choose the voice, Escape takes the mark away."><canvas></canvas><canvas class="top"></canvas></div></div><div class="pad under"></div><div class="levels"></div>`);
+    this.field = this.$('.field'); [this.c, this.t] = this.$$('canvas'); this.names(); this.under(); this.levels(); this.paint();
+    this.on('select', () => { this.keepInView(); this.over(); this.under(); this.names(); }); this.on('mix', () => { if (this.moving) this.faders(); else this.names(); this.paint(); this.levels(); }); this.on('levels levels-in draft tape', () => this.levels()); this.on('version draft edits versions', () => { this.paint(); this.under(); }); this.on('play', this.under); this.studio.addEventListener('tick', () => { this.over(); this.meters(); });
+    this.addEventListener('input', (e) => { if (e.target.type === 'range') { this.moving = true; s.setGain(+e.target.dataset.i, (e.target.value / 100) ** 2 * 1.6); this.moving = false; } }); this.addEventListener('dblclick', (e) => { if (e.target.type === 'range') s.setGain(+e.target.dataset.i, 1); });
     this.size = new ResizeObserver(() => this.paint()); this.size.observe(this.field); this.hand();
   }
   get w() { return this.field.clientWidth; }
@@ -18,8 +18,8 @@ define('ms-score-map', class extends El {
   canvas(c) { const d = devicePixelRatio || 1, w = this.w, h = HEAD + this.h * this.studio.run.voices.length; if (c.width !== Math.round(w * d) || c.height !== Math.round(h * d)) { c.width = w * d; c.height = h * d; c.style.height = h + 'px'; } const g = c.getContext('2d'); g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, w, h); return [g, w, h]; }
   paint() {
     if (!this.w) return; const s = this.studio, { voices, sections, bars } = s.run, [g, w, h] = this.canvas(this.c), notes = s.notes(), dense = (this.view0[1] - this.view0[0]) > 40;
-    sections.forEach((q, i) => { const x0 = this.x(bars[q.from - 1]), x1 = this.x(bars[q.to]); if (x1 < 0 || x0 > w) return; g.fillStyle = i % 2 ? '#0c0e16' : '#12141f'; g.fillRect(x0, 0, x1 - x0, h); g.save(); g.beginPath(); g.rect(Math.max(0, x0), 0, Math.min(w, x1) - Math.max(0, x0) - 4, HEAD); g.clip(); g.fillStyle = '#c4cbe0'; g.font = '600 13px Inter, sans-serif'; const full = q.name.replace(/^[A-Z][\d-]*[A-Z]?:\s*/, ''), room = x1 - Math.max(0, x0) - 10; g.fillText(g.measureText(full).width <= room ? full : g.measureText(q.name.split(':')[0]).width <= room ? q.name.split(':')[0] : '', Math.max(0, x0) + 6, 21); g.restore(); });
-    const step = [1, 2, 4, 8, 16].find((k) => w / (this.view0[1] - this.view0[0] + 1) * k > 34) || 32;
+    sections.forEach((q, i) => { const x0 = this.x(bars[q.from - 1]), x1 = this.x(bars[q.to]); if (x1 < 0 || x0 > w) return; g.fillStyle = i % 2 ? '#0c0e16' : '#12141f'; g.fillRect(x0, 0, x1 - x0, h); g.fillStyle = '#c4cbe0'; g.font = '600 12px Inter, sans-serif'; const a = Math.max(0, x0) + 4; lines(g, q.name, Math.min(w, x1) - a - 2, 3).forEach((l, k) => g.fillText(l, a, 13 + k * 14)); });
+    const step = [1, 2, 4, 8, 16].find((k) => w / (this.view0[1] - this.view0[0] + 1) * k > 34) || 32; g.fillStyle = '#8d96b3'; g.font = '500 11px Inter, sans-serif'; for (let b = this.view0[0]; b <= this.view0[1]; b++) if (b === 1 || b % step === 0) { const x = this.x(bars[b - 1]); if (x + 3 + g.measureText(b).width < w && !(b === step && step > 1 && x < 18)) g.fillText(b, x + 3, HEAD - 6); }
     g.strokeStyle = '#232739'; g.lineWidth = 1; g.beginPath(); for (let b = this.view0[0]; b <= this.view0[1]; b++) if (!dense || b % 4 === 1) { const x = Math.round(this.x(bars[b - 1])) + .5; g.moveTo(x, HEAD); g.lineTo(x, h); } g.stroke(); this.step = step;
     voices.forEach((v, i) => {
       const y = HEAD + i * this.h, quiet = !s.level(i) || s.solo.size && !s.solo.has(i); g.strokeStyle = '#1c2030'; g.beginPath(); g.moveTo(0, y + .5); g.lineTo(w, y + .5); g.stroke();
@@ -30,37 +30,54 @@ define('ms-score-map', class extends El {
   }
   over() {
     if (!this.w) return; const s = this.studio, [g, w, h] = this.canvas(this.t), x0 = this.x(s.start(s.sel.from)), x1 = this.x(s.end(s.sel.to));
+    if (!s.sel.none) {
     g.fillStyle = 'rgba(232,255,64,.13)'; g.strokeStyle = '#e8ff40'; g.lineWidth = 1.5; const list = s.marked; let a = 0; while (a < list.length) { let b = a; while (list[b + 1] === list[b] + 1) b++; const y = HEAD + list[a] * this.h, y1 = HEAD + (list[b] + 1) * this.h; g.fillRect(x0, y, x1 - x0, y1 - y); g.strokeRect(x0 + .5, y + .5, x1 - x0 - 1, y1 - y - 1); a = b + 1; }
     g.fillStyle = '#e8ff40'; g.beginPath(); g.moveTo(x0, HEAD); g.lineTo(x0 + 9, HEAD); g.lineTo(x0, HEAD - 9); g.moveTo(x1, HEAD); g.lineTo(x1 - 9, HEAD); g.lineTo(x1, HEAD - 9); g.fill();
+    }
     const x = this.x(s.at); if (x >= -1 && x <= w + 1) { g.fillStyle = '#00e0f0'; g.fillRect(x - .75, HEAD - 8, 1.5, h); g.beginPath(); g.moveTo(x - 6, HEAD - 14); g.lineTo(x + 6, HEAD - 14); g.lineTo(x, HEAD - 6); g.fill(); }
   }
   names() {
-    const s = this.studio, n = s.run.voices.length; show(this.$('.names'), html`<div style="height:${HEAD}px"></div>${s.run.voices.map((v, i) => html`<div class="name ${s.marked.includes(i) && s.sel.voices ? 'on' : ''}" style="height:${this.h}px;--c:${hue(i, n)}">
-      <button class="who" data-do="whole1" data-i="${i}" data-key="m-n${i}" title="${v.name}"><i class="lane-dot"></i>${v.id}</button><button class="s" data-do="solo" data-i="${i}" data-key="m-s${i}" aria-pressed="${String(s.solo.has(i))}" aria-label="Hear only ${v.name}" title="Hear only ${v.id}">S</button><button class="s m" data-do="mute" data-i="${i}" data-key="m-m${i}" aria-pressed="${String(s.mute.has(i))}" aria-label="Mute ${v.name}" title="Mute ${v.id}">M</button></div>`)}`);
+    const s = this.studio, n = s.run.voices.length, a = document.activeElement, key = this.$('.names').contains(a) && a.dataset.key; show(this.$('.names'), html`<div class="top" style="height:${HEAD}px"><b title="${s.run.title}">${s.run.title}</b><span class="small soft">${n} voices, ${s.nBars} bars</span></div>${s.run.voices.map((v, i) => html`<div class="name ${s.marked.includes(i) && s.sel.voices ? 'on' : ''} ${s.level(i) ? '' : 'quiet'}" style="height:${this.h}px;--c:${hue(i, n)}">
+      <button class="who" data-do="whole1" data-i="${i}" data-key="m-n${i}" title="${v.name}. Click to mark this voice"><i class="lane-dot"></i><span>${v.label}</span></button><button class="s" data-do="solo" data-i="${i}" data-key="m-s${i}" aria-pressed="${String(s.solo.has(i))}" aria-label="Hear only ${v.label}" title="Hear only this voice">S</button><button class="s m" data-do="mute" data-i="${i}" data-key="m-m${i}" aria-pressed="${String(s.mute.has(i))}" aria-label="Mute ${v.label}" title="Mute this voice">M</button><label class="vol" title="Level: ${db(s.gains[i])}. Double-click for 0"><input type="range" min="0" max="100" value="${Math.sqrt(s.gains[i] / 1.6) * 100}" data-i="${i}" data-key="m-l${i}" aria-label="Level of ${v.label}"><i><b></b></i></label></div>`)}`); if (key) this.$(`[data-key="${key}"]`)?.focus({ preventScroll: true });
   }
+  faders() { const s = this.studio; this.$$('.name').forEach((x, i) => { x.classList.toggle('quiet', !s.level(i)); const l = x.querySelector('.vol'); l.title = `Level: ${db(s.gains[i])}. Double-click for 0`; }); }
+  meters() { const s = this.studio; this.$$('.vol b').forEach((b, i) => { const p = s.playing ? s.player.level(i) : 0; b.style.scale = `${Math.max(0, Math.min(1, (20 * Math.log10(p + 1e-5) + 54) / 54))} 1`; }); }
   under() {
-    const s = this.studio, sec = s.section(s.sel.from), said = s.run.directions.filter((d) => d.bar >= s.sel.from && d.bar <= s.sel.to && s.marked.includes(d.voice));
-    show(this.$('.under'), html`<div class="apart"><p><b>You marked ${s.words()}</b>${sec ? html` <span class="soft">in ${sec.name.replace(/^[A-Z][\d-]*[A-Z]?:\s*/, '')}</span>` : ''}</p><div class="row"><button class="b hear" data-do="play" data-key="m-play" aria-pressed="${String(!!s.playing)}">${s.playing ? I.stop : I.play} ${s.playing ? 'Stop' : 'Hear it'}</button>${s.sel.voices ? html`<button class="b" data-do="alone" data-key="m-alone">${I.play} Hear only ${s.sel.voices.length === 1 ? s.run.voices[s.sel.voices[0]].id : 'these'}</button>` : ''}</div></div>
-    <div class="said small">${said.length ? html`<p class="soft">What the score asks for here</p><ul>${said.slice(0, 4).map((d) => html`<li><i class="lane-dot" style="--c:${hue(d.voice, s.run.voices.length)}"></i> <b>${s.run.voices[d.voice].id}, bar ${d.bar}:</b> ${d.text}</li>`)}</ul>${said.length > 4 ? html`<p class="soft">and ${said.length - 4} more. Mark fewer bars to read them all.</p>` : ''}` : ''}</div>`);
+    const s = this.studio; this.$('.under').hidden = !!s.sel.none; if (s.sel.none) return show(this.$('.under'), ''); const sec = s.section(s.sel.from), said = s.run.directions.filter((d) => d.bar >= s.sel.from && d.bar <= s.sel.to && s.marked.includes(d.voice)), full = this.view0[0] === 1 && this.view0[1] === s.nBars;
+    show(this.$('.under'), html`<div class="apart"><p><b>Marked: ${s.words()}</b>${sec ? html` <span class="soft">in ${sec.name}</span>` : ''}</p><div class="row"><button class="b hear" data-do="play" data-key="m-play" aria-pressed="${String(!!s.playing)}">${s.playing ? I.stop : I.play} ${s.playing ? 'Stop' : 'Hear it'}</button>${s.sel.voices ? html`<button class="b" data-do="alone" data-key="m-alone">${I.play} Hear only ${s.sel.voices.length === 1 ? 'this voice' : 'these voices'}</button>` : ''}<button class="b" data-do="${full ? 'near' : 'whole'}" data-key="m-zoom">${full ? 'Zoom in' : 'Show the whole piece'}</button><button class="b" data-do="clear" data-key="m-clear" title="Escape does the same">Unmark</button></div></div>
+    ${said.length ? html`<div class="said small"><p class="soft">What the score asks for here</p><ul>${said.slice(0, 4).map((d) => html`<li><i class="lane-dot" style="--c:${hue(d.voice, s.run.voices.length)}"></i> <b>${s.run.voices[d.voice].label}, bar ${d.bar}:</b> ${d.text}</li>`)}</ul>${said.length > 4 ? html`<p class="soft">and ${said.length - 4} more. Mark fewer bars to read them all.</p>` : ''}</div>` : ''}`);
   }
-  keepInView() { const { from, to } = this.studio.sel; if (from < this.view0[0] || to > this.view0[1]) this.zoom(this.view0[0] === 1 && this.view0[1] === this.studio.nBars ? null : [from, to]); }
-  zoom(v) { this.view0 = v ? [Math.max(1, v[0] - 1), Math.min(this.studio.nBars, Math.max(v[1] + 1, v[0] + 3))] : [1, this.studio.nBars]; this.paint(); }
+  // Moved levels are a trial: you hear them at once, and the patch changes only on Keep
+  levels() {
+    const s = this.studio, t = s.turned, dB = (c) => { const d = 20 * Math.log10(c.trim / c.was); return `${s.run.voices[c.voice].label} ${d > 0 ? '+' : '−'}${Math.abs(d).toFixed(1)} dB`; };
+    show(this.$('.levels'), html`${t.length ? html`<div class="pad"><div class="trial" role="status"><p><b>New levels: ${t.map(dB).join(', ')}.</b> You hear them now. They are not in the patch yet. Keep writes them there, after a copy.</p><div class="row"><button class="b" data-do="putBack" data-key="m-back" ${s.saving ? 'disabled' : ''}>Drop them</button><button class="b main" data-do="keepLevels" data-key="m-keep" ${s.saving ? 'disabled' : ''}>Keep these levels</button></div></div></div>` : ''}
+      ${s.trouble && t.length ? html`<p class="pad" role="alert"><span class="tag bad">Not saved</span> ${s.trouble}. Nothing in the file has changed.</p>` : ''}${s.keptLevels?.length && !t.length ? html`<div class="pad row"><span class="small">The new levels are in the patch.</span><button class="b bare" data-do="undoLevels" data-key="m-undo">${I.undo} Undo</button></div>` : ''}`);
+  }
+  putBack() { this.studio.putBack(); } keepLevels() { this.studio.keepLevels(); } undoLevels() { this.studio.undoLevels(); }
+  keepInView() { const { from, to, none } = this.studio.sel; if (none) return this.zoom(null); if (from < this.view0[0] || to > this.view0[1]) this.zoom(this.view0[0] === 1 && this.view0[1] === this.studio.nBars ? null : [from, to]); }
+  zoom(v) { this.view0 = v ? [Math.max(1, v[0] - 1), Math.min(this.studio.nBars, Math.max(v[1] + 1, v[0] + 3))] : [1, this.studio.nBars]; this.paint(); this.under(); }
   hand() {
     const f = this.field, s = this.studio, at = (e) => { const r = f.getBoundingClientRect(), y = e.clientY - r.top - HEAD; return { bar: this.barUnder(e.clientX - r.left), voice: y < 0 ? null : Math.min(s.run.voices.length - 1, Math.floor(y / this.h)), t: e.clientX - r.left }; }; let first, last;
     const mark = (e) => { const p = at(e); let voices = null; if (first.voice != null && p.voice != null) { const a = Math.min(first.voice, p.voice), b = Math.max(first.voice, p.voice); voices = Array.from({ length: b - a + 1 }, (_, i) => a + i); } const key = [first.bar, p.bar, voices].join(); if (key !== last) { last = key; s.select(first.bar, p.bar, voices); } };
-    f.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'touch') { f.setPointerCapture(e.pointerId); first = at(e); last = ''; mark(e); } else this.tap = [e.clientX, e.clientY, at(e)]; });
-    f.addEventListener('pointermove', (e) => { if (first) mark(e); }); const up = () => { first = null; }; f.addEventListener('pointercancel', up);
-    f.addEventListener('pointerup', (e) => { up(); if (this.tap && Math.hypot(e.clientX - this.tap[0], e.clientY - this.tap[1]) < 12) { const p = this.tap[2], same = s.sel.voices?.length === 1 && s.sel.voices[0] === p.voice && p.bar > s.sel.to; same ? s.select(s.sel.from, p.bar, [p.voice]) : s.select(p.bar, p.bar, p.voice == null ? null : [p.voice]); } this.tap = null; });
-    f.addEventListener('dblclick', () => s.playSelection());
+    f.addEventListener('pointerdown', (e) => { if (e.button) return; first = { ...at(e), x: e.clientX, y: e.clientY }; last = ''; f.setPointerCapture(e.pointerId); });
+    f.addEventListener('pointermove', (e) => { if (first) { if (last || Math.hypot(e.clientX - first.x, e.clientY - first.y) > DRAG) mark(e); return; } const p = at(e), q = s.section(p.bar); f.title = `${q ? `${q.name}, ` : ''}bar ${p.bar}. Click to play from here, drag to mark`; }); f.addEventListener('pointercancel', () => { first = null; });
+    f.addEventListener('pointerup', () => { const click = first && !last; const p = first; first = null; if (click) s.play(this.time(p.t)); });
     f.addEventListener('keydown', (e) => {
-      const { from, to, voices } = s.sel, d = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0, v = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
-      if (d) e.shiftKey ? s.select(from, Math.max(from, to + d)) : from + d >= 1 && to + d <= s.nBars && s.select(from + d, to + d); else if (v) { const i = voices ? voices[0] + v : v > 0 ? 0 : s.run.voices.length - 1; s.select(from, to, i < 0 || i >= s.run.voices.length ? null : [i]); }
-      else if (e.key === 'Enter') s.playing ? s.stop() : s.playSelection(); else return; e.preventDefault();
+      const { from, to, voices, none } = s.sel, d = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0, v = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
+      if (none && (d || v)) s.select(s.barAt(s.at), s.barAt(s.at), v ? [v > 0 ? 0 : s.run.voices.length - 1] : null);
+      else if (d) e.shiftKey ? s.select(from, Math.max(from, to + d)) : from + d >= 1 && to + d <= s.nBars && s.select(from + d, to + d); else if (v) { const i = voices ? voices[0] + v : v > 0 ? 0 : s.run.voices.length - 1; s.select(from, to, i < 0 || i >= s.run.voices.length ? null : [i]); }
+      else if (e.key === 'Enter') s.playing ? s.stop() : none ? s.play() : s.playSelection(); else if (e.key === 'Escape') s.unmark(); else return; e.preventDefault();
     });
   }
-  whole() { this.zoom(null); } near() { this.zoom([this.studio.sel.from, this.studio.sel.to]); }
+  time(px) { const r = this.studio.run.bars, a = r[this.view0[0] - 1], b = r[this.view0[1]]; return Math.max(0, Math.min(this.studio.run.duration, a + px / this.w * (b - a))); }
+  clear() { this.studio.unmark(); } whole() { this.zoom(null); } near() { this.zoom([this.studio.sel.from, this.studio.sel.to]); }
   solo(b) { this.studio.setSolo(+b.dataset.i); } mute(b) { this.studio.setMute(+b.dataset.i); }
-  whole1(b) { const i = +b.dataset.i, v = this.studio.sel.voices; this.studio.select(this.studio.sel.from, this.studio.sel.to, v?.length === 1 && v[0] === i ? null : [i]); }
+  whole1(b) { const i = +b.dataset.i, v = this.studio.sel.voices; this.studio.select(this.studio.sel.from, this.studio.sel.to, v?.length === 1 && v[0] === i ? null : [i]); if (this.studio.sel.voices == null && this.studio.sel.from === 1 && this.studio.sel.to === this.studio.nBars) this.studio.unmark(); }
   play() { this.studio.playing ? this.studio.stop() : this.studio.playSelection(); } alone() { const s = this.studio; s.hear(s.sel.from, s.sel.to, s.sel.voices); }
 });
 const range = (l) => { let a = 127, b = 0; for (const n of l) { a = Math.min(a, n[2]); b = Math.max(b, n[2]); } return b - a < 6 ? [a - 3, b + 3] : [a, b]; };
+// A name in at most n lines of this width. Words that do not fit are cut, never left out without a sign
+function lines(g, text, room, n) {
+  const wide = (x) => g.measureText(x).width, out = [], cut = (x) => { if (wide(x) <= room) return x; while (x && wide(`${x}…`) > room) x = x.slice(0, -1); return x ? `${x}…` : ''; }; if (room < 8) return out; const [head] = text.split(/\s+/); if (wide(head) > room && head.length <= 3) return [...head];   // a narrow part shows its short name from top to bottom
+  for (const w of text.split(/\s+/)) { const l = out.at(-1); if (l != null && wide(`${l} ${w}`) <= room) out[out.length - 1] = `${l} ${w}`; else if (out.length < n) out.push(w); else { out[n - 1] = `${l}…`; break; } } return out.map(cut);
+}

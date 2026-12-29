@@ -37,6 +37,7 @@ import {
 } from './branch-store.js';
 import { StudioJobRunner } from './job-runner.js';
 import { studioRoutes, sendFile } from './studio-routes.js';
+import { PageTakes } from './page-take.js';
 import { PageSounds } from './page-sound.js';
 import { resolveSafeWorkspaceFile } from './safe-file.js';
 import { Sc3AuditionSession } from './sc3-audition-session.js';
@@ -168,6 +169,7 @@ export function startConsoleServer(options = {}) {
   const jobRunner = new StudioJobRunner(rootDir, (ev) => broadcast('studio_event', ev));
   const auditionSession = new Sc3AuditionSession((ev) => broadcast('studio_event', ev));
   const sounds = new PageSounds();
+  const pageTakes = new PageTakes(({ patch, take }) => jobRunner.runLook({ patch, patchRel: path.relative(rootDir, patch).split(path.sep).join('/'), take, page: true }));
 
   // Forward GateBridge events immediately over SSE
   const onGateChange = () => broadcast('gate', gateBridge.getStatus());
@@ -280,7 +282,7 @@ export function startConsoleServer(options = {}) {
       }
 
       const mimeOf = (f) => MIME_TYPES[path.extname(f).toLowerCase()] || 'application/octet-stream';
-      if (await studioRoutes({ req, res, url: reqUrl, rootDir, find: resolveSafeWorkspaceFile, body: () => readJsonBody(req), reply: (status, obj) => sendJson(res, status, obj), mimeOf, jobs: jobRunner, runOf: resolveRunContext, watchDir, runHere, sounds })) return;
+      if (await studioRoutes({ req, res, url: reqUrl, rootDir, find: resolveSafeWorkspaceFile, body: () => readJsonBody(req), raw: () => readBodyBuffer(req, 64 * 1024 * 1024), pageTakes, reply: (status, obj) => sendJson(res, status, obj), mimeOf, jobs: jobRunner, runOf: resolveRunContext, watchDir, runHere, sounds })) return;
 
       // ── Vendor Local Bundles (Zero CDN!) ──
       if (pathname === '/vendor/abcjs-basic-min.js') {
@@ -768,6 +770,7 @@ export function startConsoleServer(options = {}) {
     crestiableDeep.cancel();
     jobRunner.shutdownAll();
     await auditionSession.shutdown();
+    pageTakes.close();
     await sounds.end();
     for (const c of clients) { try { c.res.end(); } catch { /* ignore */ } }
     clients.clear();

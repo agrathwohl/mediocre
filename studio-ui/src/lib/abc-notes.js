@@ -82,3 +82,15 @@ export function rewrite(abc, to, opts = {}) {
   for (const [i, [a, b]] of now.flatMap((n, j) => Math.abs(n[2] - want[kept[j]]) > 1e-6 ? n.src.map((x) => [kept[j], x]) : []).sort((x, y) => y[1][0] - x[1][0])) text = text.slice(0, a) + spell(want[i]) + text.slice(b);   // a sign written earlier in the bar must not change a later note
   return text;
 }
+
+// Marks on notes. Each can be written in more than one way
+export const MARKS = [['accent', 'Accent', '>', 'Louder at the start of each note'], ['staccato', 'Staccato', '•', 'Each note short'], ['marcato', 'Marcato', '∧', 'Strong and a bit short'], ['tenuto', 'Tenuto', '–', 'Each note held to its full length'], ['slide', 'Slide', '↗', 'Each note slides up from a little below']];
+const WAYS = { accent: ['!accent!', '!>!', '!emphasis!', 'L'], staccato: ['!staccato!', '.'], marcato: ['!marcato!', '!^!'], tenuto: ['!tenuto!'], slide: ['!slide!'] };
+// on: true puts the mark on every note, false takes it off, null only tells: true when every note has it, false when one has not, undefined when there is no note.
+// held: the first note goes on from the bar before, so it does not start here
+export function mark(abc, name, on, opts, held) {
+  const ways = WAYS[name], LEAD = /(?:!(?:[^!\s]+)!|[.~LHTuvM])*$/, starts = [...new Set(readBar(abc, opts).filter((n) => !(held && n[0] < 1e-6)).map((n) => { const a = n.src[0][0], open = abc.lastIndexOf('[', a), shut = abc.lastIndexOf(']', a); return open > shut && !/^\[[A-Za-z]:/.test(abc.slice(open)) ? open : a; }))].sort((x, y) => y - x);
+  const own = (at) => { const lead = LEAD.exec(abc.slice(0, at))[0], list = lead.match(/![^!]+!|./g) || []; return { from: at - lead.length, list }; };
+  if (on == null) return starts.length ? starts.every((at) => own(at).list.some((x) => ways.includes(x))) : undefined;
+  let text = abc; for (const at of starts) { const { from, list } = own(at), rest = list.filter((x) => !ways.includes(x)); text = text.slice(0, from) + rest.join('') + (on ? ways[0] : '') + text.slice(at); } return text;
+}

@@ -12,6 +12,9 @@
  *   POST /api/takes/record                   { patch, start, end, bars, play }                             job: one new recording
  *   GET  /api/takes/voice?patch=&take=&voice=N   one voice of a recording as a WAV file (voice=echo: the echo of all)
  *   GET  /api/takes/voices?patch=&take=      all voices as WAV files in one ZIP
+ *   POST /api/takes/page                     { patch | score, sound, channels, start, end, bars, voices, gains, abc }  a recording that the page makes itself
+ *   POST /api/takes/page/add?id=&at=         sound: 24-bit, all channels                                  page-take.js
+ *   POST /api/takes/page/end                 { id, stopped }
  *   POST /api/sc3/levels                     { patch, changes: [{ voice, was, trim }] }                    the patch, and its list when that names levels
  *   POST /api/sound/ready                    { file, abc, quick }                                          starts the patch in SuperCollider for the page, with these notes
  *   POST /api/sound/need                     { id, from, to }                                              the samples that part takes
@@ -53,7 +56,7 @@ const headName = (name) => `attachment; filename="${name.replace(/[^\x20-\x7e]|[
 const idsOf = (stem) => (fs.existsSync(`${stem}_sc3_meta.json`) ? JSON.parse(fs.readFileSync(`${stem}_sc3_meta.json`, 'utf-8')).voices.map((v) => String(v.abcV || v.id).replace(/[^\w-]+/g, '_')) : []);
 
 /** Answers one request. Gives false when the path is not one of these. */
-export async function studioRoutes({ req, res, url, rootDir, find, body, reply, mimeOf, jobs, runOf, watchDir, runHere, sounds }) {
+export async function studioRoutes({ req, res, url, rootDir, find, body, reply, mimeOf, jobs, runOf, watchDir, runHere, sounds, raw, pageTakes }) {
   const at = `${req.method} ${url.pathname}`;
   const rel = (abs) => path.relative(rootDir, abs).split(path.sep).join('/');
   const web = (abs) => '/files/' + rel(abs).split('/').map(encodeURIComponent).join('/');
@@ -63,6 +66,8 @@ export async function studioRoutes({ req, res, url, rootDir, find, body, reply, 
     return abs;
   };
   const patchOf = (given) => file(given, '.scd', 'The patch');
+  // Recordings belong to a patch, or to a score that has no patch of its own yet: then the name is the one its patch would have
+  const homeOf = (given) => (String(given).endsWith('.abc') ? file(given, '.abc', 'The score').replace(/\.abc$/, '.scd') : patchOf(given));
   const list = (given) => file(given, '_bespoke_manifest.json', 'The list of new sounds');
 
   if (url.pathname.startsWith('/api/sound/')) {
@@ -115,13 +120,13 @@ export async function studioRoutes({ req, res, url, rootDir, find, body, reply, 
     if (!Array.isArray(b.defs) || !b.defs.length || b.defs.some((d) => !known.has(d))) throw refuse(400, 'NO_SUCH_SOUND', 'Name at least one sound of this run');
     reply(200, { ok: true, job: jobs.runPlugins({ manifest, manifestRel: rel(manifest), defs: b.defs, native: at.endsWith('build'), install: b.install === true }) });
   } else if (at === 'GET /api/takes') {
-    const abs = patchOf(url.searchParams.get('patch'));
+    const abs = homeOf(url.searchParams.get('patch'));
     const running = jobs.list().filter((j) => j.kind === 'take' && j.status === 'running').map((j) => j.about.take);
-    const takes = readTakes(abs, running);
-    for (const t of takes) if (t.unread && t.file && !jobs.list().some((j) => j.kind === 'take-look' && j.status === 'error' && j.about.take === t.id && j.about.patch === rel(abs))) jobs.runLook({ patch: abs, patchRel: rel(abs), take: t.id });
+    const takes = readTakes(abs, [...running, ...pageTakes.running]);
+    for (const t of takes) if (t.unread && t.file && fs.existsSync(abs) && !jobs.list().some((j) => j.kind === 'take-look' && j.status === 'error' && j.about.take === t.id && j.about.patch === rel(abs))) jobs.runLook({ patch: abs, patchRel: rel(abs), take: t.id });
     const script = fs.existsSync(abs.replace(/\.scd$/, '_sc3.sh'));
     reply(200, {
-      levels: readLevels(fs.readFileSync(abs, 'utf-8')), lacks: script ? await lacks() : ['script'],
+      levels: fs.existsSync(abs) ? readLevels(fs.readFileSync(abs, 'utf-8')) : null, lacks: script ? await lacks() : ['script'],
       takes: takes.map((t) => ({ ...t, folder: rel(t.folder), stereo: t.stereo && rel(t.stereo), multi: t.multi && rel(t.multi), patch: t.patch && rel(t.patch) })),
     });
   } else if (at === 'POST /api/takes/record') {
@@ -134,13 +139,21 @@ export async function studioRoutes({ req, res, url, rootDir, find, body, reply, 
     if (missing.length) throw refuse(409, 'NOT_READY', `This computer cannot record yet. Missing: ${missing.join(', ')}`);
     const bars = Array.isArray(b.bars) && b.bars.length === 2 && b.bars.every(Number.isInteger) ? b.bars : null;
     reply(200, { ok: true, job: jobs.runTake({ patch: abs, patchRel: rel(abs), start, end, bars, play: b.play === true }) });
+  } else if (at === 'POST /api/takes/page') {
+    const b = await body(), abs = homeOf(b.patch), score = abs.replace(/\.scd$/, '.abc');
+    const time = (x) => { if (!Number.isFinite(x) || x < 0) throw refuse(400, 'BAD_TIMES', 'The start or the end is missing'); return x; };
+    reply(200, { ok: true, id: pageTakes.start({ patch: abs, score: fs.existsSync(score) ? score : null, abc: typeof b.abc === 'string' ? b.abc : undefined, playing: sounds.get(b.sound).scd, channels: b.channels, start: time(b.start), end: time(b.end), bars: Array.isArray(b.bars) && b.bars.length === 2 && b.bars.every(Number.isInteger) ? b.bars : null, voices: (Array.isArray(b.voices) ? b.voices : []).map(String), gains: Array.isArray(b.gains) ? b.gains : [] }) });
+  } else if (at === 'POST /api/takes/page/add') {
+    pageTakes.add(url.searchParams.get('id'), Number(url.searchParams.get('at')), await raw()); reply(200, { ok: true });
+  } else if (at === 'POST /api/takes/page/end') {
+    const b = await body(); reply(200, { ok: true, take: pageTakes.end(b.id, b.stopped ? { state: 'stopped' } : {}) });
   } else if (at === 'GET /api/takes/voice' || at === 'GET /api/takes/voices') {
-    const abs = patchOf(url.searchParams.get('patch'));
+    const abs = homeOf(url.searchParams.get('patch'));
     const take = readTakes(abs).find((t) => t.id === url.searchParams.get('take'));
     if (!take?.multi || !take.file) throw refuse(404, 'NO_VOICES', 'This recording has no file with the single voices');
     const w = take.file;
     const n = w.channels - 4;
-    const ids = idsOf(abs.replace(/\.scd$/, ''));
+    const ids = take.voices?.length ? take.voices.map((v) => v.replace(/[^\w-]+/g, '_').replace(/^_|_$/g, '')) : idsOf(abs.replace(/\.scd$/, ''));
     const short = path.basename(abs, '.scd');
     const parts = Array.from({ length: n + 1 }, (_, i) => ({ name: i === n ? 'echo-of-all.wav' : `${String(i + 1).padStart(2, '0')}-${ids[i] || `voice-${i + 1}`}.wav`, first: 2 + i, wide: i === n ? 2 : 1 }))
       .map((p) => ({ ...p, size: cutSize(w, p.wide), parts: () => cutOut(take.multi, w, p.first, p.wide) }));

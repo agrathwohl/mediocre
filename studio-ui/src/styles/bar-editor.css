@@ -4,3 +4,5 @@ ms-bar-editor .loud .b { min-width: 34px; padding: 0 11px; align-items: flex-end
 ms-bar-editor .kept li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; } ms-bar-editor .ask { border-top: 1px solid var(--line); padding-top: 14px; display: grid; gap: 6px; }
 ms-bar-editor .ask textarea { flex-basis: 220px; } ms-bar-editor .ask li .b { padding-inline: 4px 8px; }
 @media (max-width: 460px) { ms-bar-editor .tools .b { padding: 0 8px; min-width: 40px; font-size: 14px; } }
+ms-bar-editor .marks { flex-wrap: wrap; } ms-bar-editor .marks .b { gap: 5px; padding: 0 10px; font-size: 14px; } ms-bar-editor .marks i { font: 700 15px/1 var(--mono); opacity: .8; }
+ms-bar-editor .how { display: grid; gap: 10px; color: var(--soft); } ms-bar-editor .how b { color: var(--ink); } ms-bar-editor .pins li .b { padding-inline: 4px 8px; } ms-bar-editor .tools { gap: 12px 20px; }

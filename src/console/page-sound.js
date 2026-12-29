@@ -105,8 +105,9 @@ Routine({
 		~studioTurn = id;
 		again = {
 			if(~studioTurn == id) {
-				addr.sendBundle(${LATENCY}, ['/page/play', id, from]);
 				~studioClear.value; ~patch[\\play].value(from, to);
+				// the clock of the patch starts a little later than this moment, and the notes with it. So this mark goes on that clock too
+				{ |tell| if(~patch[\\clock].notNil) { ~patch[\\clock].sched(0, { tell.value; nil }) } { tell.value } }.value({ addr.sendBundle(${LATENCY}, ['/page/play', id, from]) });
 				held.do { |h| SystemClock.sched(0, { ~patch[\\triggerEvent].value(h[0].asInteger, [from, h[1].asFloat, h[2].asFloat, h[3].asFloat, 0, 0, 1]); nil }) };   // notes that already sound where the music starts
 				held = []; if(m[4] > 0) { var len = to - from; from = back; len } { nil };   // a loop: the clock calls this again at the end
 			} { nil };
@@ -132,7 +133,8 @@ Routine({
 		SystemClock.sched(at + 0.02, { addr.sendMsg('/page/scanned', m[2]); nil });
 	}, '/patch/scan');
 	// where the page finds each voice's level and the knobs of each new sound and effect
-	[\\vTrim, \\vCcVol, \\vMacroA, \\vMacroB].do { |k| (~patch[\\ctrl][k] ? []).do { |b, i| addr.sendMsg('/page/bus', k.asString ++ ":" ++ i, b.index) } };
+	[\\vTrim, \\vCcVol, \\vMacroA, \\vMacroB, \\vHpf, \\vSecLpf, \\vCcPan, \\vCcRev, \\vDynEq, \\vDetune].do { |k| (~patch[\\ctrl][k] ? []).do { |b, i| addr.sendMsg('/page/bus', k.asString ++ ":" ++ i, b.index) } };
+	[\\fxAmt, \\fxDecay, \\glueAmt, \\mbSubDepth].do { |k| ~patch[\\ctrl][k] !? { |b| addr.sendMsg('/page/bus', k.asString, b.index) } };
 	(~patch[\\ctrl][\\fxCustom] ? ()).keysValuesDo { |id, x| x.keysValuesDo { |k, b| addr.sendMsg('/page/bus', id.asString ++ ":" ++ k, b.index) } };
 	addr.sendMsg('/page/ready');
 }).play(AppClock);

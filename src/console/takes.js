@@ -166,6 +166,7 @@ export function readTakes(patchAbs, running = []) {
   const stem = path.basename(patchAbs, '.scd');
   const home = takesHome(patchAbs);
   const now = fs.existsSync(patchAbs) ? fingerprint(patchAbs) : null;
+  const abc = patchAbs.replace(/\.scd$/, '.abc'), score = fs.existsSync(abc) ? fingerprint(abc) : null;
   const wavs = (dir) => {
     const own = fs.readdirSync(dir).filter((f) => f.startsWith(`${stem}-`) && f.endsWith('.wav'));
     const pick = (re) => { const f = own.find((x) => re.test(x.slice(stem.length))); return f && path.join(dir, f); };
@@ -177,7 +178,7 @@ export function readTakes(patchAbs, running = []) {
     let file = null;
     if (info?.state !== 'working') try { file = multi ? readWav(multi) : stereo ? readWav(stereo) : null; } catch { /* an unfinished file: the state says so */ }
     const patch = path.join(dir, `${stem}.scd`);
-    return { ...info, id, folder: dir, stereo, multi, sizes: { stereo: sizes(stereo), multi: sizes(multi) }, file, patch: id !== 'first' && fs.existsSync(patch) ? patch : null, same: info?.made ? info.made === now : null };
+    return { ...info, id, folder: dir, stereo, multi, sizes: { stereo: sizes(stereo), multi: sizes(multi) }, file, patch: id !== 'first' && fs.existsSync(patch) ? patch : null, same: info?.made || info?.score ? (!info.made || info.made === now) && (!info.score || !score || info.score === score) : null };
   };
   const list = [];
   if (fs.existsSync(home)) {
@@ -201,9 +202,9 @@ export function readTakes(patchAbs, running = []) {
 
 // ── One file per voice ──
 
-function wavHead({ channels, rate, frames }) {
+export function wavHead({ channels, rate, frames }) {
   const b = Buffer.alloc(44);
-  const data = frames * channels * 3;
+  const long = frames * channels * 3, data = long > 0xffffffff - 36 ? 0 : long;   // too long for the number in a WAV file: 0 means until the end
   b.write('RIFF', 0, 'latin1'); b.writeUInt32LE(36 + data, 4); b.write('WAVEfmt ', 8, 'latin1'); b.writeUInt32LE(16, 16);
   b.writeUInt16LE(1, 20); b.writeUInt16LE(channels, 22); b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * channels * 3, 28); b.writeUInt16LE(channels * 3, 32); b.writeUInt16LE(24, 34);
   b.write('data', 36, 'latin1'); b.writeUInt32LE(data, 40);
