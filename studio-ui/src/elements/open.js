@@ -168,7 +168,7 @@ define('ms-open', class extends El {
   // The address of the page opens the same thing again
   link() { const q = new URLSearchParams(location.search); if (this.step !== 'score' || !this.file) return; q.set('file', this.file); q.delete('step'); this.tab === 'change' ? q.delete('tab') : q.set('tab', this.tab); history.replaceState(null, '', `?${q}`); }
   // While the run works on this movement, words about some bars go straight to the composer
-  wishing(s, file) { const v = versions(this.state).find((x) => x.file === file), over = !this.state.wishes || !this.state.isLive || this.gate || !v || versions(this.state).some((x) => x.movement === v.movement && x.order >= 2e6); s.wishTo = over ? null : (where, text) => call('POST /api/wishes', { to: 'review', movement: v.movement, text: `${where}: ${text}` }); }
+  wishing(s, file) { const v = versions(this.state).find((x) => x.file === file), over = !this.state.wishes || !this.state.isLive || this.gate || !v || versions(this.state).some((x) => x.movement === v.movement && x.order >= 2e6); s.noComposer = !this.state.isLive && !this.gate; s.wishTo = over ? null : (where, text) => call('POST /api/wishes', { to: 'review', movement: v.movement, text: `${where}: ${text}` }); }
   // The keys for the new sounds. Which of them can play here comes from the server, so they are put in when it has answered
   async sounds() {
     const m = this.$('ms-studio'), run = m?.studio?.run, at = this.$('[data-tab=sounds]'); if (!run?.manifest || !run.sounds?.length || !at || at.asked) return; at.asked = true;

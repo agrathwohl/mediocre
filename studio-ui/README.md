@@ -42,16 +42,17 @@ To see your own run in the library, make a folder with `demo.json` (copy `sample
 
 ## The Studio page (`/studio/`)
 
-The parts are joined in steps, with a switch at the top of the page:
+The page has three steps, with a switch at the top: **New piece**, **Piece** and **Score**. The play bar is always at the bottom.
 
 - **New piece**: the form for a run, with the exact command always on screen. Start runs that command (plus a free `--web-port`) in a process of its own with its own Studio page, so it goes on when you close this one; all it says is in `studio_runs/`. Singing with ElevenLabs is off until you press it. Only in the `console` command, not on the page of a run. Start the console with your own `--abc2midi`, and the form uses it.
 - A line at the top of every step shows what the composer does now, with its words as they come (`live` events of `/api/events`, from `src/utils/live.js`), how long it takes and how long it usually takes.
 - **Piece** opens first: every movement as a row of parts, with the notes as they are written. Choose a part, a movement or the sound that is not made yet and say what should happen there, or tap an idea. The wish goes to the composer when that part starts (`POST /api/wishes`, `src/utils/wishes.js`). Wishes need a run that is started with this version.
 - **Read the plan, and take the files**, below Piece: how far the run is, movement by movement, and all it writes besides the notes: the text about the two styles, the drum kit, the movements, the parts, its text about the score and the sound plan. Data: `/api/state`, which reads `_process.json`, `logs/trace.log` and `_studio_run.json`.
-- **Score**: open a score of a run, see and hear it, change bars, and answer when the run waits for you. Each new part comes in by itself while the run writes it; your place, marks and solos stay.
-- **Forks**: two ideas from the same version. Type an idea and the run's composer changes a copy to fit it (one round, with `--claude-code`), or take a copy and change its bars yourself. Swap the two while they play, then join them voice by voice. A fork that you join or let go is copied to `studio_history/` first. The work files are in `studio_forks/`.
-- **Sounds**: see what each sound of the patch does bar by bar, drag a line to change it, make a sound playable in the browser, play it, and build it as VST3 and CLAP. It needs the `.scd` with its `_bespoke_manifest.json`, `_sc3_meta.json` and `_sc3_events.tsv`; the score itself may be missing.
-- **Record and mix**: record the patch with its own `_sc3.sh`, all of it or the marked bars, into a new folder in `studio_takes/`. Until then you hear the patch itself, live, with your levels. Pick a recording to hear that: each voice of the multitrack file is a track of its own in Web Audio, so you can solo, mute and set levels while it plays. Keep writes the levels into the `.scd`, after a copy. Take the mix, one file per voice, all channels, or the patch. Recording needs `sclang`, `supernova`, `jack_capture` and a running JACK on the computer where the server runs. A very loud voice is held back by the limiter that the patch has on each voice, so alone it can be a bit quieter than in the mix.
+- **Score**: one screen for a piece. At the start nothing is marked. Click the score to play from there. Drag over it to mark bars, or click a name to mark a voice. Each voice has solo, mute and a level. Each new part comes in by itself while the run writes it; your place, marks and solos stay. When the run waits for you, its question stands beside the score. The panel beside the score has three tabs:
+  - **Change**: for the marked notes: pitch, loudness, accent, staccato, marcato, tenuto, slide or silence. You hear a change first; Keep writes it into the score. While a run works you can also send words about these bars to its composer.
+  - **Sounds**: see what each sound of the patch, each voice in the mix and the whole mix do bar by bar, and drag a line to change it. You hear it before you keep it. Make a sound playable in the browser, play it, and build it as VST3 and CLAP. It needs the `.scd` with its `_bespoke_manifest.json`, `_sc3_meta.json` and `_sc3_events.tsv`; the score itself may be missing.
+  - **Save**: make WAV files (24 bit, 48 kHz): the mix, one file per voice, or all voices in one multitrack file. The page writes them while it plays, so it takes as long as the music and needs no JACK. The files go to a new folder in `studio_takes/` and are checked for level and silence. Pick a saved one to hear it. **Keep these levels** writes your levels into the `.scd`, after a copy.
+- **Try another version**, above the score: two ideas (forks) from the same version. Type an idea and the run's composer changes a copy to fit it (one round, with `--claude-code`), or take a copy and change its bars yourself. Swap the two while they play, then join them voice by voice. A fork that you join or let go is copied to `studio_history/` first. The work files are in `studio_forks/`.
 
 ## Where the sound comes from
 
@@ -73,7 +74,7 @@ node src/index.js --claude-code generate ... --web   # the same page, live, whil
 - When a run ends, its page stays open until you close it. Then the command ends (or press Ctrl+C).
 - A kept change is written into the run's own files: a bar into the score, a sound's line into the patch and its `_bespoke_manifest.json`. Before each write, copies go to `studio_history/<time>/` next to them.
 - Plugins go to `studio_plugins/` next to the run. One browser build and one VST3/CLAP build can run at a time. The first VST3/CLAP build fetches JUCE and can take 10 minutes or more.
-- A changed line does not change recordings you already have. Record the patch again to hear it there.
+- A changed line does not change files you already saved. Save the piece again to have it there.
 - A running composer holds its own copy of the score. Your changed bars reach it only when you send them with your answer.
 - The seven places where a run can stop, and what each button does there, are in `src/lib/answers.js`.
 
