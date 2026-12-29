@@ -1469,31 +1469,33 @@ ${masterFxInsertLines.join('\n')}
 		var pbIx  = p[\\ctrl][\\vPb][vi].index;
 		var wantV = if(vel >= 0.70) { 2 } { 1 };
 		var isAcc = if(acc > 0) { 1.0 } { 0.0 };
-		var z, bk, dm, bPick, rateP, panP, hpfP, lpfP, maxDP, scFire, kBod, granB, snapD, airD;
-		var customDef = p[\\customDefs][vi];
-		var customBk  = p[\\customUsesBank][vi];
-		if(p[\\elOwnedVoices].notNil and: { p[\\elOwnedVoices][vi] == true }) { ^nil };
-		if(customDef.notNil) {
-			var cArgs = [
-				\\out, busIx, \\pbBus, pbIx, \\modBus, modIx, \\cutBus, cutIx, \\resBus, resIx,
-				\\macroA, p[\\ctrl][\\vMacroA][vi].index, \\macroB, p[\\ctrl][\\vMacroB][vi].index,
-				\\midinote, midi.clip(21, 108), \\sustain, dur, \\amp, amp, \\isAcc, isAcc, \\isStac, stac.asFloat
-			];
-			if(customBk.notNil) {
-				z = p[\\pickZone].value(customBk, midi.clip(24, 104), wantV);
-				if(z.notNil) {
-					cArgs = cArgs ++ [\\buf, z[\\buf].bufnum, \\root, z[\\rootMidi], \\gain, z[\\gain], \\startOffsetSec, z[\\onsetSec] ? 0.0];
-				};
-			};
-			s.makeBundle(0.04, {
-				Synth(customDef, cArgs, p[\\srcGrp]);
-			});
-			^nil;
-		};
-
-		case
+\t\tvar z, bk, dm, bPick, rateP, panP, hpfP, lpfP, maxDP, scFire, kBod, granB, snapD, airD, cArgs;
+\t\tvar customDef = p[\\customDefs][vi];
+\t\tvar customBk  = p[\\customUsesBank][vi];
+\t\tif(p[\\elOwnedVoices].notNil and: { p[\\elOwnedVoices][vi] == true }) {
+\t\t\tnil;
+\t\t} {
+\t\t\tif(customDef.notNil) {
+\t\t\t\tcArgs = [
+\t\t\t\t\t\\out, busIx, \\pbBus, pbIx, \\modBus, modIx, \\cutBus, cutIx, \\resBus, resIx,
+\t\t\t\t\t\\macroA, p[\\ctrl][\\vMacroA][vi].index, \\macroB, p[\\ctrl][\\vMacroB][vi].index,
+\t\t\t\t\t\\midinote, midi.clip(21, 108), \\sustain, dur, \\amp, amp, \\isAcc, isAcc, \\isStac, stac.asFloat
+\t\t\t\t];
+\t\t\t\tif(customBk.notNil) {
+\t\t\t\t\tz = p[\\pickZone].value(customBk, midi.clip(24, 104), wantV);
+\t\t\t\t\tif(z.notNil) {
+\t\t\t\t\t\tcArgs = cArgs ++ [\\buf, z[\\buf].bufnum, \\root, z[\\rootMidi], \\gain, z[\\gain], \\startOffsetSec, z[\\onsetSec] ? 0.0];
+\t\t\t\t\t};
+\t\t\t\t};
+\t\t\t\ts.makeBundle(0.04, {
+\t\t\t\t\tSynth(customDef, cArgs, p[\\srcGrp]);
+\t\t\t\t});
+\t\t\t} {
+\t\t\t\tcase
 ${voiceDispatchBlocks.join('\n')}
-		{ true } { nil };
+\t\t\t\t{ true } { nil };
+\t\t\t};
+\t\t};
 	};
 
 	p[\\setVoiceParam] = { |vi, param, val|
