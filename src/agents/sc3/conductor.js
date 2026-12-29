@@ -505,11 +505,16 @@ export async function conductScoreDirectivesWithAgent({
   const anthropic = getAnthropic();
   const model = anthropic(getModel('claude-opus-5-6'), { cacheControl: { type: 'ephemeral' } });
 
+  const customDefByVi = new Map((customVoiceDefs || []).map((d) => [d.vi, d]));
   const voiceInventory = voices
     .map((v) => {
       const bankCapable =
         v.archetype !== 'drums' && (v.customDef ? Boolean(v.customUsesBank) : BANK_SWITCH_CAPABLE_ARCHETYPES.has(v.archetype));
-      return `vi=${v.vi} | id=${v.id} | name="${v.name}" | arch=${v.archetype} | bank=${v.customUsesBank || v.bank || 'none'} | bankSwitchOK=${bankCapable}${v.customDef ? ` | customDef=${v.customDef} (macroA/macroB)` : ''}`;
+      const cd = customDefByVi.get(v.vi);
+      const customNote = v.customDef
+        ? ` | customDef=${v.customDef} (macroA: ${cd?.macroADesc || 'intensity'}; macroB: ${cd?.macroBDesc || 'tone'})`
+        : '';
+      return `vi=${v.vi} | id=${v.id} | name="${v.name}" | arch=${v.archetype} | bank=${v.customUsesBank || v.bank || 'none'} | bankSwitchOK=${bankCapable}${customNote}`;
     })
     .join('\n');
 
