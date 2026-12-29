@@ -50,7 +50,7 @@ async function compiled(stem, abcAbs, asPatch) {
 export async function buildStudioRun(from) {
   const stem = from.stem || from.abc.replace(/\.abc$/, '');
   const { meta, events: rows } = await compiled(stem, from.abc, from.asPatch);
-  while (meta.barTimes.length > 1 && meta.barTimes.at(-1).t0 >= meta.durationSec - 0.001) meta.barTimes.pop();   // an empty bar after the last bar line
+  for (let b = meta.barTimes.at(-1); meta.barTimes.length > 1 && meta.durationSec - b.t0 < Math.max(0.001, b.dur * 0.05 || 0); b = meta.barTimes.at(-1)) meta.barTimes.pop();   // an empty bar after the last bar line: a note can end a hair after that line
   const abc = text(from.abc);
   const session = json(from.session || path.join(path.dirname(stem), `${movementStem(path.basename(stem))}_session.json`));
   const bespoke = json(from.bespoke || `${stem}_bespoke_manifest.json`);
@@ -60,11 +60,13 @@ export async function buildStudioRun(from) {
     events[vi]?.push([round(t), round(dur), key, round(vel, 2)]);
   }
   const ids = abc ? [...new Set([...abc.matchAll(/^\[?V:\s*([^\s\]]+)/gm)].map((m) => m[1]))] : [];
+  // the patch maker numbers a voice when the score gives its name without name="": [V:tuba Tuba / Contrabassoon clef=bass]
+  const named = (id, name) => (/^Voice \d+$/.test(name) && abc && new Map([...abc.matchAll(/^\[?V:\s*([^\s\]]+)[ \t]+([^\]=\n]*?)[ \t]*(?:\w+=|\]|$)/gm)].reverse().map((m) => [m[1], m[2]])).get(id)) || name;
   const barAt = (t) => { let i = 0; while (i < meta.barTimes.length - 1 && meta.barTimes[i + 1].t0 <= t + 1e-3) i++; return i + 1; };
   const run = {
     title: meta.title, meter: meta.barTimes[0].meter, bpm: meta.barTimes[0].bpm, duration: round(meta.durationSec),
     bars: [...meta.barTimes.map((b) => round(b.t0)), round(meta.barTimes.at(-1).t1)],
-    voices: meta.voices.map((v, i) => ({ id: ids.find((id) => id.toLowerCase() === String(v.abcV || v.id).toLowerCase()) || v.abcV || v.id, name: v.name, program: v.program, drum: !!v.isDrum, sung: !!v.hasLyrics, clef: v.clef, events: events[i] })),
+    voices: meta.voices.map((v, i) => [v, i, ids.find((id) => id.toLowerCase() === String(v.abcV || v.id).toLowerCase()) || v.abcV || v.id]).map(([v, i, id]) => ({ id, name: named(id, v.name), program: v.program, drum: !!v.isDrum, sung: !!v.hasLyrics, clef: v.clef, events: events[i] })),
     sections: meta.segments.map((s) => ({ name: s.title.replace(/^SEGMENT \d+:\s*/i, '').replace(/\s*\(bars[^)]*\)/i, ''), from: s.barStart, to: Math.min(s.barEnd, meta.barTimes.length) })),
     directions: (meta.performanceDirectives || []).filter((d) => d.t0 != null).map((d) => ({ voice: d.vi, bar: barAt(d.t0), text: d.text })),
   };
