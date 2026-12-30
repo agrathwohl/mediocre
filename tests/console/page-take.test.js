@@ -21,7 +21,7 @@ const refused = (code) => expect.objectContaining({ code });
 let root, scd, abc, measured, takes;
 beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'page-take-')); fs.mkdirSync(path.join(root, 'out')); scd = path.join(root, 'out/a_1.scd'); abc = path.join(root, 'out/a_1.abc'); fs.writeFileSync(abc, 'X:1\nK:C\nCDEF|\n'); measured = []; takes = new PageTakes((x) => measured.push(x)); });
 afterEach(() => { takes.close(); fs.rmSync(root, { recursive: true, force: true }); });
-const begin = (o = {}) => takes.start({ patch: scd, score: abc, playing: scd, channels: 6, start: 2, end: 4, bars: [3, 4], voices: ['Solo Cello', 'Drums'], gains: [1, 0.5], ...o });
+const begin = (o = {}) => takes.start({ patch: scd, score: abc, playing: scd, channels: 6, rate: 48000, start: 2, end: 4, bars: [3, 4], voices: ['Solo Cello', 'Drums'], gains: [1, 0.5], ...o });
 
 describe('Studio: a recording that the page makes', () => {
   test('holds every sample that was sent, as a mix and as single voices', async () => {
@@ -38,6 +38,14 @@ describe('Studio: a recording that the page makes', () => {
     const id = begin(); takes.add(id, 0, sound(0, 300)); const [t] = readTakes(scd, [id]); expect(t.state).toBe('working');
     const file = path.join(t.folder, 'a_1-multitrack-6ch-24bit-48kHz.wav'); expect(readWav(file)).toMatchObject({ channels: 6, frames: 300 }); expect(fs.readFileSync(file).readUInt32LE(40)).toBe(300 * 18);
   });
+
+  test.each([[44100, '44.1kHz'], [48000, '48kHz'], [96000, '96kHz']])('has the sample rate of the sound card: %i', (rate, name) => {
+    const id = begin({ rate }); takes.add(id, 0, sound(0, rate / 2)); expect(takes.end(id).seconds).toBe(0.5); const [t] = readTakes(scd);
+    expect(readWav(t.multi)).toMatchObject({ rate, channels: 6, frames: rate / 2 }); expect(readWav(t.stereo)).toMatchObject({ rate, channels: 2 });
+    expect([path.basename(t.multi), path.basename(t.stereo)]).toEqual([`a_1-multitrack-6ch-24bit-${name}.wav`, `a_1-stereo-24bit-${name}.wav`]);
+  });
+
+  test('refuses a recording without a sample rate', () => { for (const rate of [undefined, 0, 44100.5, '48000']) expect(() => begin({ rate })).toThrow(refused('BAD_RATE')); });
 
   test('notices a lost piece, and saves one thing at a time', () => {
     const id = begin(); takes.add(id, 0, sound(0, 10));

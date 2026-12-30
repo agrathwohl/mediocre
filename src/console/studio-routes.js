@@ -12,11 +12,11 @@
  *   POST /api/takes/record                   { patch, start, end, bars, play }                             job: one new recording
  *   GET  /api/takes/voice?patch=&take=&voice=N   one voice of a recording as a WAV file (voice=echo: the echo of all)
  *   GET  /api/takes/voices?patch=&take=      all voices as WAV files in one ZIP
- *   POST /api/takes/page                     { patch | score, sound, channels, start, end, bars, voices, gains, abc }  a recording that the page makes itself
+ *   POST /api/takes/page                     { patch | score, sound, channels, rate, start, end, bars, voices, gains, abc }  a recording that the page makes itself
  *   POST /api/takes/page/add?id=&at=         sound: 24-bit, all channels                                  page-take.js
  *   POST /api/takes/page/end                 { id, stopped }
  *   POST /api/sc3/levels                     { patch, changes: [{ voice, was, trim }] }                    the patch, and its list when that names levels
- *   POST /api/sound/ready                    { file, abc, quick }                                          starts the patch in SuperCollider for the page, with these notes
+ *   POST /api/sound/ready                    { file, abc, quick, rate }                                    starts the patch in SuperCollider for the page, with these notes
  *   POST /api/sound/need                     { id, from, to }                                              the samples that part takes
  *   GET  /api/sound/stream?id=               every command of the patch, for scsynth in the page (see page-sound.js)
  *   GET  /api/sound/sample?id=&n=            one sample that the patch loaded
@@ -79,7 +79,7 @@ export async function studioRoutes({ req, res, url, rootDir, find, body, reply, 
     }
     if (req.method !== 'POST') return false;
     const o = await body();
-    if (at === 'POST /api/sound/ready') { reply(200, await sounds.ready(file(String(o.file || ''), String(o.file).endsWith('.scd') ? '.scd' : '.abc', 'The score'), { abc: typeof o.abc === 'string' ? o.abc : undefined, quick: !!o.quick })); return true; }
+    if (at === 'POST /api/sound/ready') { reply(200, await sounds.ready(file(String(o.file || ''), String(o.file).endsWith('.scd') ? '.scd' : '.abc', 'The score'), { abc: typeof o.abc === 'string' ? o.abc : undefined, quick: !!o.quick, rate: Number(o.rate) || undefined })); return true; }
     const s = sounds.get(o.id), n = (x) => { if (!Number.isFinite(Number(x))) throw refuse(400, 'BAD_NUMBER', 'A number is missing'); return Number(x); };
     if (at === 'POST /api/sound/need') reply(200, { need: s.need(n(o.from), n(o.to)) });
     else if (at === 'POST /api/sound/play') reply(200, { play: s.playFrom(n(o.from), n(o.to), !!o.loop, n(o.back ?? o.from), o.by ? String(o.by) : null) });
@@ -142,7 +142,7 @@ export async function studioRoutes({ req, res, url, rootDir, find, body, reply, 
   } else if (at === 'POST /api/takes/page') {
     const b = await body(), abs = homeOf(b.patch), score = abs.replace(/\.scd$/, '.abc');
     const time = (x) => { if (!Number.isFinite(x) || x < 0) throw refuse(400, 'BAD_TIMES', 'The start or the end is missing'); return x; };
-    reply(200, { ok: true, id: pageTakes.start({ patch: abs, score: fs.existsSync(score) ? score : null, abc: typeof b.abc === 'string' ? b.abc : undefined, playing: sounds.get(b.sound).scd, channels: b.channels, start: time(b.start), end: time(b.end), bars: Array.isArray(b.bars) && b.bars.length === 2 && b.bars.every(Number.isInteger) ? b.bars : null, voices: (Array.isArray(b.voices) ? b.voices : []).map(String), gains: Array.isArray(b.gains) ? b.gains : [] }) });
+    reply(200, { ok: true, id: pageTakes.start({ patch: abs, score: fs.existsSync(score) ? score : null, abc: typeof b.abc === 'string' ? b.abc : undefined, playing: sounds.get(b.sound).scd, channels: b.channels, rate: b.rate, start: time(b.start), end: time(b.end), bars: Array.isArray(b.bars) && b.bars.length === 2 && b.bars.every(Number.isInteger) ? b.bars : null, voices: (Array.isArray(b.voices) ? b.voices : []).map(String), gains: Array.isArray(b.gains) ? b.gains : [] }) });
   } else if (at === 'POST /api/takes/page/add') {
     pageTakes.add(url.searchParams.get('id'), Number(url.searchParams.get('at')), await raw()); reply(200, { ok: true });
   } else if (at === 'POST /api/takes/page/end') {

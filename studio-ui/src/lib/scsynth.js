@@ -3,14 +3,14 @@
 import { call } from './server.js';
 const NTP = 2208988800, LAG = .15;   // every command is played this many seconds after its own time, so none comes too late
 let ctx; const up = '../scsynth/', home = () => import.meta.env.DEV ? new URL('/scsynth/', location.href).href : new URL(up, import.meta.url).href;   // next to the page's own files
-export const audio = () => (ctx ??= new AudioContext({ latencyHint: 'playback', sampleRate: 48000 }));
+export const audio = () => (ctx ??= new AudioContext({ latencyHint: 'playback' }));   // at the sample rate of your sound card. Everything else asks this for its rate
 export const wake = () => { audio().resume(); return ctx; };
 const text = (b, at = 0) => { let e = at; while (b[e]) e++; return String.fromCharCode(...b.subarray(at, e)); };
 
 class Scsynth extends EventTarget {
   constructor() { super(); this.me = Math.random().toString(36).slice(2); this.level = {}; this.held = {}; this.base = {}; this.loaded = new Map(); this.lost = new Set(); this.busy = new Set(); this.moved = this.movedFlat = () => null; }
   // Starts the patch on the server with these notes, and this scsynth with everything the patch has set up
-  async ready(file, abc, quick) { const got = await call('POST /api/sound/ready', { file, abc, quick }); if (got.none) return got; if (got.id !== this.id) { this.id = got.id; this.opened = this.open(got.id); this.opened.catch(() => { if (this.id === got.id) this.id = null; }); } await this.opened; return got; }
+  async ready(file, abc, quick) { const got = await call('POST /api/sound/ready', { file, abc, quick, rate: audio().sampleRate }); if (got.none) return got; if (got.id !== this.id) { this.id = got.id; this.opened = this.open(got.id); this.opened.catch(() => { if (this.id === got.id) this.id = null; }); } await this.opened; return got; }
   async open(id) {
     const old = this.reader; this.reader = null; old?.cancel().catch(() => {}); await this.sonic?.shutdown().catch(() => {}); this.sonic = this.out = null; clearTimeout(this.due); Object.assign(this, { halted: 0, due: null, ending: null, level: {}, held: {}, base: {} }); this.loaded.clear(); this.lost.clear(); this.busy.clear();
     const [{ SuperSonic }, r] = await Promise.all([this.lib ??= import(/* @vite-ignore */ `${home()}supersonic.js`), fetch(`/api/sound/stream?id=${id}`)]); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The patch does not answer');

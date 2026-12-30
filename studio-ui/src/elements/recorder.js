@@ -24,8 +24,8 @@ define('ms-recorder', class extends El {
   }
   // While the page saves
   work(whole) {
-    const v = this.saver, { frames, all } = v.sound, sec = Math.floor(frames / 48000); if (whole || !this.$('.rec')) show(this.$('.go'), html`<div class="rec" role="status"><p><i class="dot"></i><b>Saving ${bars(this.what)}</b></p><div class="bar"><i></i></div><div class="apart"><span class="num small when"></span><button class="b no" data-do="stop" data-key="rc-halt">Stop here</button></div><p class="small soft">Leave this page open until it is done. If you press Stop or Play, it ends there and keeps what it has.</p></div>`);
-    this.$('.rec .when').textContent = v.step || `${clock(sec)} of ${clock(all / 48000)}`; this.$('.rec .bar i').style.scale = `${all ? frames / all : 0} 1`;
+    const v = this.saver, { sec, all } = v.sound; if (whole || !this.$('.rec')) show(this.$('.go'), html`<div class="rec" role="status"><p><i class="dot"></i><b>Saving ${bars(this.what)}</b></p><div class="bar"><i></i></div><div class="apart"><span class="num small when"></span><button class="b no" data-do="stop" data-key="rc-halt">Stop here</button></div><p class="small soft">Leave this page open until it is done. If you press Stop or Play, it ends there and keeps what it has.</p></div>`);
+    this.$('.rec .when').textContent = v.step || `${clock(Math.floor(sec))} of ${clock(all)}`; this.$('.rec .bar i').style.scale = `${all ? sec / all : 0} 1`;
   }
   async save(b) {
     const s = this.studio, { from, to } = s.sel, part = b.dataset.part; this.what = part ? [from, to] : null; this.wrong = null; const v = s.saver = new Saver(s); this.work(true);

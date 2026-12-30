@@ -170,7 +170,7 @@ export function readTakes(patchAbs, running = []) {
   const wavs = (dir) => {
     const own = fs.readdirSync(dir).filter((f) => f.startsWith(`${stem}-`) && f.endsWith('.wav'));
     const pick = (re) => { const f = own.find((x) => re.test(x.slice(stem.length))); return f && path.join(dir, f); };
-    return { stereo: pick(/^-stereo-24bit-48kHz\.wav$/), multi: pick(/^-multitrack-\d+ch-24bit-48kHz\.wav$/) };
+    return { stereo: pick(/^-stereo-24bit-[\d.]+kHz\.wav$/), multi: pick(/^-multitrack-\d+ch-24bit-[\d.]+kHz\.wav$/) };
   };
   const describe = (id, dir, info) => {
     const { stereo, multi } = wavs(dir);

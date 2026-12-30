@@ -142,8 +142,8 @@ Routine({
 `;
 
 class PageSound {
-  constructor(home, scd, { manifest, print }) {
-    this.home = home; this.scd = scd; this.pages = new Set(); this.kept = []; this.samples = new Map(); this.log = []; this.turn = 0; this.waiting = new Map(); this.uses = new Map(); this.keys = []; this.bus = {}; this.last = 0;
+  constructor(home, scd, { manifest, print, rate }) {
+    this.home = home; this.scd = scd; this.rate = rate; this.pages = new Set(); this.kept = []; this.samples = new Map(); this.log = []; this.turn = 0; this.waiting = new Map(); this.uses = new Map(); this.keys = []; this.bus = {}; this.last = 0;
     const src = fs.readFileSync(scd, 'utf-8');
     this.print = print; this.id = `${print}-${Date.now().toString(36)}`;
     this.outs = Math.max(2, Number(/numOutputBusChannels\s*=\s*(\d+)/.exec(src)?.[1]) || 2);
@@ -202,7 +202,7 @@ class PageSound {
     for (let msg of messagesIn(packet)) {
       msg = named(msg);
       const [a, ...v] = readOsc(msg);
-      if (a === '/status') { this.reply(status()); continue; }
+      if (a === '/status') { this.reply(status(this.rate)); continue; }
       if (a === '/page/got') { this.out = 0; this.pump(); continue; }
       if (a === '/notify') { this.answer('/done', '/notify', 0, 1); continue; }
       if (a === '/sync') { this.answer('/synced', v[0]); continue; }
@@ -317,7 +317,7 @@ class PageSound {
 const float = (n) => { const b = Buffer.alloc(4); b.writeFloatBE(n); return b; };
 const double = (n) => { const b = Buffer.alloc(8); b.writeDoubleBE(n); return b; };
 const int = (n) => { const b = Buffer.alloc(4); b.writeInt32BE(n); return b; };
-const status = () => Buffer.concat([Buffer.from('/status.reply\0\0\0,iiiiiffdd\0\0'), int(1), int(0), int(0), int(2), int(0), float(1), float(1), double(48000), double(48000)]);
+const status = (rate) => Buffer.concat([Buffer.from('/status.reply\0\0\0,iiiiiffdd\0\0'), int(1), int(0), int(0), int(2), int(0), float(1), float(1), double(rate), double(rate)]);
 
 /** The one patch that plays in the pages. Another patch takes its place. */
 export class PageSounds {
@@ -350,9 +350,10 @@ export class PageSounds {
    * @param {Object} o
    * @param {string} [o.abc] - the text to play, when it is not the text in the file (a change that is not kept yet)
    * @param {boolean} [o.quick] - only when a patch is there already: a page that opens gets it ready before anyone presses Play
+   * @param {number} [o.rate] - the sample rate of the page's sound card, which the patch is told
    */
   ready(file, o = {}) { const turn = this.line.then(() => this.prepare(file, o)); this.line = turn.catch(() => {}); return turn; }
-  async prepare(file, { abc, quick }) {
+  async prepare(file, { abc, quick, rate }) {
     const asPatch = file.endsWith('.scd');
     const saved = asPatch ? null : fs.readFileSync(file, 'utf-8');
     const text = abc ?? saved;
@@ -360,22 +361,22 @@ export class PageSounds {
     if (!scd && quick) return { none: true };
     let made = !scd;
     scd ||= await this.make(file, text);
-    let s = await this.open(scd);
+    let s = await this.open(scd, rate);
     const meta = scd.replace(/\.scd$/, '_sc3_meta.json');
     const same = asPatch ? abc == null : made || (text === saved && scd === file.replace(/\.abc$/, '.scd') && fs.existsSync(meta) && fs.statSync(meta).mtimeMs >= fs.statSync(file).mtimeMs);
     try { await s.notes(same ? null : text); } catch (e) {
       if (e.code !== 'OTHER_VOICES') throw e;   // the score has other voices than the patch, so the patch cannot play it
-      made = true; s = await this.open(await this.make(file, text)); await s.notes(null);
+      made = true; s = await this.open(await this.make(file, text), rate); await s.notes(null);
     }
     return { id: s.id, patch: made ? null : path.basename(scd), made, gone: s.gone };
   }
   get(id) { if (!this.now || this.now.over || this.now.id !== id) throw refuse(409, 'OTHER_PATCH', 'Another patch is open now. Press Play again'); return this.now; }
 
   /** Starts a patch, or gives the one that already runs. */
-  async open(scd) {
+  async open(scd, rate = 48000) {
     const src = fs.readFileSync(scd, 'utf-8'), print = hash(src.replace(/~patch\[\\voiceTrims\]\s*=.*/, '')), old = this.now;
-    if (old && !old.over && old.scd === scd && old.print === print) { old.retrim(readLevels(src)?.trims || []); return old; }
-    const s = new PageSound(this.dir(`run-${Date.now()}`), scd, { manifest: process.env.SC3_SAMPLE_MANIFEST || DEFAULT_STUDIO_MANIFEST, print });
+    if (old && !old.over && old.scd === scd && old.print === print) { old.rate = rate; old.retrim(readLevels(src)?.trims || []); return old; }
+    const s = new PageSound(this.dir(`run-${Date.now()}`), scd, { manifest: process.env.SC3_SAMPLE_MANIFEST || DEFAULT_STUDIO_MANIFEST, print, rate });
     s.left = () => { clearTimeout(this.idle); this.idle = setTimeout(() => { if (this.now === s && !s.pages.size) this.close(); }, 60_000); this.idle.unref(); };   // nobody listens any more
     this.all.add(s);
     try { await s.start(); } catch (e) { this.all.delete(s); await s.stop(); throw e; }
