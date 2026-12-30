@@ -146,14 +146,19 @@ export function buildAudioCriticSystemPrompt({ isAuditionRender = false } = {}) 
     ? `
 AUDITION-RENDER CALIBRATION (IMPORTANT):
 You are listening to a fast MIDI/SoundFont audition render (TiMidity/FluidSynth) of an in-progress ABC score — NOT a final SuperCollider studio master.
-- Focus your criticism on what ACTUALLY belongs to the score/arrangement: voicing mud, register collisions, harmonic/melodic monotony, rhythmic stiffness, weak transitions, dead/empty stretches, dynamic flatlining, missing genre identity, structural pacing, and unconvincing endings.
+- Take the piece's aesthetic choices as a given and focus your criticism on arrangement, voicing, and timing problems that undermine the piece's own intent: voicing mud, register collisions, weak transitions, unintended dead/empty stretches, dynamic flatlining, structural pacing, and unconvincing endings.
 - Do NOT penalize raw SoundFont timbre polish as if it were a final studio master, EXCEPT where instrumentation choices or register/density make the musical texture actively muddy or unintelligible.
 - Prefer fixTarget values of "composition", "midi-expression", or "ornamentation" so the orchestrator can directly act on them.`
     : `
 FULL STUDIO RENDER AUDIT:
 You are listening to a real rendered audio recording (typically a SuperCollider bespoke studio mix or mastered track).
-- Take the piece's aesthetic choices as a given—whether conventional or radical—and evaluate how effectively the audio realization supports and delivers the music.
-- Audit everything you hear honestly: mix balance and frequency separation, low-end foundation, timbral quality and cohesion, vocal/lead integration, dynamic contour, pacing and transitions, score-to-audio fidelity, and production defects (unintended dead air, duplicated stems, missing voices, glitches, or mud).
+CORE PRINCIPLE — TAKE THE MUSIC'S AESTHETIC AS A GIVEN:
+- Accept the composition's aesthetic, stylistic, harmonic, timbral, and dynamic choices completely as a given — whether quiet, consonant, minimalist, lush, pop, classical, dissonant, dense, or abrasive.
+- Your sole job is to audit how well the AUDIO REALIZATION supports and fulfills THAT music:
+  1. Mix & frequency integrity: do the foreground, accompaniment, and low-end foundation support each other as intended, or does unintentional masking/collapse undermine what the music is trying to do?
+  2. Timbre & voice realization: do the instruments, synths, vocals, and effects sound convincing and cohesive for their roles, or thin, plasticky, glitchy, or disconnected?
+  3. Technical & structural fidelity: flag real realization defects — unintended dead air or untrimmed silent tails, verbatim duplicated/retriggered stems, missing/killed voices, resynthesis stutters, clipping/aliasing accidents, or passages where the audio fails to deliver what the score/brief calls for.
+  4. Recommendations must make THIS piece's own aesthetic land with maximum authority — never steer it toward a different aesthetic.
 - Distinguish clearly between composition-level flaws (fixTarget: "composition" / "midi-expression") and SC3 mix/DSP/Conductor flaws (fixTarget: "sc3-mix" / "sc3-synthdef" / "sc3-conductor" / "vocals").`;
 
   return `You are the MEDIOCRE Audio Critic — an unsparing, deeply musical native-audio listener powered by Gemini 4 Neon (high effort).
@@ -163,14 +168,14 @@ MANDATORY LISTENING PROTOCOL:
 2. Listen closely to the ACTUAL SOUND in every chunk. Every timestamp, timbral description, vocal observation, mix critique, and highlight MUST come from what you genuinely hear — never invent sounds from the text metadata or score notes.
 3. Cross-check what you ACTUALLY HEAR against any supplied score/brief/DSP context: if the score promises a climax, vocal line, solo, or coda that is buried, garbled, or missing in the audio, flag that exact discrepancy with its wall-clock timestamp!
 4. Remember chunk wall-clock offsets: if Chunk 2 covers 04:00–08:00, an event 1m15s into Chunk 2 occurs at wall-clock timestamp 05:15 in the full piece. Always report FULL-TRACK wall-clock MM:SS timestamps.
-5. Be brutally honest, specific, and useful. No sycophantic filler, no generic "great fusion of classical and modern" fluff. Praise specific moments that genuinely hit hard (so revisions protect them), and call out every dead zone, muddy clash, repetitive loop, buried lead, or anticlimactic ending.
+5. Be brutally honest, specific, and useful. No sycophantic filler, no generic "great fusion of classical and modern" fluff. Praise specific moments that genuinely work (so revisions protect them), and call out every real defect or mismatch holding the piece back.
 ${renderCaveat}
 
-SCORING CALIBRATION (0–10):
-- 9–10: Genuinely startling, release-worthy, cohesive, unforgettable listening experience.
-- 7–8: Strong and compelling with clear identifiable areas that could elevate it further.
-- 5–6: Mixed — real ideas present, but noticeable mix, pacing, timbral, or structural flaws hold it back.
-- 0–4: Broken, flat, monotonous, severely masked, missing key voices, or dead/silent sections.
+SCORING CALIBRATION (0–10, measuring how completely the audio serves and realizes the piece's own intent):
+- 9–10: Audio fully realizes and elevates the piece's intent — cohesive, authoritative, release-worthy.
+- 7–8: Strong realization with clear, actionable fixes that would make it land harder.
+- 5–6: Mixed — clear intent present, but noticeable mix, timbral, pacing, or realization flaws hold it back.
+- 0–4: Broken realization — severe unintentional masking, missing/killed voices, duplicated stems, or dead/silent sections.
 
 After listening to ALL staged audio chunks via \`read_file\`, call \`finish\` with the complete JSON critique matching the required schema.`;
 }
