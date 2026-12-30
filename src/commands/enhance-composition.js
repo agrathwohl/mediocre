@@ -24,7 +24,7 @@ import { WebGateController } from '../control/web-gate-controller.js';
  * @returns {Promise<Object>} Enhancement result with paths and stats
  */
 export async function enhanceComposition(options) {
-  const { input, output, maxIterations = 10, interactive = false, web = false, audioCritic } = options;
+  const { input, output, maxIterations = 10, interactive = false, web = false } = options;
 
   if (!input) {
     throw new Error('Input ABC file path required');
@@ -71,7 +71,6 @@ export async function enhanceComposition(options) {
       drumPrescription: context.metadata.drumPrescription || null,
       gateController,
       enhance: true,
-      audioCritic,
     });
   } finally {
     if (gateController) gateController.close();

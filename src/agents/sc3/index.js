@@ -243,6 +243,8 @@ export async function designSc3MixWithAgent({
   designBespoke = true,
   proveNrt = true,
   runConductor = true,
+  revisionDirective = '',
+  preserveHighlights = [],
 }) {
   const baseline = buildDeterministicMixPlan(parsedData, companionCtx, manifestPath);
   const catalog = loadStudioCatalog(manifestPath);
@@ -321,7 +323,7 @@ Available Central Studio WAV Banks (verbatim names from CATALOG.json):
 ${bankCatalogList || '(catalog unavailable — keep baseline banks)'}
 ${reusableDefs.length ? `\nReusable Studio SynthDef Vault: ${reusableDefs.join(', ')}\n` : ''}
 THIS Piece's Companion Section 6 Audio Processing Suggestions:
-${companionCtx.section6Text || '(None provided — honor the inline score directives above and keep clean studio balance.)'}`,
+${companionCtx.section6Text || '(None provided — honor the inline score directives above and keep clean studio balance.)'}${revisionDirective ? `\n\n## ⚠️ ORCHESTRATOR AUDIO-CRITIC REVISION DIRECTIVE (MANDATORY — BASED ON REAL HEARD AUDIO)\nA prior SC3 render of this movement was listened to and reviewed by the Orchestrator. You MUST specifically address this revision directive in your voice trims/banks, bespoke SynthDefs, FX chains, and automation ramps:\n${revisionDirective}${Array.isArray(preserveHighlights) && preserveHighlights.length > 0 ? `\n\nWORKING MOMENTS TO PRESERVE (DO NOT BREAK THESE):\n${preserveHighlights.map((h) => `- ${h}`).join('\n')}` : ''}` : ''}`,
     });
 
     // Merge validated voice overrides onto baseline

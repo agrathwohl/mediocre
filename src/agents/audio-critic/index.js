@@ -187,6 +187,8 @@ export function buildAudioCriticUserPrompt({
   modernGenre = '',
   userInstructions = '',
   qaResult = null,
+  priorCritique = null,
+  appliedRevisionDirective = '',
 }) {
   const { dspMetrics, chunks, companions, abcSummary, sourceKind, audioPath } = prepared;
   const parts = [];
@@ -266,6 +268,22 @@ export function buildAudioCriticUserPrompt({
   if (qaResult) {
     parts.push(`\n## LAYER-1 SYMBOLIC QA SUMMARY (FOR CROSS-REFERENCE — ADD WHAT ONLY EARS CAN HEAR)`);
     parts.push(`- Symbolic QA verdict: ${qaResult.verdict} | Summary: ${qaResult.summary || ''}`);
+  }
+
+  if (appliedRevisionDirective || priorCritique) {
+    parts.push(`\n## POST-REVISION VERIFICATION CONTEXT (CHECK WHETHER THE FIX LANDED!)`);
+    if (appliedRevisionDirective) {
+      parts.push(`- Orchestrator directive applied before this re-render:\n  ${appliedRevisionDirective}`);
+    }
+    if (priorCritique) {
+      parts.push(`- Prior Audio Critic summary (before this revision): ${priorCritique.summary || ''}`);
+      if (priorCritique.highlights?.length) {
+        parts.push(
+          `- Previously working highlights (verify they were NOT broken):\n${priorCritique.highlights.slice(0, 6).map(h => `  - [${h.timestamp}] ${h.description}`).join('\n')}`
+        );
+      }
+    }
+    parts.push(`- Specifically check by ear whether the targeted problems are resolved and whether previously working passages remain intact.`);
   }
 
   parts.push(`\nNow call \`read_file\` on each audio chunk listed above in order, listen carefully, and call \`finish\` with your complete structured critique.`);
@@ -418,6 +436,8 @@ export async function critiqueAudioWithAgent(options = {}) {
     modernGenre = '',
     userInstructions = '',
     qaResult = null,
+    priorCritique = null,
+    appliedRevisionDirective = '',
     chunkSec = 240,
     forceMidiRender = false,
     abortSignal,
@@ -459,6 +479,8 @@ export async function critiqueAudioWithAgent(options = {}) {
       modernGenre,
       userInstructions,
       qaResult,
+      priorCritique,
+      appliedRevisionDirective,
     });
 
     const agyRes = await _runAgyWithAudio({

@@ -20,7 +20,7 @@ import { orchestratePostProcessing } from '../agents/orchestrator/index.js';
  * @param {string} [options.output] - Override output path
  */
 export async function complainCommand(options) {
-  const { sessionFile, complaint, maxIterations = 5, output, audioCritic } = options;
+  const { sessionFile, complaint, maxIterations = 5, output } = options;
 
   try {
     await fs.promises.access(sessionFile);
@@ -72,7 +72,6 @@ export async function complainCommand(options) {
     maxIterations,
     userComplaint: complaint,
     priorSession: sessionData,
-    audioCritic,
   });
 
   await fs.promises.writeFile(revisionPath, result.enhancedAbc);

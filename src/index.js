@@ -30,9 +30,10 @@ import { scoreTimeline } from './commands/score-timeline.js';
 import { enhanceComposition } from './commands/enhance-composition.js';
 import { complainCommand } from './commands/complain.js';
 import { criticCommand } from './commands/critic.js';
+import { runPerMovementAudioCriticLoop } from './agents/audio-critic/review-loop.js';
 import { generateTimidityConfig } from './commands/generate-timidity-config.js';
 import { generateSc3ForFile, runSc3WorkflowForFiles } from './commands/generate-sc3.js';
-import { isSc3WorkflowEnabled } from './utils/feature-flags.js';
+import { isSc3WorkflowEnabled, isAudioCriticEnabled } from './utils/feature-flags.js';
 import { createDatasetBrowser } from './ui/index.js';
 import { extractMidiStems } from './utils/stem-extractor.js';
 import { validateAbcCommand } from './commands/validate-abc.js';
@@ -90,7 +91,6 @@ function buildSc3Options(options) {
     sfxVariants: parseInt(options.sc3SfxVariants || '1', 10),
     elConcurrency: parseInt(options.sc3ElConcurrency || '3', 10),
     elevenLabsStrict: Boolean(options.sc3ElevenlabsStrict),
-    audioCritic: options.audioCritic,
     userInstructions: options.instructions || '',
   };
 }
@@ -203,8 +203,9 @@ addSc3Options(
   .option('--midi', 'Run abc2midi on generated ABC files (enabled by default)', true)
   .option('--no-midi', 'Skip abc2midi conversion')
   .option('--no-description', 'Skip generating the markdown description document')
-  .option('--audio-critic', 'Layer native-audio critique (always agy gemini-4-neon high effort) on top of symbolic QA and post-SC3 renders')
+  .option('--audio-critic', 'Run per-movement native-audio critique (always agy gemini-4-neon high effort) with Orchestrator-owned closed-loop revision')
   .option('--no-audio-critic', 'Disable Audio Critic even when AGENT_AUDIO_CRITIC=true')
+  .option('--max-audio-revisions <n>', 'Max Orchestrator-approved audio-critic revision rounds per movement (default: 2)', '2')
 ).action(async (options) => {
     try {
       let genres = [];
@@ -301,7 +302,6 @@ addSc3Options(
           refreshResearch: options.refreshResearch || false,
           temperature: options.temperature,
           skipDescription: options.description === false,
-          audioCritic: options.audioCritic,
         };
 
         const files = await generateAbc(genreOptions);
@@ -329,7 +329,28 @@ addSc3Options(
         }
       }
 
-      if (runSc3 && allFiles.length > 0) {
+      const runAudioCritic = isAudioCriticEnabled(options.audioCritic);
+      const maxAudioRevisions = parseInt(options.maxAudioRevisions ?? '2', 10);
+
+      if (runAudioCritic && allFiles.length > 0) {
+        const sc3Opts = runSc3 ? buildSc3Options(options) : {};
+        if (runSc3 && options.web) sc3Opts.gateController = new WebGateController();
+        for (let i = 0; i < allFiles.length; i++) {
+          const reviewRes = await runPerMovementAudioCriticLoop({
+            abcPath: allFiles[i],
+            sc3Enabled: runSc3,
+            sc3Options: sc3Opts,
+            userInstructions: options.instructions || '',
+            maxAudioRevisions,
+            customSystemPrompt,
+            objectMode: options.object !== false,
+            outputDir: options.output || null,
+          });
+          if (reviewRes?.finalAbcPath) {
+            allFiles[i] = reviewRes.finalAbcPath;
+          }
+        }
+      } else if (runSc3 && allFiles.length > 0) {
         const sc3Opts = buildSc3Options(options);
         if (options.web) sc3Opts.gateController = new WebGateController();
         await runSc3WorkflowForFiles(allFiles, sc3Opts);
@@ -797,8 +818,9 @@ addSc3Options(
     .option('--interactive', 'Enable human-in-the-loop interactive mode')
     .option('--web', 'Route HITM gates through the browser Studio console')
     .option('--web-port <port>', 'Port for --web HITM Studio console', '3333')
-    .option('--audio-critic', 'Layer native-audio critique (always agy gemini-4-neon high effort) on top of symbolic QA')
+    .option('--audio-critic', 'Run per-movement native-audio critique (always agy gemini-4-neon high effort) with Orchestrator-owned closed-loop revision')
     .option('--no-audio-critic', 'Disable Audio Critic even when AGENT_AUDIO_CRITIC=true')
+    .option('--max-audio-revisions <n>', 'Max Orchestrator-approved audio-critic revision rounds (default: 2)', '2')
 ).action(async (abcFile, options) => {
     let webConsole = null;
     try {
@@ -817,9 +839,19 @@ addSc3Options(
         maxIterations: parseInt(options.maxIterations, 10),
         interactive: options.interactive || Boolean(options.web),
         web: Boolean(options.web),
-        audioCritic: options.audioCritic,
       });
-      if (enhRes?.outputPath && isSc3WorkflowEnabled(options.sc3)) {
+      const runSc3 = isSc3WorkflowEnabled(options.sc3);
+      const runAudioCritic = isAudioCriticEnabled(options.audioCritic);
+      if (enhRes?.outputPath && runAudioCritic) {
+        const sc3Opts = runSc3 ? buildSc3Options(options) : {};
+        if (runSc3 && options.web) sc3Opts.gateController = new WebGateController();
+        await runPerMovementAudioCriticLoop({
+          abcPath: enhRes.outputPath,
+          sc3Enabled: runSc3,
+          sc3Options: sc3Opts,
+          maxAudioRevisions: parseInt(options.maxAudioRevisions ?? '2', 10),
+        });
+      } else if (enhRes?.outputPath && runSc3) {
         const sc3Opts = buildSc3Options(options);
         if (options.web) sc3Opts.gateController = new WebGateController();
         await runSc3WorkflowForFiles([enhRes.outputPath], sc3Opts);
@@ -838,17 +870,25 @@ program
   .argument('<complaint>', 'Your complaint about what the orchestrator got wrong')
   .option('--max-iterations <number>', 'Maximum revision iterations', '5')
   .option('-o, --output <file>', 'Override output path for revision file')
-  .option('--audio-critic', 'Layer native-audio critique (always agy gemini-4-neon high effort) on top of symbolic QA')
+  .option('--audio-critic', 'Run per-movement native-audio critique (always agy gemini-4-neon high effort) with Orchestrator-owned closed-loop revision')
   .option('--no-audio-critic', 'Disable Audio Critic even when AGENT_AUDIO_CRITIC=true')
+  .option('--max-audio-revisions <n>', 'Max Orchestrator-approved audio-critic revision rounds (default: 2)', '2')
   .action(async (sessionFile, complaint, options) => {
     try {
-      await complainCommand({
+      const complainRes = await complainCommand({
         sessionFile,
         complaint,
         maxIterations: parseInt(options.maxIterations, 10),
         output: options.output,
-        audioCritic: options.audioCritic,
       });
+      if (complainRes?.revisionPath && isAudioCriticEnabled(options.audioCritic)) {
+        await runPerMovementAudioCriticLoop({
+          abcPath: complainRes.revisionPath,
+          sc3Enabled: false,
+          userInstructions: complaint,
+          maxAudioRevisions: parseInt(options.maxAudioRevisions ?? '2', 10),
+        });
+      }
     } catch (error) {
       console.error('Error running complaint:', error);
     }
@@ -976,11 +1016,12 @@ program
   .option('--sfx-variants <n>', 'Round-robin variants per /v1/sound-generation foley bank (default: 1)', '1')
   .option('--el-concurrency <n>', 'Max parallel ElevenLabs API workers (default: 3)', '3')
   .option('--elevenlabs-strict', 'Fail hard instead of falling back cleanly when an ElevenLabs call fails', false)
-  .option('--audio-critic', 'After --render, run native-audio critic (always agy gemini-4-neon high effort) on the captured stereo WAV')
+  .option('--audio-critic', 'Run per-movement native-audio critique (always agy gemini-4-neon high effort) with Orchestrator-owned closed-loop revision')
   .option('--no-audio-critic', 'Disable Audio Critic even when AGENT_AUDIO_CRITIC=true')
+  .option('--max-audio-revisions <n>', 'Max Orchestrator-approved audio-critic revision rounds (default: 2)', '2')
   .action(async (abcFile, options) => {
     try {
-      await generateSc3ForFile(abcFile, {
+      const sc3Opts = {
         output: options.output,
         manifest: options.manifest,
         mode: options.mode === 'play' ? 'play' : 'silent',
@@ -998,8 +1039,18 @@ program
         sfxVariants: parseInt(options.sfxVariants || '1', 10),
         elConcurrency: parseInt(options.elConcurrency || '3', 10),
         elevenLabsStrict: Boolean(options.elevenlabsStrict),
-        audioCritic: options.audioCritic,
-      });
+      };
+      if (isAudioCriticEnabled(options.audioCritic)) {
+        await runPerMovementAudioCriticLoop({
+          abcPath: abcFile,
+          sc3Enabled: true,
+          sc3Options: sc3Opts,
+          maxAudioRevisions: parseInt(options.maxAudioRevisions ?? '2', 10),
+          outputDir: options.output || null,
+        });
+      } else {
+        await generateSc3ForFile(abcFile, sc3Opts);
+      }
     } catch (error) {
       console.error('Error generating SuperCollider patch:', error.message || error);
       process.exit(1);

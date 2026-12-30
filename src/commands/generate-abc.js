@@ -833,7 +833,6 @@ ${description.analysis}`;
               gateController,
               objectMode: options.objectMode !== false,
               userInstructions,
-              audioCritic: options.audioCritic,
             });
 
             if (gateController) gateController.close();

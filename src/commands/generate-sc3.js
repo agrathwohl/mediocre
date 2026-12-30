@@ -13,12 +13,7 @@
 import fs from 'fs';
 import path from 'path';
 import { execa } from 'execa';
-import { isAgentEnabled, isAudioCriticEnabled } from '../utils/feature-flags.js';
-import {
-  critiqueAudioWithAgent,
-  formatAudioCriticMarkdown,
-  averageAudioCriticScore,
-} from '../agents/audio-critic/index.js';
+import { isAgentEnabled } from '../utils/feature-flags.js';
 import {
   buildSc3DataFromAbcViaFork,
   findCompanionContext,
@@ -140,7 +135,13 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
   // 3. Build SC3 studio mix plan (AI SC3 designer agent BY DEFAULT unless --deterministic is set; auto-falls back to deterministic on any LLM error)
   const shouldUseAgent = !options.deterministic && (options.useAgent ?? true);
   let mixPlan = shouldUseAgent
-    ? await designSc3MixWithAgent({ parsedData, companionCtx, manifestPath })
+    ? await designSc3MixWithAgent({
+        parsedData,
+        companionCtx,
+        manifestPath,
+        revisionDirective: options.revisionDirective || '',
+        preserveHighlights: options.preserveHighlights || [],
+      })
     : buildDeterministicMixPlan(parsedData, companionCtx, manifestPath);
 
   // Optional Gate D (Web HITM Studio): allow user to adjust faders/banks/cues before emitting .scd
@@ -289,7 +290,6 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
 
   // 7. Optional immediate execution when --render / --sc3-render is explicitly requested
   let verification = null;
-  let audioCritique = null;
   if (options.render) {
     const shArgs = [options.liveOnly ? '--live-only' : `--${defaultMode}`];
     if (options.stereoOnly) shArgs.push('--stereo-only');
@@ -307,40 +307,6 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
         studioState.artifacts.stereoWavPath = stWav;
         studioState.artifacts.multitrackWavPath = mtWav && fs.existsSync(mtWav) ? mtWav : null;
         studioState.verification = verification;
-
-        if (isAudioCriticEnabled(options.audioCritic)) {
-          try {
-            const acOut = await critiqueAudioWithAgent({
-              inputPath: stWav,
-              abcPath: absAbc,
-              genre: companionCtx?.description?.genre || '',
-              userInstructions: options.userInstructions || '',
-            });
-            audioCritique = acOut.critique;
-            const criticJsonPath = path.join(outDir, `${stem}_critic.json`);
-            const criticMdPath = path.join(outDir, `${stem}_critic.md`);
-            await fs.promises.writeFile(
-              criticJsonPath,
-              JSON.stringify(
-                {
-                  schemaVersion: 1,
-                  avgScore: Number(averageAudioCriticScore(acOut.critique).toFixed(2)),
-                  meta: acOut.meta,
-                  critique: acOut.critique,
-                },
-                null,
-                2
-              ) + '\n',
-              'utf-8'
-            );
-            await fs.promises.writeFile(criticMdPath, formatAudioCriticMarkdown(acOut.critique, acOut.meta), 'utf-8');
-            studioState.artifacts.criticJsonPath = criticJsonPath;
-            studioState.artifacts.criticMdPath = criticMdPath;
-            console.log(`💾 SC3 Audio Critic report saved: ${criticMdPath}`);
-          } catch (acErr) {
-            console.warn(`  ⚠️ [Audio Critic] Non-fatal error on ${path.basename(stWav)}: ${acErr.message}`);
-          }
-        }
       }
     }
     await updateStudioRunState(studioRunPath, studioState, 'rendered', {
@@ -349,7 +315,6 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
       rmsDb: verification?.stereo?.rmsDb ?? null,
       peakDb: verification?.stereo?.peakDb ?? null,
       deadMinutes: verification?.stereo?.deadMinutes ?? null,
-      criticVerdict: audioCritique?.verdict ?? null,
     });
   }
 
@@ -360,12 +325,12 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
     bespokeManifestPath,
     studioRunPath,
     scriptPath,
+    stereoWavPath: studioState.artifacts.stereoWavPath || null,
     dataFiles,
     parsedData,
     mixPlan,
     elevenLabsAssets,
     verification,
-    audioCritique,
   };
 }
 
