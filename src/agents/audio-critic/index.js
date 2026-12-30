@@ -152,8 +152,14 @@ You are listening to a fast MIDI/SoundFont audition render (TiMidity/FluidSynth)
     : `
 FULL STUDIO RENDER AUDIT:
 You are listening to a real rendered audio recording (typically a SuperCollider bespoke studio mix or mastered track).
-- Judge it with the combined ears of an experimental music critic, avant-garde producer, and mastering engineer.
-- Audit EVERYTHING you hear: sub-bass weight vs masking, brass/woodwind/string presence, custom synth timbre authenticity, vocal intelligibility/formant character/timing against the ensemble, stereo imaging, macro dynamic contrast, transitions, unexpected dropouts or dead tails, resonant filter blowups, clipping/pumping, and whether the piece actually delivers visceral musical impact.
+- **CORE MANDATE — MAKE CREATIVE EXTREMITY WORK, NEVER TAME IT:**
+  - MEDIOCRE exists to create radical, boundary-shattering hybrid music (Xenakis, Painkiller, Merzbow, Venetian Snares, The Bug, Boredoms, Tim Hecker, Arca, etc.).
+  - **NEVER penalize intentional extremity, maximalist noise density, sustained screaming, brutal loudness, harsh dissonance, or abrasive textures as "listener fatigue", "too loud", or "too harsh"** when extremity is part of the piece's aesthetic ambition.
+  - **NEVER default to treating consonant/pretty/pop release moments as "the creative peak"** over ferocious or chaotic climaxes just because they are easier on the ears.
+  - Instead, use your ears to **make the extremity HIT HARDER and WORK BETTER as real sound**:
+    - Does the low end (sub-bass / kick slam) still hit with physical weight underneath extreme upper-mid noise, or did bad masking make the climax feel thin/hollow instead of crushing?
+    - Are the extreme elements intentional and alive (evolving timbres, deliberate transitions, ferocious vocal energy), or undermined by **actual engineering/generation accidents** (verbatim copy-pasted vocal stems, unintended dead air/silent tails, killed/missing voices, broken/thin plasticky synth patches, DC/aliasing bugs, buried title hooks)?
+    - Judge every piece strictly against its **own creative ambition**: reward moments that push sound further while delivering real sonic authority, and give concrete fixes that make the wild parts even more devastating—never safer or tamer.
 - Distinguish clearly between composition-level flaws (fixTarget: "composition" / "midi-expression") and SC3 mix/DSP/Conductor flaws (fixTarget: "sc3-mix" / "sc3-synthdef" / "sc3-conductor" / "vocals").`;
 
   return `You are the MEDIOCRE Audio Critic — an unsparing, deeply musical native-audio listener powered by Gemini 4 Neon (high effort).
