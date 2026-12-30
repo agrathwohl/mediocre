@@ -6,3 +6,5 @@ ms-transport .seek::-moz-range-track { height: 5px; border-radius: 3px; backgrou
 html:has(ms-transport) { scroll-padding-bottom: 120px; }
 @media (max-width: 600px) { ms-transport .small > span { display: none; } ms-transport .where { font-size: 14px; } html:has(ms-transport) { scroll-padding-bottom: 130px; } }
 ms-transport .lack { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 6px; }
+ms-transport .place { text-align: center; min-width: 0; } ms-transport .part { display: block; font-size: 13px; line-height: 1.25; } ms-transport .part:empty { display: none; }
+@media (max-width: 600px) { ms-transport .apart { flex-wrap: nowrap; } ms-transport .place { flex: 1; } }

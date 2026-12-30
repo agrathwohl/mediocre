@@ -1,13 +1,13 @@
 import { El, html, I, define, show } from '../lib/element.js';
 import { hue } from '../lib/studio.js';
 // The whole movement on one screen, with a name, S, M and a level for each voice. Click to play from there. Drag to mark bars and voices; what you mark is what every other component works on.
-const HEAD = 62, DRAG = 6;   // three lines for the names of the parts, one for the bar numbers; a click may move this many pixels
+const FONT = '600 11.5px Inter, sans-serif', DRAG = 6;   // a click may move this many pixels
 const db = (g) => g < .004 ? 'off' : `${20 * Math.log10(g) > 0 ? '+' : ''}${(20 * Math.log10(g)).toFixed(1)} dB`;
 define('ms-score-map', class extends El {
   start() {
     const s = this.studio, n = s.run.voices.length; this.view0 = [1, s.nBars]; this.h = Math.max(34, Math.min(44, 430 / n));
     show(this, html`<div class="map"><div class="names"></div><div class="field" tabindex="0" role="application" aria-label="Score of ${s.run.title}: ${n} voices, ${s.nBars} bars. Enter plays from the line. Left and right mark a bar, Shift with left and right marks more, up and down choose the voice, Escape takes the mark away."><canvas></canvas><canvas class="top"></canvas></div></div><div class="pad under"></div><div class="levels"></div>`);
-    this.field = this.$('.field'); [this.c, this.t] = this.$$('canvas'); this.names(); this.under(); this.levels(); this.paint();
+    this.field = this.$('.field'); [this.c, this.t] = this.$$('canvas'); this.fit(); this.names(); this.under(); this.levels(); this.paint();
     this.on('select', () => { this.keepInView(); this.over(); this.under(); this.names(); }); this.on('mix', () => { if (this.moving) this.faders(); else this.names(); this.paint(); this.levels(); }); this.on('levels levels-in draft tape', () => this.levels()); this.on('version draft edits versions', () => { this.paint(); this.under(); }); this.on('play', this.under); this.studio.addEventListener('tick', () => { this.over(); this.meters(); });
     this.addEventListener('input', (e) => { if (e.target.type === 'range') { this.moving = true; s.setGain(+e.target.dataset.i, (e.target.value / 100) ** 2 * 1.6); this.moving = false; } }); this.addEventListener('dblclick', (e) => { if (e.target.type === 'range') s.setGain(+e.target.dataset.i, 1); });
     this.size = new ResizeObserver(() => this.paint()); this.size.observe(this.field); this.hand();
@@ -15,14 +15,19 @@ define('ms-score-map', class extends El {
   get w() { return this.field.clientWidth; }
   x(t) { const r = this.studio.run.bars, a = r[this.view0[0] - 1], b = r[this.view0[1]]; return (t - a) / (b - a) * this.w; }
   barUnder(px) { const r = this.studio.run.bars, a = r[this.view0[0] - 1], b = r[this.view0[1]]; return Math.max(this.view0[0], Math.min(this.view0[1], this.studio.barAt(a + px / this.w * (b - a)))); }
-  canvas(c) { const d = devicePixelRatio || 1, w = this.w, h = HEAD + this.h * this.studio.run.voices.length; if (c.width !== Math.round(w * d) || c.height !== Math.round(h * d)) { c.width = w * d; c.height = h * d; c.style.height = h + 'px'; } const g = c.getContext('2d'); g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, w, h); return [g, w, h]; }
+  canvas(c) { const d = devicePixelRatio || 1, w = this.w, h = this.head + this.h * this.studio.run.voices.length; if (c.width !== Math.round(w * d) || c.height !== Math.round(h * d)) { c.width = w * d; c.height = h * d; c.style.height = h + 'px'; } const g = c.getContext('2d'); g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, w, h); return [g, w, h]; }
+  // The names of the parts, each in its own width, and the height that they need above the voices. True when that height changed
+  fit() {
+    const { sections, bars } = this.studio.run, g = this.c.getContext('2d'), was = this.head; g.font = FONT; this.heads = sections.map((q) => { const x0 = this.x(bars[q.from - 1]), x1 = this.x(bars[q.to]); return x1 < 0 || x0 > this.w ? [] : lines(g, q.name, Math.min(this.w, x1) - Math.max(0, x0) - 6); });
+    this.head = 20 + ROW * Math.max(3, ...this.heads.map((l) => l.length)); return this.head !== was;
+  }
   paint() {
-    if (!this.w) return; const s = this.studio, { voices, sections, bars } = s.run, [g, w, h] = this.canvas(this.c), notes = s.notes(), dense = (this.view0[1] - this.view0[0]) > 40;
-    sections.forEach((q, i) => { const x0 = this.x(bars[q.from - 1]), x1 = this.x(bars[q.to]); if (x1 < 0 || x0 > w) return; g.fillStyle = i % 2 ? '#0c0e16' : '#12141f'; g.fillRect(x0, 0, x1 - x0, h); g.fillStyle = '#c4cbe0'; g.font = '600 12px Inter, sans-serif'; const a = Math.max(0, x0) + 4; lines(g, q.name, Math.min(w, x1) - a - 2, 3).forEach((l, k) => g.fillText(l, a, 13 + k * 14)); });
-    const step = [1, 2, 4, 8, 16].find((k) => w / (this.view0[1] - this.view0[0] + 1) * k > 34) || 32; g.fillStyle = '#8d96b3'; g.font = '500 11px Inter, sans-serif'; for (let b = this.view0[0]; b <= this.view0[1]; b++) if (b === 1 || b % step === 0) { const x = this.x(bars[b - 1]); if (x + 3 + g.measureText(b).width < w && !(b === step && step > 1 && x < 18)) g.fillText(b, x + 3, HEAD - 6); }
-    g.strokeStyle = '#232739'; g.lineWidth = 1; g.beginPath(); for (let b = this.view0[0]; b <= this.view0[1]; b++) if (!dense || b % 4 === 1) { const x = Math.round(this.x(bars[b - 1])) + .5; g.moveTo(x, HEAD); g.lineTo(x, h); } g.stroke(); this.step = step;
+    if (!this.w) return; if (this.fit()) this.names(); const s = this.studio, { voices, sections, bars } = s.run, [g, w, h] = this.canvas(this.c), notes = s.notes(), dense = (this.view0[1] - this.view0[0]) > 40;
+    sections.forEach((q, i) => { const x0 = this.x(bars[q.from - 1]), x1 = this.x(bars[q.to]); if (x1 < 0 || x0 > w) return; g.fillStyle = i % 2 ? '#0c0e16' : '#12141f'; g.fillRect(x0, 0, x1 - x0, h); g.fillStyle = '#c4cbe0'; g.font = FONT; const a = Math.max(0, x0) + 4; this.heads[i].forEach((l, k) => g.fillText(l, a, 13 + k * ROW)); });
+    const step = [1, 2, 4, 8, 16].find((k) => w / (this.view0[1] - this.view0[0] + 1) * k > 34) || 32; g.fillStyle = '#8d96b3'; g.font = '500 11px Inter, sans-serif'; for (let b = this.view0[0]; b <= this.view0[1]; b++) if (b === 1 || b % step === 0) { const x = this.x(bars[b - 1]); if (x + 3 + g.measureText(b).width < w && !(b === step && step > 1 && x < 18)) g.fillText(b, x + 3, this.head - 6); }
+    g.strokeStyle = '#232739'; g.lineWidth = 1; g.beginPath(); for (let b = this.view0[0]; b <= this.view0[1]; b++) if (!dense || b % 4 === 1) { const x = Math.round(this.x(bars[b - 1])) + .5; g.moveTo(x, this.head); g.lineTo(x, h); } g.stroke(); this.step = step;
     voices.forEach((v, i) => {
-      const y = HEAD + i * this.h, quiet = !s.level(i) || s.solo.size && !s.solo.has(i); g.strokeStyle = '#1c2030'; g.beginPath(); g.moveTo(0, y + .5); g.lineTo(w, y + .5); g.stroke();
+      const y = this.head + i * this.h, quiet = !s.level(i) || s.solo.size && !s.solo.has(i); g.strokeStyle = '#1c2030'; g.beginPath(); g.moveTo(0, y + .5); g.lineTo(w, y + .5); g.stroke();
       const keys = (this.keys ??= [])[i] ??= range(s.versions.now[i]), pad = 5, room = this.h - pad * 2 - 2; g.fillStyle = quiet ? '#474d63' : hue(i, voices.length);
       for (const [t, d, k, l] of notes[i]) { const x = this.x(t), x1 = this.x(t + d); if (x1 < 0 || x > w) continue; g.globalAlpha = quiet ? .5 : .45 + .55 * l; g.fillRect(x, y + pad + (1 - (k - keys[0]) / (keys[1] - keys[0])) * room, Math.max(1.4, x1 - x - .6), 2.4); } g.globalAlpha = 1;
       const changed = s.draft ? s.draft.places : s.version !== 'now' ? s.sides?.[s.version]?.places || [] : s.edits.flatMap((e) => e.places); g.fillStyle = '#e8ff40'; for (const [vi, b] of changed) if (vi === i) { const x = this.x(bars[b - 1]), x1 = this.x(bars[b]); g.fillRect(x, y + this.h - 3, Math.max(2, x1 - x - 1), 2); }
@@ -31,14 +36,14 @@ define('ms-score-map', class extends El {
   over() {
     if (!this.w) return; const s = this.studio, [g, w, h] = this.canvas(this.t), x0 = this.x(s.start(s.sel.from)), x1 = this.x(s.end(s.sel.to));
     if (!s.sel.none) {
-    g.fillStyle = 'rgba(232,255,64,.13)'; g.strokeStyle = '#e8ff40'; g.lineWidth = 1.5; const list = s.marked; let a = 0; while (a < list.length) { let b = a; while (list[b + 1] === list[b] + 1) b++; const y = HEAD + list[a] * this.h, y1 = HEAD + (list[b] + 1) * this.h; g.fillRect(x0, y, x1 - x0, y1 - y); g.strokeRect(x0 + .5, y + .5, x1 - x0 - 1, y1 - y - 1); a = b + 1; }
-    g.fillStyle = '#e8ff40'; g.beginPath(); g.moveTo(x0, HEAD); g.lineTo(x0 + 9, HEAD); g.lineTo(x0, HEAD - 9); g.moveTo(x1, HEAD); g.lineTo(x1 - 9, HEAD); g.lineTo(x1, HEAD - 9); g.fill();
+    g.fillStyle = 'rgba(232,255,64,.13)'; g.strokeStyle = '#e8ff40'; g.lineWidth = 1.5; const list = s.marked; let a = 0; while (a < list.length) { let b = a; while (list[b + 1] === list[b] + 1) b++; const y = this.head + list[a] * this.h, y1 = this.head + (list[b] + 1) * this.h; g.fillRect(x0, y, x1 - x0, y1 - y); g.strokeRect(x0 + .5, y + .5, x1 - x0 - 1, y1 - y - 1); a = b + 1; }
+    g.fillStyle = '#e8ff40'; g.beginPath(); g.moveTo(x0, this.head); g.lineTo(x0 + 9, this.head); g.lineTo(x0, this.head - 9); g.moveTo(x1, this.head); g.lineTo(x1 - 9, this.head); g.lineTo(x1, this.head - 9); g.fill();
     }
-    const x = this.x(s.at); if (x >= -1 && x <= w + 1) { g.fillStyle = '#00e0f0'; g.fillRect(x - .75, HEAD - 8, 1.5, h); g.beginPath(); g.moveTo(x - 6, HEAD - 14); g.lineTo(x + 6, HEAD - 14); g.lineTo(x, HEAD - 6); g.fill(); }
+    const x = this.x(s.at); if (x >= -1 && x <= w + 1) { g.fillStyle = '#00e0f0'; g.fillRect(x - .75, this.head - 8, 1.5, h); g.beginPath(); g.moveTo(x - 6, this.head - 14); g.lineTo(x + 6, this.head - 14); g.lineTo(x, this.head - 6); g.fill(); }
   }
   names() {
-    const s = this.studio, n = s.run.voices.length, a = document.activeElement, key = this.$('.names').contains(a) && a.dataset.key; show(this.$('.names'), html`<div class="top" style="height:${HEAD}px"><b title="${s.run.title}">${s.run.title}</b><span class="small soft">${n} voices, ${s.nBars} bars</span></div>${s.run.voices.map((v, i) => html`<div class="name ${s.marked.includes(i) && s.sel.voices ? 'on' : ''} ${s.level(i) ? '' : 'quiet'}" style="height:${this.h}px;--c:${hue(i, n)}">
-      <button class="who" data-do="whole1" data-i="${i}" data-key="m-n${i}" title="${v.name}. Click to mark this voice"><i class="lane-dot"></i><span>${v.label}</span></button><button class="s" data-do="solo" data-i="${i}" data-key="m-s${i}" aria-pressed="${String(s.solo.has(i))}" aria-label="Hear only ${v.label}" title="Hear only this voice">S</button><button class="s m" data-do="mute" data-i="${i}" data-key="m-m${i}" aria-pressed="${String(s.mute.has(i))}" aria-label="Mute ${v.label}" title="Mute this voice">M</button><label class="vol" title="Level: ${db(s.gains[i])}. Double-click for 0"><input type="range" min="0" max="100" value="${Math.sqrt(s.gains[i] / 1.6) * 100}" data-i="${i}" data-key="m-l${i}" aria-label="Level of ${v.label}"><i><b></b></i></label></div>`)}`); if (key) this.$(`[data-key="${key}"]`)?.focus({ preventScroll: true });
+    const s = this.studio, n = s.run.voices.length, a = document.activeElement, key = this.$('.names').contains(a) && a.dataset.key; show(this.$('.names'), html`<div class="top" style="height:${this.head}px"><b title="${s.run.title}">${s.run.title}</b><span class="small soft">${n} voices, ${s.nBars} bars</span></div>${s.run.voices.map((v, i) => html`<div class="name ${s.marked.includes(i) && s.sel.voices ? 'on' : ''} ${s.level(i) ? '' : 'quiet'}" style="height:${this.h}px;--c:${hue(i, n)}">
+      <button class="who" data-do="whole1" data-i="${i}" data-key="m-n${i}" title="${v.name}. Click to mark this voice"><i class="lane-dot"></i><span>${v.label}</span></button><button class="s" data-do="solo" data-i="${i}" data-key="m-s${i}" aria-pressed="${String(s.solo.has(i))}" aria-label="Hear only ${v.label}" title="Hear only this voice">S</button><button class="s m" data-do="mute" data-i="${i}" data-key="m-m${i}" aria-pressed="${String(s.mute.has(i))}" aria-label="Mute ${v.label}" title="Mute this voice">M</button><label class="vol" title="Level: ${db(s.gains[i])}. Double-click for 0"><input type="range" min="0" max="100" value="${Math.sqrt(s.gains[i] / 1.6) * 100}" data-i="${i}" data-key="m-l${i}" aria-label="Level of ${v.label}"><i><b></b></i></label></div>`)}`); if (key) this.$(`[data-key="${key}"]`)?.focus({ preventScroll: true }); this.$$('.top b, .who span').forEach((x) => { x.classList.remove('long'); if (x.scrollHeight > x.clientHeight + 1) x.classList.add('long'); });
   }
   faders() { const s = this.studio; this.$$('.name').forEach((x, i) => { x.classList.toggle('quiet', !s.level(i)); const l = x.querySelector('.vol'); l.title = `Level: ${db(s.gains[i])}. Double-click for 0`; }); }
   meters() { const s = this.studio; this.$$('.vol b').forEach((b, i) => { const p = s.playing ? s.player.level(i) : 0; b.style.scale = `${Math.max(0, Math.min(1, (20 * Math.log10(p + 1e-5) + 54) / 54))} 1`; }); }
@@ -57,7 +62,7 @@ define('ms-score-map', class extends El {
   keepInView() { const { from, to, none } = this.studio.sel; if (none) return this.zoom(null); if (from < this.view0[0] || to > this.view0[1]) this.zoom(this.view0[0] === 1 && this.view0[1] === this.studio.nBars ? null : [from, to]); }
   zoom(v) { this.view0 = v ? [Math.max(1, v[0] - 1), Math.min(this.studio.nBars, Math.max(v[1] + 1, v[0] + 3))] : [1, this.studio.nBars]; this.paint(); this.under(); }
   hand() {
-    const f = this.field, s = this.studio, at = (e) => { const r = f.getBoundingClientRect(), y = e.clientY - r.top - HEAD; return { bar: this.barUnder(e.clientX - r.left), voice: y < 0 ? null : Math.min(s.run.voices.length - 1, Math.floor(y / this.h)), t: e.clientX - r.left }; }; let first, last;
+    const f = this.field, s = this.studio, at = (e) => { const r = f.getBoundingClientRect(), y = e.clientY - r.top - this.head; return { bar: this.barUnder(e.clientX - r.left), voice: y < 0 ? null : Math.min(s.run.voices.length - 1, Math.floor(y / this.h)), t: e.clientX - r.left }; }; let first, last;
     const mark = (e) => { const p = at(e); let voices = null; if (first.voice != null && p.voice != null) { const a = Math.min(first.voice, p.voice), b = Math.max(first.voice, p.voice); voices = Array.from({ length: b - a + 1 }, (_, i) => a + i); } const key = [first.bar, p.bar, voices].join(); if (key !== last) { last = key; s.select(first.bar, p.bar, voices); } };
     f.addEventListener('pointerdown', (e) => { if (e.button) return; first = { ...at(e), x: e.clientX, y: e.clientY }; last = ''; f.setPointerCapture(e.pointerId); });
     f.addEventListener('pointermove', (e) => { if (first) { if (last || Math.hypot(e.clientX - first.x, e.clientY - first.y) > DRAG) mark(e); return; } const p = at(e), q = s.section(p.bar); f.title = `${q ? `${q.name}, ` : ''}bar ${p.bar}. Click to play from here, drag to mark`; }); f.addEventListener('pointercancel', () => { first = null; });
@@ -76,8 +81,12 @@ define('ms-score-map', class extends El {
   play() { this.studio.playing ? this.studio.stop() : this.studio.playSelection(); } alone() { const s = this.studio; s.hear(s.sel.from, s.sel.to, s.sel.voices); }
 });
 const range = (l) => { let a = 127, b = 0; for (const n of l) { a = Math.min(a, n[2]); b = Math.max(b, n[2]); } return b - a < 6 ? [a - 3, b + 3] : [a, b]; };
-// A name in at most n lines of this width. Words that do not fit are cut, never left out without a sign
-function lines(g, text, room, n) {
-  const wide = (x) => g.measureText(x).width, out = [], cut = (x) => { if (wide(x) <= room) return x; while (x && wide(`${x}…`) > room) x = x.slice(0, -1); return x ? `${x}…` : ''; }; if (room < 8) return out; const [head] = text.split(/\s+/); if (wide(head) > room && head.length <= 3) return [...head];   // a narrow part shows its short name from top to bottom
-  for (const w of text.split(/\s+/)) { const l = out.at(-1); if (l != null && wide(`${l} ${w}`) <= room) out[out.length - 1] = `${l} ${w}`; else if (out.length < n) out.push(w); else { out[n - 1] = `${l}…`; break; } } return out.map(cut);
+// The whole name in at most `MOST` lines of this width. When it does not fit, its short name (A1, D-E), so no name is cut in the middle: the play bar always has the whole name
+const ROW = 13, MOST = 5;
+function lines(g, text, room) {
+  const wide = (x) => g.measureText(x).width, out = []; if (room < 7) return out;
+  for (const w of text.match(/[^\s-]+-?|-/g) || []) { const l = out.at(-1), gap = l?.endsWith('-') ? '' : ' '; if (l != null && wide(l + gap + w) <= room) out[out.length - 1] = l + gap + w; else out.push(w); }
+  if (out.length <= MOST && out.every((x) => wide(x) <= room)) return out;
+  const short = /^([A-Z](?:-[A-Z])?\d*)(?=[\s:.]|$)/.exec(text)?.[1]; if (short) return wide(short) <= room + 3 ? [short] : [...short].every((x) => wide(x) <= room) ? [...short] : [];
+  let x = out[0]; while (x && wide(`${x}…`) > room) x = x.slice(0, -1); return x ? [`${x}…`] : [];
 }
