@@ -29,6 +29,7 @@ import { playChoreography } from './commands/play-choreography.js';
 import { scoreTimeline } from './commands/score-timeline.js';
 import { enhanceComposition } from './commands/enhance-composition.js';
 import { complainCommand } from './commands/complain.js';
+import { criticCommand } from './commands/critic.js';
 import { generateTimidityConfig } from './commands/generate-timidity-config.js';
 import { generateSc3ForFile, runSc3WorkflowForFiles } from './commands/generate-sc3.js';
 import { isSc3WorkflowEnabled } from './utils/feature-flags.js';
@@ -89,6 +90,8 @@ function buildSc3Options(options) {
     sfxVariants: parseInt(options.sc3SfxVariants || '1', 10),
     elConcurrency: parseInt(options.sc3ElConcurrency || '3', 10),
     elevenLabsStrict: Boolean(options.sc3ElevenlabsStrict),
+    audioCritic: options.audioCritic,
+    userInstructions: options.instructions || '',
   };
 }
 
@@ -200,6 +203,8 @@ addSc3Options(
   .option('--midi', 'Run abc2midi on generated ABC files (enabled by default)', true)
   .option('--no-midi', 'Skip abc2midi conversion')
   .option('--no-description', 'Skip generating the markdown description document')
+  .option('--audio-critic', 'Layer native-audio critique (always agy gemini-4-neon high effort) on top of symbolic QA and post-SC3 renders')
+  .option('--no-audio-critic', 'Disable Audio Critic even when AGENT_AUDIO_CRITIC=true')
 ).action(async (options) => {
     try {
       let genres = [];
@@ -296,6 +301,7 @@ addSc3Options(
           refreshResearch: options.refreshResearch || false,
           temperature: options.temperature,
           skipDescription: options.description === false,
+          audioCritic: options.audioCritic,
         };
 
         const files = await generateAbc(genreOptions);
@@ -791,6 +797,8 @@ addSc3Options(
     .option('--interactive', 'Enable human-in-the-loop interactive mode')
     .option('--web', 'Route HITM gates through the browser Studio console')
     .option('--web-port <port>', 'Port for --web HITM Studio console', '3333')
+    .option('--audio-critic', 'Layer native-audio critique (always agy gemini-4-neon high effort) on top of symbolic QA')
+    .option('--no-audio-critic', 'Disable Audio Critic even when AGENT_AUDIO_CRITIC=true')
 ).action(async (abcFile, options) => {
     let webConsole = null;
     try {
@@ -809,6 +817,7 @@ addSc3Options(
         maxIterations: parseInt(options.maxIterations, 10),
         interactive: options.interactive || Boolean(options.web),
         web: Boolean(options.web),
+        audioCritic: options.audioCritic,
       });
       if (enhRes?.outputPath && isSc3WorkflowEnabled(options.sc3)) {
         const sc3Opts = buildSc3Options(options);
@@ -829,6 +838,8 @@ program
   .argument('<complaint>', 'Your complaint about what the orchestrator got wrong')
   .option('--max-iterations <number>', 'Maximum revision iterations', '5')
   .option('-o, --output <file>', 'Override output path for revision file')
+  .option('--audio-critic', 'Layer native-audio critique (always agy gemini-4-neon high effort) on top of symbolic QA')
+  .option('--no-audio-critic', 'Disable Audio Critic even when AGENT_AUDIO_CRITIC=true')
   .action(async (sessionFile, complaint, options) => {
     try {
       await complainCommand({
@@ -836,9 +847,40 @@ program
         complaint,
         maxIterations: parseInt(options.maxIterations, 10),
         output: options.output,
+        audioCritic: options.audioCritic,
       });
     } catch (error) {
       console.error('Error running complaint:', error);
+    }
+  });
+
+program
+  .command('critic')
+  .description('Listen to rendered audio (or .abc/.mid) with native audio modality — always runs via agy (gemini-4-neon, high effort) regardless of global provider flags')
+  .argument('<input>', 'Path to audio file (.wav/.mp3/.flac/.ogg/.m4a), .abc score, or .mid file')
+  .option('--abc <file>', 'Optional companion ABC score for score-vs-audio discrepancy auditing')
+  .option('-g, --genre <text>', 'Optional genre / fusion description (auto-detected from companion files if omitted)')
+  .option('--brief <text>', 'Optional creative brief / user instructions to judge the audio against')
+  .option('--chunk-sec <seconds>', 'Max audio chunk length in seconds for agy read_file ingestion (default: 240)', '240')
+  .option('--render-midi', 'When given an .abc file, force fast MIDI/SoundFont audition render instead of using sibling SC3 WAV', false)
+  .option('-o, --output <dir>', 'Output directory for <stem>_critic.json and <stem>_critic.md (default: input directory)')
+  .option('--no-save', 'Print critique without saving _critic.json / _critic.md files')
+  .option('--json', 'Output raw machine-readable JSON only', false)
+  .action(async (input, options) => {
+    try {
+      await criticCommand(input, {
+        abc: options.abc || null,
+        genre: options.genre || '',
+        brief: options.brief || '',
+        chunkSec: parseInt(options.chunkSec || '240', 10),
+        forceMidiRender: Boolean(options.renderMidi),
+        output: options.output || null,
+        save: options.save !== false,
+        json: Boolean(options.json),
+      });
+    } catch (error) {
+      console.error('Error running audio critic:', error.message || error);
+      process.exit(1);
     }
   });
 
@@ -934,6 +976,8 @@ program
   .option('--sfx-variants <n>', 'Round-robin variants per /v1/sound-generation foley bank (default: 1)', '1')
   .option('--el-concurrency <n>', 'Max parallel ElevenLabs API workers (default: 3)', '3')
   .option('--elevenlabs-strict', 'Fail hard instead of falling back cleanly when an ElevenLabs call fails', false)
+  .option('--audio-critic', 'After --render, run native-audio critic (always agy gemini-4-neon high effort) on the captured stereo WAV')
+  .option('--no-audio-critic', 'Disable Audio Critic even when AGENT_AUDIO_CRITIC=true')
   .action(async (abcFile, options) => {
     try {
       await generateSc3ForFile(abcFile, {
@@ -954,6 +998,7 @@ program
         sfxVariants: parseInt(options.sfxVariants || '1', 10),
         elConcurrency: parseInt(options.elConcurrency || '3', 10),
         elevenLabsStrict: Boolean(options.elevenlabsStrict),
+        audioCritic: options.audioCritic,
       });
     } catch (error) {
       console.error('Error generating SuperCollider patch:', error.message || error);

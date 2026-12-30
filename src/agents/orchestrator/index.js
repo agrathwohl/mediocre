@@ -15,6 +15,12 @@ import { modifyMusicWithAgent } from '../composition/index.js';
 import { readAbcFileTool } from '../shared/tools.js';
 import { ADVENTUROUSNESS_MANDATE } from '../shared/adventurousness-directive.js';
 import { reviewCompositionWithAgent } from '../qa/index.js';
+import {
+  critiqueAudioWithAgent,
+  formatAudioCriticForOrchestrator,
+  averageAudioCriticScore,
+} from '../audio-critic/index.js';
+import { isAudioCriticEnabled } from '../../utils/feature-flags.js';
 import { addOrnamentation } from '../workers/ornamentation.js';
 import { addMidiExpression } from '../workers/midi-expression.js';
 import { writeFailure } from '../shared/utils.js';
@@ -138,6 +144,7 @@ export async function orchestratorAgent(options) {
     qaFeedback = null,
     qaResult = null,
     midiMetrics = null,
+    audioCriticResult = null,
     iteration = 0,
     maxIterations = 10,
     selectedSoundfonts = null,
@@ -163,6 +170,7 @@ export async function orchestratorAgent(options) {
     workHistory,
     qaFeedback: qaFeedback ?? qaResult?.recommendations ?? null,
     qaResult,
+    audioCriticResult,
     midiMetrics,
     iteration,
   });
@@ -235,7 +243,7 @@ ${abc2midiWarnings.slice(0, 15).join('\n')}`
 ${context.midiMetricsSummary}
 
 ## LATEST QA FEEDBACK
-${context.qaFeedbackSummary}
+${context.qaFeedbackSummary}${context.audioCriticSummary ? `\n\n## LATEST AUDIO CRITIC FEEDBACK (ACTUAL LISTENING VIA AGY NEON HIGH)\n${context.audioCriticSummary}` : ''}
 
 ## LOADED SOUNDFONTS (${selectedSoundfonts ? selectedSoundfonts.length : 0} total)
 ${selectedSoundfonts && selectedSoundfonts.length > 0
@@ -431,6 +439,7 @@ export async function orchestratorAgentEnhance(options) {
     workHistory = [],
     qaFeedback = null,
     qaResult = null,
+    audioCriticResult = null,
     midiMetrics = null,
     iteration = 0,
     maxIterations = 10,
@@ -459,6 +468,7 @@ export async function orchestratorAgentEnhance(options) {
     workHistory,
     qaFeedback: qaFeedback ?? qaResult?.recommendations ?? null,
     qaResult,
+    audioCriticResult,
     midiMetrics,
     iteration,
   });
@@ -523,7 +533,7 @@ ${abc2midiWarnings.slice(0, 15).join('\n')}`
 ${context.midiMetricsSummary}
 
 ## LATEST QA FEEDBACK
-${context.qaFeedbackSummary}
+${context.qaFeedbackSummary}${context.audioCriticSummary ? `\n\n## LATEST AUDIO CRITIC FEEDBACK (ACTUAL LISTENING VIA AGY NEON HIGH)\n${context.audioCriticSummary}` : ''}
 
 ## LOADED SOUNDFONTS (${selectedSoundfonts ? selectedSoundfonts.length : 0} total)
 ${selectedSoundfonts && selectedSoundfonts.length > 0
@@ -637,7 +647,14 @@ function segmentsForErrors(abc, errors) {
  * so orchestrator gates (e.g. techniqueFidelity / fusionStrategy) have real data.
  */
 export function buildOrchestratorContext(options) {
-  const { musicalContext, workHistory, qaFeedback, qaResult = null, midiMetrics = null } = options;
+  const {
+    musicalContext,
+    workHistory,
+    qaFeedback,
+    qaResult = null,
+    audioCriticResult = null,
+    midiMetrics = null,
+  } = options;
 
   // Musical context summary
   const musicalContextSummary = musicalContext?.analysis
@@ -685,11 +702,15 @@ export function buildOrchestratorContext(options) {
   }
 
   const midiMetricsSummary = formatMidiReport(midiMetrics);
+  const audioCriticSummary = audioCriticResult
+    ? formatAudioCriticForOrchestrator(audioCriticResult)
+    : null;
 
   return {
     musicalContextSummary,
     workHistorySummary,
     qaFeedbackSummary,
+    audioCriticSummary,
     midiMetricsSummary,
   };
 }
@@ -715,7 +736,9 @@ export async function orchestratePostProcessing(options) {
     objectMode = true,
     userInstructions = '',
     cueContext = null,
+    audioCritic = undefined,
   } = options;
+  const runAudioCritic = isAudioCriticEnabled(audioCritic);
 
   let maxIterations = configMaxIterations;
   let userComplaint = initialUserComplaint;
@@ -727,6 +750,7 @@ export async function orchestratePostProcessing(options) {
   let workHistory = resumeState?.workHistory ?? [];
   let sessionLog = resumeState?.sessionLog ?? [];
   let lastQaResult = resumeState?.lastQaResult ?? null;
+  let lastAudioCriticResult = resumeState?.lastAudioCriticResult ?? null;
   let lastAbc2midiWarnings = resumeState?.lastAbc2midiWarnings ?? [];
   let lastAbc2midiErrors = resumeState?.lastAbc2midiErrors ?? [];
   let lastMidiMetrics = null;
@@ -783,6 +807,7 @@ export async function orchestratePostProcessing(options) {
         workHistory,
         qaFeedback: lastQaResult?.recommendations || null,
         qaResult: lastQaResult,
+        audioCriticResult: lastAudioCriticResult,
         midiMetrics: lastMidiMetrics,
         iteration,
         maxIterations,
@@ -934,10 +959,29 @@ export async function orchestratePostProcessing(options) {
       const scoreValues = Object.values(qaResult.scores);
       const avgScore = scoreValues.reduce((sum, s) => sum + s, 0) / scoreValues.length;
 
+      // Layer 2 (on top of symbolic QA): Native Audio Critic via `agy` (gemini-4-neon, high effort)
+      let audioCriticResult = null;
+      if (runAudioCritic && lastMidiMetrics?.compiled) {
+        try {
+          const acOut = await critiqueAudioWithAgent({
+            inputPath: iterPath,
+            abcPath: iterPath,
+            genre: genres.hybrid,
+            classicalGenre: genres.classical,
+            modernGenre: genres.modern,
+            userInstructions,
+            qaResult,
+          });
+          audioCriticResult = acOut.critique;
+        } catch (acErr) {
+          console.warn(`   ⚠️ Audio Critic (agy neon high) failed non-fatally — continuing with symbolic QA: ${acErr.message}`);
+        }
+      }
+
       // ── GATE 3: Agent produced output, QA scored it ──
       if (gateController) {
         const gate = await gateController.onAgentOutput(newAbc, qaResult, iteration, {
-          decision, workHistory, maxIterations,
+          decision, workHistory, maxIterations, audioCriticResult,
         });
         if (gate.action === 'quit') { stopped = true; break; }
         if (gate.action === 'reject') continue;
@@ -948,6 +992,7 @@ export async function orchestratePostProcessing(options) {
       // Update state for next iteration
       currentAbc = newAbc;
       lastQaResult = qaResult;
+      if (audioCriticResult) lastAudioCriticResult = audioCriticResult;
 
       const iterRecord = {
         iteration: iteration + 1,
@@ -972,6 +1017,17 @@ export async function orchestratePostProcessing(options) {
           recommendations: qaResult.recommendations,
           summary: qaResult.summary,
         },
+        ...(audioCriticResult && {
+          audioCritic: {
+            verdict: audioCriticResult.verdict,
+            avgScore: Number(averageAudioCriticScore(audioCriticResult).toFixed(2)),
+            scores: audioCriticResult.scores,
+            sonicIssues: audioCriticResult.sonicIssues,
+            highlights: audioCriticResult.highlights,
+            recommendations: audioCriticResult.recommendations,
+            summary: audioCriticResult.summary,
+          },
+        }),
       };
 
       workHistory.push({

@@ -13,7 +13,12 @@
 import fs from 'fs';
 import path from 'path';
 import { execa } from 'execa';
-import { isAgentEnabled } from '../utils/feature-flags.js';
+import { isAgentEnabled, isAudioCriticEnabled } from '../utils/feature-flags.js';
+import {
+  critiqueAudioWithAgent,
+  formatAudioCriticMarkdown,
+  averageAudioCriticScore,
+} from '../agents/audio-critic/index.js';
 import {
   buildSc3DataFromAbcViaFork,
   findCompanionContext,
@@ -284,6 +289,7 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
 
   // 7. Optional immediate execution when --render / --sc3-render is explicitly requested
   let verification = null;
+  let audioCritique = null;
   if (options.render) {
     const shArgs = [options.liveOnly ? '--live-only' : `--${defaultMode}`];
     if (options.stereoOnly) shArgs.push('--stereo-only');
@@ -301,6 +307,40 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
         studioState.artifacts.stereoWavPath = stWav;
         studioState.artifacts.multitrackWavPath = mtWav && fs.existsSync(mtWav) ? mtWav : null;
         studioState.verification = verification;
+
+        if (isAudioCriticEnabled(options.audioCritic)) {
+          try {
+            const acOut = await critiqueAudioWithAgent({
+              inputPath: stWav,
+              abcPath: absAbc,
+              genre: companionCtx?.description?.genre || '',
+              userInstructions: options.userInstructions || '',
+            });
+            audioCritique = acOut.critique;
+            const criticJsonPath = path.join(outDir, `${stem}_critic.json`);
+            const criticMdPath = path.join(outDir, `${stem}_critic.md`);
+            await fs.promises.writeFile(
+              criticJsonPath,
+              JSON.stringify(
+                {
+                  schemaVersion: 1,
+                  avgScore: Number(averageAudioCriticScore(acOut.critique).toFixed(2)),
+                  meta: acOut.meta,
+                  critique: acOut.critique,
+                },
+                null,
+                2
+              ) + '\n',
+              'utf-8'
+            );
+            await fs.promises.writeFile(criticMdPath, formatAudioCriticMarkdown(acOut.critique, acOut.meta), 'utf-8');
+            studioState.artifacts.criticJsonPath = criticJsonPath;
+            studioState.artifacts.criticMdPath = criticMdPath;
+            console.log(`💾 SC3 Audio Critic report saved: ${criticMdPath}`);
+          } catch (acErr) {
+            console.warn(`  ⚠️ [Audio Critic] Non-fatal error on ${path.basename(stWav)}: ${acErr.message}`);
+          }
+        }
       }
     }
     await updateStudioRunState(studioRunPath, studioState, 'rendered', {
@@ -309,6 +349,7 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
       rmsDb: verification?.stereo?.rmsDb ?? null,
       peakDb: verification?.stereo?.peakDb ?? null,
       deadMinutes: verification?.stereo?.deadMinutes ?? null,
+      criticVerdict: audioCritique?.verdict ?? null,
     });
   }
 
@@ -324,6 +365,7 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
     mixPlan,
     elevenLabsAssets,
     verification,
+    audioCritique,
   };
 }
 
