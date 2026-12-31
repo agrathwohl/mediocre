@@ -722,6 +722,74 @@ export function wrapMusicLyricLines(lines, maxChars = 175) {
   return out.length > 0 ? out : ['ah'];
 }
 
+/**
+ * Snap interior concatenated `/v1/music` section cut boundaries to the lowest-energy silence/breath
+ * valley near each nominal cut point so words are never chopped mid-syllable across two sections.
+ * Pure-Node RMS scan over a single lightweight 4 kHz mono PCM decode; falls back cleanly to exact
+ * nominal cut times if decoding is unavailable (e.g. unit-test mocks).
+ *
+ * @param {string} audioPath
+ * @param {number[]} nominalCutsSec Interior cut times (strictly ascending, length = sections - 1)
+ * @param {number} totalDurSec
+ * @param {Function} execImpl
+ * @returns {Promise<number[]>}
+ */
+export async function snapMusicSliceBoundaries(audioPath, nominalCutsSec, totalDurSec, execImpl = execa) {
+  if (!Array.isArray(nominalCutsSec) || nominalCutsSec.length === 0) return [];
+  try {
+    const sr = 4000;
+    const res = await execImpl(
+      'ffmpeg',
+      ['-v', 'error', '-i', audioPath, '-ac', '1', '-ar', String(sr), '-f', 's16le', 'pipe:1'],
+      { encoding: 'buffer', reject: false, maxBuffer: 64 * 1024 * 1024 }
+    );
+    const buf = res?.stdout;
+    if (!Buffer.isBuffer(buf) || buf.length < sr * 2) return nominalCutsSec;
+    const totalSamples = Math.floor(buf.length / 2);
+    const winSamples = Math.round(sr * 0.06); // 60 ms RMS window
+    const stepSamples = Math.round(sr * 0.01); // 10 ms hop
+
+    const snapped = [];
+    let prevCut = 0.25;
+    for (let i = 0; i < nominalCutsSec.length; i++) {
+      const nom = nominalCutsSec[i];
+      const nextFloor = i + 1 < nominalCutsSec.length ? nominalCutsSec[i + 1] - 0.5 : totalDurSec - 0.25;
+      const loSec = Math.max(prevCut + 0.4, nom - 0.55);
+      const hiSec = Math.min(nextFloor, nom + 0.95);
+      if (hiSec <= loSec + 0.05) {
+        snapped.push(nom);
+        prevCut = nom;
+        continue;
+      }
+      const loIdx = Math.max(0, Math.floor(loSec * sr));
+      const hiIdx = Math.min(totalSamples - winSamples, Math.floor(hiSec * sr));
+      let bestSec = nom;
+      let bestScore = Infinity;
+      for (let s = loIdx; s <= hiIdx; s += stepSamples) {
+        let sumSq = 0;
+        for (let k = 0; k < winSamples; k += 2) {
+          const v = buf.readInt16LE((s + k) * 2) / 32768.0;
+          sumSq += v * v;
+        }
+        const rms = Math.sqrt(sumSq / (winSamples / 2));
+        const candSec = (s + winSamples * 0.5) / sr;
+        // Slight preference for staying close to nominal cut when silence levels tie
+        const distPenalty = Math.abs(candSec - nom) * 0.004;
+        const score = rms + distPenalty;
+        if (score < bestScore) {
+          bestScore = score;
+          bestSec = candSec;
+        }
+      }
+      snapped.push(Number(bestSec.toFixed(4)));
+      prevCut = bestSec;
+    }
+    return snapped;
+  } catch {
+    return nominalCutsSec;
+  }
+}
+
 export async function generateElevenLabsAssets({
   outDir,
   stem,
@@ -975,14 +1043,29 @@ export async function generateElevenLabsAssets({
           continue;
         }
 
-        // Slice proportionally & run sub-70 Hz bleed audit per section (preserving bass/baritone/throat-singer fundamentals!)
+        // Slice proportionally & snap interior section boundaries to local silence/breath valleys
+        // (preventing mid-word syllable chops across concatenated /v1/music sections!), then run sub-70 Hz bleed audit
         const mp3Stats = await probeAudioStats(rawMp3, execImpl);
         const expDur = chunk.reduce((a, s) => a + s.reqMs / 1000.0, 0);
+        const totalDur = mp3Stats.durationSec > 0 ? mp3Stats.durationSec : expDur;
         const scale = mp3Stats.durationSec > 0 ? mp3Stats.durationSec / Math.max(expDur, 0.1) : 1.0;
-        let curT = 0;
 
-        for (const s of chunk) {
-          const reqS = (s.reqMs / 1000.0) * scale;
+        const nominalCuts = [];
+        let accT = 0;
+        for (let k = 0; k < chunk.length - 1; k++) {
+          accT += (chunk[k].reqMs / 1000.0) * scale;
+          nominalCuts.push(accT);
+        }
+        const snappedCuts =
+          chunk.length > 1
+            ? await snapMusicSliceBoundaries(rawMp3, nominalCuts, totalDur, execImpl)
+            : [];
+        const sliceBounds = [0, ...snappedCuts, totalDur];
+
+        for (let k = 0; k < chunk.length; k++) {
+          const s = chunk[k];
+          const curT = sliceBounds[k];
+          const reqS = Math.max(0.25, sliceBounds[k + 1] - curT);
           const targetS = s.durSec;
           const outWav = path.join(slicesDir, `${s.slug}.wav`);
           const ratio = reqS / Math.max(targetS, 0.1);
@@ -1004,7 +1087,6 @@ export async function generateElevenLabsAssets({
           if (st.bleedMarginDb < 12.0 && st.bleedMarginDb >= 8.0) {
             st = await sliceWithHpf(retryHpf);
           }
-          curT += reqS;
 
           if (st.bleedMarginDb < 8.0 || st.peakDb < -48) {
             warnings.push(`/v1/music slice ${s.slug} failed bleed/level audit (margin=${st.bleedMarginDb}dB, peak=${st.peakDb}dB) — falling back to eleven_v4 TTS.`);

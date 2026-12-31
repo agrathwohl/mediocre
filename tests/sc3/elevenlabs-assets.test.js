@@ -4,6 +4,7 @@ import path from 'path';
 import {
   sanitizeMusicStyleString,
   wrapMusicLyricLines,
+  snapMusicSliceBoundaries,
   buildDeterministicAssetPlan,
   generateElevenLabsAssets,
   extractWavOnsets24Bit,
@@ -532,5 +533,23 @@ describe('Unified 3-Endpoint ElevenLabs Studio Asset Engine', () => {
     }
     expect(wrapped.join(' ')).toContain('three point five million');
     expect(wrapped[wrapped.length - 1]).toBe('Short line.');
+  });
+
+  test('snapMusicSliceBoundaries shifts interior /v1/music cuts off mid-word syllables into the nearest silence valley', async () => {
+    // 4 seconds at 4 kHz mono s16le: loud vocal 0..2.25s, silent gap 2.25..2.55s, loud vocal 2.55..4.0s
+    const sr = 4000;
+    const pcm = Buffer.alloc(sr * 4 * 2);
+    for (let i = 0; i < sr * 4; i++) {
+      const t = i / sr;
+      const inGap = t >= 2.25 && t <= 2.55;
+      const val = inGap ? 0 : Math.round(Math.sin(2 * Math.PI * 300 * t) * 18000);
+      pcm.writeInt16LE(val, i * 2);
+    }
+    const mockExec = async () => ({ stdout: pcm });
+    // Nominal cut at 2.0s sits RIGHT in the middle of the word ending at 2.25s!
+    const snapped = await snapMusicSliceBoundaries('/tmp/fake.mp3', [2.0], 4.0, mockExec);
+    expect(snapped.length).toBe(1);
+    expect(snapped[0]).toBeGreaterThanOrEqual(2.24);
+    expect(snapped[0]).toBeLessThanOrEqual(2.56);
   });
 });
