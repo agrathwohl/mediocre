@@ -73,6 +73,7 @@ describe('Studio: small readers of the agents', () => {
     expect(short('**The kick is late.** It comes after the bass. And more.')).toBe('The kick is late'); expect(short('PRIORITY ONE\n\nMake it louder now.')).toBe('Make it louder now');
     expect(short(`One, ${'two '.repeat(80)}`).length).toBeLessThanOrEqual(121);
     expect(notable({ kind: 'round', agents: [{ who: 'qa', issues: [{ severity: 'critical', text: 'MIDI reports STUCKNOTES: 4 events' }] }] })[0].text).toBe('Some notes never stop');
+    expect(notable({ kind: 'round', agents: [{ who: 'qa', issues: [{ severity: 'major', text: 'CC11 jumps at every bar' }] }] })[0].text).toBe('The loudness jumps at every bar');
     expect(worthKnowing([])).toEqual([]);
   });
   test('the names of the versions', () => {

@@ -107,7 +107,7 @@ function soundStep({ dir, rel, calls, live, plan }, stem, first) {
       { who: 'sounds', state: planned && !sounds.length ? 'skip' : on(planned, !!mix), list: sounds, wanted },
       { who: 'conductor', state: con || live3.length ? on(planned, true) : planned ? 'skip' : on(false, !!mix && sounds.length >= wanted), read: con?.directivesRead ?? null, skipped: con?.ignoredEditorialCount ?? null, moves: manifest?.automationRamps?.length ?? live3.reduce((a, x) => a + (x.ramps?.length || 0), 0), cues: con?.cuesAdded ?? live3.reduce((a, x) => a + (x.cues?.length || 0), 0), notes: con?.summaries || live3.map((x) => x.summary).filter(Boolean),
         ramps: (manifest?.automationRamps || []).filter((r) => r.reason).map((r) => ({ bars: [[r.barStart, r.barEnd]], text: r.reason, param: r.param })) },
-      { who: 'singer', state: sung ? 'done' : planned ? 'skip' : 'wait', count: sung },
+      { who: 'singer', state: sung ? 'done' : 'skip', count: sung },
     ],
   };
 }

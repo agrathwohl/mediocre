@@ -21,7 +21,8 @@ export function short(text, most = 120) {
 
 /** Codes of the checking tools in plain words */
 const CODES = [[/STUCK_?NOTES?|unclosed note-?on/i, 'Some notes never stop'], [/OVERLAP(?:PING)?_?NOTES?/, 'Some notes of one voice run into each other'], [/BAR_?LENGTH|BARLEN/, 'Some bars have the wrong length']];
-const said = (t) => { const s = short(t); return CODES.find(([k]) => k.test(s))?.[1] || s; };
+const CC = [[/\bCC ?11\b/g, 'the loudness'], [/\bCC ?7\b/g, 'the volume'], [/\bCC ?10\b/g, 'the left-right place'], [/\bCC ?91\b/g, 'the echo']];
+const said = (t) => { const s = short(t); return CODES.find(([k]) => k.test(s))?.[1] || CC.reduce((x, [k, w]) => x.replace(k, w), s).replace(/^./, (c) => c.toUpperCase()); };
 const heavy = (who, issues) => (issues || []).filter((x) => HEAVY.test(x.severity || '')).slice(0, 3).map((x, i) => ({ tone: 'bad', who, text: said(x.text), bars: x.bars, voices: x.voices || [], weight: 70 - i, ask: x.text, side: x.fix || 'notes' }));
 
 /** How a score moved, only when it moved enough to hear or care */
