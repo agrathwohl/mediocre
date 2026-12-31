@@ -684,6 +684,44 @@ async function runPool(items, concurrency, worker) {
  *
  * @param {Object} options
  */
+/**
+ * Wrap any lyric line exceeding ElevenLabs `/v1/music` 200-char line limit cleanly at punctuation/word boundaries
+ * so long choral/operatic verses NEVER trigger HTTP 422 schema rejections or silently fall back to spoken TTS.
+ * @param {string[]} lines
+ * @param {number} [maxChars=175]
+ * @returns {string[]}
+ */
+export function wrapMusicLyricLines(lines, maxChars = 175) {
+  const out = [];
+  for (const raw of lines || []) {
+    const clean = String(raw ?? '').replace(/\s+/g, ' ').trim();
+    if (!clean) continue;
+    if (clean.length <= maxChars) {
+      out.push(clean);
+      continue;
+    }
+    let rem = clean;
+    while (rem.length > maxChars) {
+      let cut = -1;
+      // Prefer splitting after punctuation (, . ! ? ;) near the limit
+      for (let i = maxChars; i >= Math.floor(maxChars * 0.45); i--) {
+        if (/[,!?;.]/.test(rem[i - 1]) && rem[i] === ' ') {
+          cut = i;
+          break;
+        }
+      }
+      if (cut < 0) {
+        cut = rem.lastIndexOf(' ', maxChars);
+      }
+      if (cut <= 0) cut = maxChars;
+      out.push(rem.slice(0, cut).trim());
+      rem = rem.slice(cut).trim();
+    }
+    if (rem) out.push(rem);
+  }
+  return out.length > 0 ? out : ['ah'];
+}
+
 export async function generateElevenLabsAssets({
   outDir,
   stem,
@@ -846,11 +884,11 @@ export async function generateElevenLabsAssets({
             positive_global_styles: (ms.globalStyles || []).map((g) => sanitizeMusicStyleString(g)),
             negative_global_styles: negGlobal,
             sections: chunk.map((s) => ({
-              section_name: sanitizeMusicStyleString(s.title || s.slug),
+              section_name: sanitizeMusicStyleString(s.title || s.slug).slice(0, 80) || 'Section',
               positive_local_styles: (s.localStyles || ['solo dry unaccompanied a cappella vocalist only']).map((l) => sanitizeMusicStyleString(l)),
               negative_local_styles: negLocal,
               duration_ms: s.reqMs,
-              lines: s.lines,
+              lines: wrapMusicLyricLines(s.lines, 175),
             })),
           },
           seed: voiceSeed,
@@ -883,11 +921,11 @@ export async function generateElevenLabsAssets({
                     positive_global_styles: sugg.positive_global_styles || planBody.composition_plan.positive_global_styles,
                     negative_global_styles: negGlobal,
                     sections: chunk.map((s, idx) => ({
-                      section_name: sugg.sections[idx]?.section_name || s.slug,
+                      section_name: String(sugg.sections[idx]?.section_name || s.slug).slice(0, 80),
                       positive_local_styles: sugg.sections[idx]?.positive_local_styles || planBody.composition_plan.sections[idx].positive_local_styles,
                       negative_local_styles: negLocal,
                       duration_ms: s.reqMs,
-                      lines: s.lines,
+                      lines: wrapMusicLyricLines(s.lines, 175),
                     })),
                   },
                   seed: voiceSeed,
@@ -911,7 +949,8 @@ export async function generateElevenLabsAssets({
             stats.musicGenerated++;
             sessionOk = true;
           } else {
-            const msg = `/v1/music (${sessionViTag}) chunk ${ci} failed (HTTP ${res.status}) — falling back to eleven_v4 TTS for ${chunk.length} section(s).`;
+            const errDetail = res.errorText ? ` [${String(res.errorText).replace(/\s+/g, ' ').slice(0, 220)}]` : '';
+            const msg = `/v1/music (${sessionViTag}) chunk ${ci} failed (HTTP ${res.status})${errDetail} — falling back to eleven_v4 TTS for ${chunk.length} section(s).`;
             if (strict) throw new Error(msg);
             warnings.push(msg);
           }

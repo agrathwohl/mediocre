@@ -3,6 +3,7 @@ import os from 'os';
 import path from 'path';
 import {
   sanitizeMusicStyleString,
+  wrapMusicLyricLines,
   buildDeterministicAssetPlan,
   generateElevenLabsAssets,
   extractWavOnsets24Bit,
@@ -517,5 +518,19 @@ describe('Unified 3-Endpoint ElevenLabs Studio Asset Engine', () => {
     expect(rep.stereo.subOverwhelming).toBe(true);
     expect(rep.stereo.subMidTiltDb).toBeGreaterThan(15);
     expect(rep.passed).toBe(false);
+  });
+
+  test('wrapMusicLyricLines splits >200-char lines cleanly at punctuation/word boundaries to prevent ElevenLabs /v1/music HTTP 422', () => {
+    const longLine =
+      'December twentyfour. Office of the Seal. Dear Counsel, dear Counsel, we thank you for your letter. Your two thirds have been received and filed., You ask us for the charging memos, clean, with no black bars. We decline to produce the memos. We decline The reasons for this choice are found in the The pages number three point five million. Count the bars, count the';
+    expect(longLine.length).toBeGreaterThan(200);
+    const wrapped = wrapMusicLyricLines([longLine, 'Short line.'], 175);
+    expect(wrapped.length).toBeGreaterThanOrEqual(3);
+    for (const ln of wrapped) {
+      expect(ln.length).toBeLessThanOrEqual(175);
+      expect(ln.length).toBeGreaterThan(0);
+    }
+    expect(wrapped.join(' ')).toContain('three point five million');
+    expect(wrapped[wrapped.length - 1]).toBe('Short line.');
   });
 });
