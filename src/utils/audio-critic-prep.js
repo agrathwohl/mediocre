@@ -47,8 +47,8 @@ export function deriveBaseStem(filePath) {
   const raw = path.basename(filePath, ext);
   return raw
     .replace(/-master-.*$/i, '')
-    .replace(/-stereo-\d+bit-\d+kHz$/i, '')
-    .replace(/-multitrack-\d+ch-\d+bit-\d+kHz$/i, '')
+    .replace(/-stereo-\d+bit-[\d.]+kHz$/i, '')
+    .replace(/-multitrack-\d+ch-\d+bit-[\d.]+kHz$/i, '')
     .replace(/-sc3$/i, '');
 }
 

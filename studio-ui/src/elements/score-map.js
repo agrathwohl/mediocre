@@ -87,6 +87,6 @@ function lines(g, text, room) {
   const wide = (x) => g.measureText(x).width, out = []; if (room < 7) return out;
   for (const w of text.match(/[^\s-]+-?|-/g) || []) { const l = out.at(-1), gap = l?.endsWith('-') ? '' : ' '; if (l != null && wide(l + gap + w) <= room) out[out.length - 1] = l + gap + w; else out.push(w); }
   if (out.length <= MOST && out.every((x) => wide(x) <= room)) return out;
-  const short = /^([A-Z](?:-[A-Z])?\d*)(?=[\s:.]|$)/.exec(text)?.[1]; if (short) return wide(short) <= room + 3 ? [short] : [...short].every((x) => wide(x) <= room) ? [...short] : [];
+  const short = /^([A-Z](?:-[A-Z])?\d*|\d{1,2})(?=[\s:.]|$)/.exec(text)?.[1]; if (short) return wide(short) <= room + 3 ? [short] : [...short].every((x) => wide(x) <= room) ? [...short] : [];
   let x = out[0]; while (x && wide(`${x}…`) > room) x = x.slice(0, -1); return x ? [`${x}…`] : [];
 }

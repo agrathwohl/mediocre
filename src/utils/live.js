@@ -32,6 +32,10 @@ export function taskOf(params) {
   if (has('verdict', 'scores')) return { kind: 'review', ...at };
   if (has('mixNotes', 'customFxChains')) return { kind: 'sound', title: /^Piece: "([^"\n]*)"/m.exec(user)?.[1] };
   if (/bespoke (real-time voice SynthDefs|persistent Insert FX)/.test(system)) return { kind: 'synth' };
+  if (/studio CONDUCTOR/.test(system)) return { kind: 'conduct' };
+  if (user.startsWith('You are the Master Orchestrator reviewing')) return { kind: 'judge' };
+  if (system.startsWith('You are a music analyst')) return { kind: 'describe' };
+  if (/^You are an expert in baroque and classical ornamentation/.test(system)) return { kind: 'ornament', ...at };
   if (/MIDI expression/.test(system)) return { kind: 'expression', ...at };
   if (/drum programmer/.test(system)) return { kind: 'drumming', ...at };
   return { kind: 'other', ...at };

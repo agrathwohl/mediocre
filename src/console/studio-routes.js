@@ -6,6 +6,9 @@
  *   POST /api/score/edit-bars                { file, edits: [{ voiceId, barNum, newBarAbc, was }] }        all or none
  *   POST /api/sc3/ramps                      { manifest, changes: [{ index, was, startVal, endVal }] }     manifest and patch together
  *   GET  /api/plugins?manifest=FILE          the new sounds, what plays in the browser, finished files
+ *   GET  /api/flow?run=ID                    the steps of a run and what is worth knowing; &step=ID: the full log of one (agent-flow.js)
+ *   POST /api/listen                         { score, recording }                                          job: the audio critic hears it
+ *   POST /api/listen/improve                 { score, rounds }                                             job: record, listen, change, listen again
  *   POST /api/plugins/wasm                   { manifest, defs }                                            job: playable in the browser
  *   POST /api/plugins/build                  { manifest, defs, install }                                   job: VST3 and CLAP
  *   GET  /api/takes?patch=SCD                the recordings of a patch, its levels, and what this computer lacks for recording
@@ -38,7 +41,9 @@ import { editRampsInRun } from './ramp-edit.js';
 import { readShelf } from './plugin-shelf.js';
 import { keepCopies, writeWhole, refuse } from './studio-files.js';
 import { cutOut, cutSize, putLevels, readLevels, readTakes, streamOf, zip, zipSize } from './takes.js';
-import { lacks } from './can-record.js';
+import { canListen, lacks } from './can-record.js';
+import { briefFlow, buildAgentFlow, logOf } from './agent-flow.js';
+import { callsOfRun } from './state-aggregator.js';
 import { wishes } from '../utils/wishes.js';
 
 export function sendFile(res, abs, { mime, download = false }) {
@@ -56,7 +61,7 @@ const headName = (name) => `attachment; filename="${name.replace(/[^\x20-\x7e]|[
 const idsOf = (stem) => (fs.existsSync(`${stem}_sc3_meta.json`) ? JSON.parse(fs.readFileSync(`${stem}_sc3_meta.json`, 'utf-8')).voices.map((v) => String(v.abcV || v.id).replace(/[^\w-]+/g, '_')) : []);
 
 /** Answers one request. Gives false when the path is not one of these. */
-export async function studioRoutes({ req, res, url, rootDir, find, body, reply, mimeOf, jobs, runOf, watchDir, runHere, sounds, raw, pageTakes }) {
+export async function studioRoutes({ req, res, url, rootDir, find, body, reply, mimeOf, jobs, runOf, watchDir, runHere, sounds, raw, pageTakes, asked }) {
   const at = `${req.method} ${url.pathname}`;
   const rel = (abs) => path.relative(rootDir, abs).split(path.sep).join('/');
   const web = (abs) => '/files/' + rel(abs).split('/').map(encodeURIComponent).join('/');
@@ -102,15 +107,37 @@ export async function studioRoutes({ req, res, url, rootDir, find, body, reply, 
     const before = other ? file(other, '.abc', 'The other version') : versionBefore(abs);
     if (before) run.abcBefore = fs.readFileSync(before, 'utf-8');
     const own = (ending) => (fs.existsSync(stem + ending) ? rel(stem + ending) : undefined);
+    // A version with no patch of its own plays through the newest patch of its movement, so it has the sounds of that one too
+    const lent = hasScore && !own('.scd') ? sounds.patchFor(abs) : null, lentStem = lent?.replace(/\.scd$/, '');
+    if (lent && fs.existsSync(`${lentStem}_bespoke_manifest.json`)) {
+      const from = await buildStudioRun({ stem: lentStem, asPatch: true }).catch(() => null);
+      if (from?.voices.length === run.voices.length) Object.assign(run, { sounds: from.sounds, ramps: from.ramps, manifest: rel(`${lentStem}_bespoke_manifest.json`), lent: rel(lent) });
+    }
     // Notes older than the score: the patch still plays what the score was before
     const behind = hasScore && own('.scd') && own('_sc3_meta.json') && fs.statSync(`${stem}_sc3_meta.json`).mtimeMs < fs.statSync(abs).mtimeMs;
-    reply(200, { ...run, file: own('.abc'), patch: own('.scd'), manifest: own('_bespoke_manifest.json'), behind: behind || undefined });
+    reply(200, { ...run, file: own('.abc'), patch: own('.scd'), manifest: own('_bespoke_manifest.json') || run.manifest, behind: behind || undefined });
   } else if (at === 'POST /api/score/edit-bars') {
     const b = await body();
     reply(200, { ok: true, ...(await editBarsInFile(file(b.file, '.abc', 'The score'), b.edits)) });
   } else if (at === 'POST /api/sc3/ramps') {
     const b = await body();
     reply(200, { ok: true, ...editRampsInRun(list(b.manifest), b.changes) });
+  } else if (at === 'GET /api/flow') {
+    // Which step is where, and what is worth knowing. With `step`: all that the agents wrote in that one step
+    const { sel, baseState } = runOf(url.searchParams.get('run')), id = url.searchParams.get('step');
+    const flow = buildAgentFlow({ rootDir, run: sel, state: baseState, calls: callsOfRun(rootDir, baseState), asked });
+    const log = id && logOf(flow, id);
+    if (id && !log) throw refuse(404, 'NO_STEP', 'This step is not in the run any more');
+    reply(200, log || { ...briefFlow(flow), can: { listen: await canListen(), lacks: await lacks() } });
+  } else if (at === 'POST /api/listen' || at === 'POST /api/listen/improve') {
+    const b = await body(), abc = file(b.score, '.abc', 'The score'), again = at.endsWith('improve');
+    if (!(await canListen())) throw refuse(409, 'NO_AGY', 'The audio critic needs the program agy. It is not on this computer');
+    if (again) {
+      const missing = await lacks(), rounds = Number(b.rounds ?? 2);
+      if (missing.length) throw refuse(409, 'NOT_READY', `It records before it listens, and this computer cannot record yet. Missing: ${missing.join(', ')}`);
+      if (!Number.isInteger(rounds) || rounds < 1 || rounds > 10) throw refuse(400, 'BAD_FORM', 'Choose from 1 to 10 rounds');
+      reply(200, { ok: true, job: jobs.runImprove({ abc, score: b.score, rounds }) });
+    } else reply(200, { ok: true, job: jobs.runListen({ wav: file(b.recording, '.wav', 'The recording'), abc, score: b.score }) });
   } else if (at === 'GET /api/plugins') {
     reply(200, readShelf(list(url.searchParams.get('manifest'))).map((x) => ({ ...x, web: x.web && web(x.web), files: x.files.map((f) => ({ name: path.basename(f), path: rel(f), size: fs.statSync(f).size })) })));
   } else if (at === 'POST /api/plugins/wasm' || at === 'POST /api/plugins/build') {
@@ -186,7 +213,7 @@ export async function studioRoutes({ req, res, url, rootDir, find, body, reply, 
     const b = await body();
     const port = await freePort();
     const args = commandOf(b, briefBase(watchDir), port);
-    reply(200, { ok: true, job: jobs.runPiece({ args, port, label: `${b.classical.trim()} × ${b.modern.trim()}`, log: logFile(rootDir) }) });
+    reply(200, { ok: true, job: jobs.runPiece({ args, port, label: `${b.classical.trim()} × ${b.modern.trim()}`, log: logFile(rootDir), plugins: b.plugins === true }) });
   } else if (at === 'POST /api/forks') {
     // A fork: a copy of one version, that the composer then changes to fit an idea. Without an idea it is a copy for you to change
     const b = await body();

@@ -68,7 +68,7 @@ export function loadOrHydrateTree(rootDir, runDir, runStem, runState = null) {
 
   if (fs.existsSync(runDir)) {
     const entries = fs.readdirSync(runDir).sort();
-    const mvtBaseAbcs = entries.filter((f) => f.endsWith('.abc') && !/_iter\d+\.abc$/.test(f) && !/_branch-/.test(f) && !/_1\.abc$/.test(f) && !/_drums_rejected\.abc$/.test(f) && !/_partial\.abc$/.test(f));
+    const mvtBaseAbcs = entries.filter((f) => f.endsWith('.abc') && !/_iter\d+\.abc$/.test(f) && !/_branch-/.test(f) && !/_1\.abc$/.test(f) && !/_drums_rejected\.abc$/.test(f) && !/_partial\.abc$/.test(f) && !/_acrev\d+\.abc$/.test(f));
 
     for (const f of mvtBaseAbcs) {
       const mvtM = f.match(/_mvt(\d+)-/);

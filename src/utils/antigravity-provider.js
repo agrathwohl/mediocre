@@ -18,6 +18,7 @@ import { spawn } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { liveCall } from './live.js';
 
 export const DEFAULT_ANTIGRAVITY_MODEL = 'gemini-4-neon';
 export const AUDIO_CRITIC_MODEL = 'gemini-4-neon';
@@ -274,6 +275,7 @@ export function runAgyWithAudio({
     const timeoutMs = getTimeoutMs();
     const bin = process.env.MEDIOCRE_AGY_BIN || 'agy';
 
+    const live = liveCall({ kind: 'listen', piece: resolvedAudioPaths.length });   // the Studio shows that it listens now
     return new Promise((resolve, reject) => {
       const child = spawn(bin, args, {
         cwd: callDir,
@@ -286,6 +288,7 @@ export function runAgyWithAudio({
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        live.end(fn === resolve, fn === resolve ? undefined : val?.message?.slice(0, 300));
         cleanup();
         fn(val);
       };

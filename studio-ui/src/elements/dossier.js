@@ -11,7 +11,6 @@ const TABS = [
   { id: 'parts', name: 'Parts', of: (s) => s.segmentPlans?.length ? s.segmentPlans : null },
   { id: 'music', name: 'About the score', of: (s) => { const own = (s.descriptions || []).filter((x) => x.analysis).map((x) => ({ name: x.movement, text: x.analysis })), l = own.length ? own : (s.section6Docs || []).map((x) => ({ name: x.movement, text: x.section6 })); return l.length ? l : null; }, late: true },
   { id: 'mix', name: 'Sound plan', of: (s) => s.sc3MixPlans?.length ? s.sc3MixPlans : null, late: true },
-  { id: 'calls', name: 'Steps so far', of: (s) => s.calls?.length ? s.calls.map((c) => ({ call: c.call, what: c.displayLabel || c.label, says: c.headline, more: c.excerpt, seconds: c.seconds, status: c.status, errors: c.errors })) : null, late: true },
 ];
 define('ms-dossier', class extends El {
   start() {
@@ -63,5 +62,4 @@ define('ms-dossier', class extends El {
       ${(p.customVoiceSpecs || []).length ? html`<h4 class="sub">New sounds made for this piece</h4><ul class="who">${p.customVoiceSpecs.map((d) => html`<li><b>${who(p, d.vi)}</b><p>${d.designBrief}</p></li>`)}</ul>` : ''}
       <h4 class="sub">What each voice plays on</h4><ul class="who">${(p.voices || []).map((v) => html`<li><b>${who(p, v.vi)}</b><p>${v.bank ? `Samples: ${v.bank.replace(/_/g, ' ')}` : `Made by the computer: ${String(v.archetype || '').replace(/_/g, ' ')}`}</p></li>`)}</ul></section>`)}`;
   }
-  see_calls(l) { return html`<ol class="calls">${l.toReversed().map((c) => html`<li><div class="apart"><b>${c.what}</b><span class="num small soft">${c.status === 'streaming' ? 'working' : c.seconds ? `${Math.round(c.seconds)} s` : ''}</span></div><p>${c.says}</p>${c.more && c.more !== c.says ? html`<p class="small soft">${c.more}</p>` : ''}${c.status === 'error' || c.errors?.length ? html`<p><span class="tag bad">Error</span> ${c.errors?.[0]?.message || c.errors?.[0] || ''}</p>` : ''}</li>`)}</ol>`; }
 });

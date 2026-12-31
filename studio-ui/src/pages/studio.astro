@@ -3,7 +3,7 @@
 // The score: the whole movement on one screen with the play bar under it. Click to play, drag to mark, and a panel beside it to change the notes, change the sounds, or save WAV files. "Try another version" opens two ideas from the same version, side by side.
 // Served by src/console/server.js.
 import '../styles/tokens.css'; import '../styles/base.css'; import '../styles/studio.css';
-import Studio from '../components/Studio.astro'; import ScoreMap from '../components/ScoreMap.astro'; import Notation from '../components/Notation.astro'; import BarEditor from '../components/BarEditor.astro'; import Transport from '../components/Transport.astro'; import Gate from '../components/Gate.astro'; import Ramps from '../components/Ramps.astro'; import Bench from '../components/Bench.astro'; import Recorder from '../components/Recorder.astro'; import Side from '../components/Side.astro'; import Brief from '../components/Brief.astro'; import Takes from '../components/Takes.astro'; import Piece from '../components/Piece.astro'; import LiveLine from '../components/LiveLine.astro'; import RunLine from '../components/RunLine.astro'; import Dossier from '../components/Dossier.astro';
+import Studio from '../components/Studio.astro'; import ScoreMap from '../components/ScoreMap.astro'; import Notation from '../components/Notation.astro'; import BarEditor from '../components/BarEditor.astro'; import Transport from '../components/Transport.astro'; import Gate from '../components/Gate.astro'; import Ramps from '../components/Ramps.astro'; import Bench from '../components/Bench.astro'; import Recorder from '../components/Recorder.astro'; import Side from '../components/Side.astro'; import Brief from '../components/Brief.astro'; import Takes from '../components/Takes.astro'; import Piece from '../components/Piece.astro'; import LiveLine from '../components/LiveLine.astro'; import RunLine from '../components/RunLine.astro'; import Dossier from '../components/Dossier.astro'; import Flow from '../components/Flow.astro';
 ---
 <!doctype html>
 <html lang="en">
@@ -20,9 +20,9 @@ import Studio from '../components/Studio.astro'; import ScoreMap from '../compon
     <div class="news" role="status"></div>
     <main></main>
     <template data-new><Brief /></template>
-    <template data-plan><div class="plan"><Piece /><details class="deep"><summary>Full plan and files</summary><div class="stack"><RunLine /><Dossier /></div></details><div class="bar"></div></div></template>
-    <template data-score><Studio><div class="desk"><div class="left"><ScoreMap /><Notation id="n1" as="sheet" /></div><Side><div data-tab="change"><BarEditor id="e1" /></div><div data-tab="sounds"><Ramps all /></div><div data-tab="save"><Recorder id="rec" /></div></Side><div class="ask"></div></div><Transport /></Studio></template>
-    <template data-bench><details class="play-it"><summary>Play a new sound, and make it a plugin</summary><Bench /></details></template>
+    <template data-plan><div class="plan"><Piece /><Flow /><details class="deep"><summary>Full plan and files</summary><div class="stack"><RunLine /><Dossier /></div></details><div class="bar"></div></div></template>
+    <template data-score><Studio><div class="desk"><div class="left"><ScoreMap /><Notation id="n1" as="sheet" /></div><Side><div data-tab="change"><BarEditor id="e1" /></div><div data-tab="sounds"><Ramps all /></div><div data-tab="plugins"></div><div data-tab="save"><Recorder id="rec" /></div><div data-tab="agents"><Flow /></div></Side><div class="ask"></div></div><Transport /></Studio></template>
+    <template data-bench><Bench /></template>
     <template data-forks><Studio><div class="desk forks"><Takes /></div><Transport /></Studio></template>
     <template data-gate><Gate /></template>
   </ms-open>

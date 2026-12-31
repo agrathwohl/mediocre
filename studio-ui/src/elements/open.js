@@ -9,7 +9,7 @@ const show = (node, view) => { const t = markup(view); if (node.drawn === t && n
 const STEPS = [['plan', 'Piece'], ['score', 'Score']];
 // Links and buttons of before: sounds and saving were pages of their own. Now they are a part of the panel beside the score
 const ALONE = 4e6;
-const TAB = { sounds: 'sounds', record: 'save' };
+const TAB = { sounds: 'sounds', record: 'save', plugins: 'plugins', agents: 'agents' };
 const FORKS = 'Two different ideas from one version. Hear both, keep one, or join them.';
 // What the page can do, shown while there is nothing in it yet
 const COMING = {
@@ -22,13 +22,13 @@ define('ms-open', class extends El {
     this.head = this.$('header'); this.news = this.$('.news'); this.line = this.$('ms-live-line'); this.live = new Live(); this.main = this.$('main'); const q = new URLSearchParams(location.search); this.file = null; this.step = ['new', 'plan', 'forks'].includes(q.get('step')) ? q.get('step') : 'score'; this.tab = TAB[q.get('step')] || q.get('tab') || 'change'; this.first = q.get('file'); this.picked = q.has('step') || !!this.first; this.follow = !this.first; this.top();
     this.stopListening = listen(q.get('run'), (what, data) => {
       if (what === 'live') { this.live.take(data); return this.breathe(); } if (what === 'wishes') { if (this.state) this.state.wishes = data; const n = this.$('ms-gate'); if (n?.gate && !n.busy && !n.done) { n.wishes = this.reviews; n.draw(); } this.tellNews(); return this.plan(); } if (what === 'pulse') { if (!this.live.now) this.live.beats.push([Date.now(), data.bytesDelta || 0]); return; }
-      if (what === 'lost') this.lost = true; else if (what === 'found') this.lost = false; else if (what === 'state') { this.state = data; this.gates = data.gateStatus; this.jobs = data.jobs; } else if (what === 'gate') this.gates = data; else if (what === 'studio_event') { if (data.type === 'jobs') { this.jobs = data.jobs; this.work(); this.plan(); this.forks(); this.$('ms-brief')?.feed?.(this.jobs); } return; } else return;
-      this.top(); if (this.state) { this.settle(); this.breathe(); } if (what === 'state') this.newPatch();
+      if (what === 'lost') this.lost = true; else if (what === 'found') this.lost = false; else if (what === 'state') { this.state = data; this.gates = data.gateStatus; this.jobs = data.jobs; } else if (what === 'gate') this.gates = data; else if (what === 'studio_event') { if (data.type === 'jobs') { this.jobs = data.jobs; this.agents(); this.work(); this.plan(); this.forks(); this.$('ms-brief')?.feed?.(this.jobs); } return; } else return;
+      this.top(); if (this.state) { this.settle(); this.breathe(); } if (what === 'state') { this.newPatch(); this.learn(); }
     });
-    this.addEventListener('go-to', (e) => this.jump(e.detail.step, e.detail.file, e.detail.bars)); this.addEventListener('again', (e) => this.again(e.detail));
+    this.addEventListener('go-to', (e) => this.jump(e.detail.step, e.detail.file, e.detail.bars, e.detail)); this.addEventListener('fix', (e) => this.fix(e.detail)); this.addEventListener('again', (e) => this.again(e.detail));
     this.addEventListener('halt', async (e) => { try { this.gates = await call('POST /api/gate/mode', { pauseAtNextBoundary: e.detail.on }); } catch (x) { this.trouble = x.message; } this.breathe(); this.tellNews(); this.trouble = null; }); this.addEventListener('answered', () => { this.follow = true; }); addEventListener('beforeunload', (e) => { if (this.studio?.unsaved || this.studio?.saver) e.preventDefault(); });
-    this.addEventListener('check-again', () => this.takes()); this.addEventListener('tab', (e) => { this.tab = e.detail.tab; this.link(); if (this.tab === 'sounds') this.sounds(); });
-    this.addEventListener('open-sound', (e) => this.$('ms-bench')?.show(e.detail.id));
+    this.addEventListener('check-again', () => this.takes()); this.addEventListener('tab', (e) => { this.tab = e.detail.tab; this.link(); if (this.tab === 'plugins') this.sounds(); if (this.tab === 'agents') this.agents(); });
+    this.addEventListener('open-sound', (e) => { this.wantSound = e.detail.id; this.$('ms-bench')?.show(e.detail.id); if (e.detail.go) this.$('ms-side').turn('plugins'); });
     this.addEventListener('change', (e) => { if (e.target.id === 'o-ask') this.often(e.target.value); if (e.target.id === 'o-run') location.search = `?run=${encodeURIComponent(e.target.value)}`; if (e.target.id === 'o-file') this.go(e.target.value); });
   }
   get studio() { return this.$('ms-studio')?.studio; }
@@ -49,9 +49,23 @@ define('ms-open', class extends El {
     const pieces = Object.values(this.$('ms-piece')?.runs || {}).map((x) => x.studio).filter((s) => s?.playing);
     for (const s of [this.studio, ...pieces]) if (s && !s.saver && String(s.source).endsWith('.abc') && this.scds[move(s.source)] !== was[move(s.source)]) (s.patch ?? s.player).fresh?.();
   }
+  // The steps of all agents. The state only says that something changed (`flow`), so this is asked for once each time
+  async learn() {
+    const s = this.state, key = `${s?.selectedRunId}:${s?.flow}`; if (!s?.flow || this.flowKey === key || this.learning) return; this.learning = true; const got = await call(`GET /api/flow?run=${encodeURIComponent(s.selectedRunId)}`).catch(() => null); this.learning = false;
+    if (got) { this.flow = got; this.flowKey = key; this.agents(); this.plan(); this.work(); } if (this.state.flow !== s.flow) { clearTimeout(this.relearn); this.relearn = setTimeout(() => this.learn(), 1000); }
+  }
+  agents() { const n = this.$('ms-flow'), side = n?.closest('ms-side'); if (!n || !this.flow || side && this.tab !== 'agents') return; n.feed?.({ flow: this.flow, live: this.live, jobs: this.jobs, call, run: this.state.selectedRunId, ...(side && { only: +(/_mvt(\d+)-/.exec(this.file || '')?.[1] || 1), file: this.file }) }); }
+  // What an agent found wrong goes to the run while it still works on that movement. When it is finished, the composer writes another version that mends it
+  async fix({ text, file, movement, done }) {
+    const l = versions(this.state), over = l.some((x) => x.movement === movement && x.order >= 2e6 && x.order < 3e6), node = this.node(this.same(file)?.file || file);
+    try {
+      if (this.state.wishes && this.state.isLive && !over) { await call('POST /api/wishes', { to: 'review', movement, text }); return done('Asked. The orchestrator gets it before its next round.'); }
+      if (!node) return done('This version cannot be changed here.'); if (this.studio?.unsaved) return this.hold(); await call('POST /api/forks', { run: this.state.selectedRunId, parent: node.id, idea: text }); this.jump('forks', node.files.abc);
+    } catch (e) { done(e.message); }
+  }
   // What is being done at this second, on every page
   breathe() {
-    const s = this.state; if (!s) return; const now = this.live.now; let old = null; if (!now && s.isLive) { const p = progress({ ...s, gateStatus: this.gates }, this.jobs), at = [...(s.steps || []).map((x) => Date.parse(x.at)), ...['partials', 'iterations', 'abc'].flatMap((k) => (s.artifacts[k] || []).map((f) => f.mtimeMs || 0)), Date.parse(s.run?.startedAt) || 0]; old = { text: s.activeCall?.displayLabel || p.now || nowText(p), says: s.runHere && s.wishes ? 'Getting ready' : 'This run began with the older program, so its words come only when a step ends', since: Math.max(...at) }; }
+    const s = this.state; if (!s) return; this.agents(); const now = this.live.now; let old = null; if (!now && s.isLive) { const p = progress({ ...s, gateStatus: this.gates }, this.jobs, this.flow), at = [...(s.steps || []).map((x) => Date.parse(x.at)), ...['partials', 'iterations', 'abc'].flatMap((k) => (s.artifacts[k] || []).map((f) => f.mtimeMs || 0)), Date.parse(s.run?.startedAt) || 0]; old = { text: s.activeCall?.displayLabel || p.now || nowText(p), says: s.runHere && s.wishes ? 'Getting ready' : 'This run began with the older program, so its words come only when a step ends', since: Math.max(...at) }; }
     this.line.feed?.(this.live, s, { gate: !!this.gate || this.lost, big: this.step === 'plan', halt: s.runHere && this.gates ? !!this.gates.pauseAtNextBoundary : null, old, voices: (t) => { const m = pieceOf(s, this.live)[(t.movement || 1) - 1], p = m?.parts[t.part - 1]; return p && { bars: p.bars, voices: m.voices }; } }); this.$('ms-piece')?.heard?.();
   }
   // The path of the version the gate is about, as the server's lists write it
@@ -107,11 +121,11 @@ define('ms-open', class extends El {
   // What the run plans and does. It stays open while you read, also when the first notes arrive
   plan() {
     if (this.step !== 'plan' || !this.state) return; if (!this.$('ms-dossier')) { this.main.append(document.importNode(this.$('template[data-plan]').content, true)); const q = new URLSearchParams(location.search); q.set('step', 'plan'); q.delete('file'); history.replaceState(null, '', `?${q}`); }
-    const s = { ...this.state, gateStatus: this.gates }; this.$('ms-piece').call = call; this.$('ms-piece').feed(s, this.live, this.gate); this.$('ms-run-line').follow(progress(s, this.jobs)); this.$('ms-dossier').feed(s); this.$('.deep').hidden = !this.$('ms-dossier .tab:not(:disabled)');
+    const s = { ...this.state, gateStatus: this.gates }; this.$('ms-piece').call = call; this.$('ms-piece').feed(s, this.live, this.gate); this.$('ms-run-line').follow(progress(s, this.jobs, this.flow)); this.agents(); this.$('ms-dossier').feed(s); this.$('.deep').hidden = !this.$('ms-dossier .tab:not(:disabled)');
   }
-  jump(step, file, bars) {
+  jump(step, file, bars, { hear, voices } = {}) {
     if (this.studio?.unsaved) return this.hold(); if (step === 'score' || TAB[step]) { this.tab = TAB[step] || 'change'; step = 'score'; } this.step = step; this.leave(); this.picked = true; const f = this.same(file) || this.newest(); this.follow = step === 'score' && f?.file === this.asked; if (step === 'forks') { this.from = f; this.top(); return this.settle(); }
-    if (!f || step === 'plan') { this.top(); return this.settle(); } this.open(f.file); if (bars) this.$('ms-studio').ready.then((s) => s.select(bars[0], bars[1], null));
+    if (!f || step === 'plan') { this.top(); return this.settle(); } this.open(f.file); if (bars) this.$('ms-studio').ready.then((s) => { const v = (voices || []).map((id) => s.run.voices.findIndex((x) => x.id === id)).filter((i) => i >= 0); s.select(Math.min(bars[0], s.nBars), Math.min(bars[1], s.nBars), v.length ? v : null); if (hear) s.playSelection(); });
   }
   // Starts the sound step again. The files it replaces are copied first by the server
   async again({ abc }) { try { await call('POST /api/jobs/sc3', { abcRelPath: abc }); } catch (e) { show(this.news, html`<p>${e.message}</p>`); } }
@@ -171,10 +185,10 @@ define('ms-open', class extends El {
   wishing(s, file) { const v = versions(this.state).find((x) => x.file === file), over = !this.state.wishes || !this.state.isLive || this.gate || !v || versions(this.state).some((x) => x.movement === v.movement && x.order >= 2e6); s.noComposer = !this.state.isLive && !this.gate; s.wishTo = over ? null : (where, text) => call('POST /api/wishes', { to: 'review', movement: v.movement, text: `${where}: ${text}` }); }
   // The keys for the new sounds. Which of them can play here comes from the server, so they are put in when it has answered
   async sounds() {
-    const m = this.$('ms-studio'), run = m?.studio?.run, at = this.$('[data-tab=sounds]'); if (!run?.manifest || !run.sounds?.length || !at || at.asked) return; at.asked = true;
+    const m = this.$('ms-studio'), run = m?.studio?.run, at = this.$('ms-side [data-tab=plugins]'); if (!run?.manifest || !run.sounds?.length || !at || at.asked) return; at.asked = true;
     const shelf = this.shelfNow ??= await this.shelf(run).catch((e) => ({ trouble: e.message })); if (m !== this.$('ms-studio')) return; if (shelf.trouble) { this.shelfNow = null; at.asked = false; return show(this.news, html`<p>${shelf.trouble}</p>`); }
-    const box = document.importNode(this.$('template[data-bench]').content, true).firstElementChild; box.addEventListener('toggle', () => { if (!box.open || this.$('ms-bench')) return; box.append(bench); setTimeout(() => this.work()); }); const bench = box.querySelector('ms-bench'); bench.remove();
-    bench.replaceChildren(Object.assign(document.createElement('script'), { type: 'application/json', textContent: JSON.stringify({ ...shelf, open: run.sounds[0].id }) })); at.append(box); at.bench = bench;
+    const bench = document.importNode(this.$('template[data-bench]').content, true).querySelector('ms-bench');
+    bench.replaceChildren(Object.assign(document.createElement('script'), { type: 'application/json', textContent: JSON.stringify({ ...shelf, open: this.wantSound || run.sounds[0].id }) })); at.replaceChildren(bench); setTimeout(() => this.work());
   }
   async shelf(run) { const list = await call(`GET /api/plugins?manifest=${encodeURIComponent(run.manifest)}`), by = (k) => Object.fromEntries(list.filter((x) => x[k]).map((x) => [x.defName, x[k]])); return { folders: by('web'), files: by('files'), silent: by('silent') }; }
   // The recordings of this piece, the levels in its patch, and the plugins that are built

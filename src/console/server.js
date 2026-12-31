@@ -11,11 +11,14 @@
  *   - Phase 4: Warm SC3 audition session, live OSC mixer params, bespoke SynthDef designer & centralized catalog
  */
 
+import crypto from 'crypto';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { buildConsoleState, getCallDetail, discoverRuns } from './state-aggregator.js';
+import { buildConsoleState, callsOfRun, getCallDetail, discoverRuns } from './state-aggregator.js';
+import { buildAgentFlow } from './agent-flow.js';
+import { PLUGINS_AT_END } from './compose.js';
 import {
   parseScoreModel,
   sliceScoreForEngraving,
@@ -186,11 +189,27 @@ export function startConsoleServer(options = {}) {
   const tellWishes = () => broadcast('wishes', wishes.list);
   wishes.on('change', tellWishes);
 
+  // What the command of the run in this process asks for. A run that is only looked at says it with its files
+  const word = (f) => process.argv[process.argv.indexOf(f) + 1], said = (f) => process.argv.includes(f);
+  const askedNow = () => (runHere ? {
+    rounds: said('--sequential') || features.agentMode?.sequential ? Number(said('--max-iterations') && word('--max-iterations')) || 10 : 0, movements: Number(said('--movements') && word('--movements')) || 1,
+    sound: said('--sc3') || features.sc3Output.enabled, record: said('--sc3-render'), plugins: process.env[PLUGINS_AT_END] === '1',
+    listen: said('--no-audio-critic') || !(said('--audio-critic') || features.agentMode?.audioCritic) ? 0 : Number(said('--max-audio-revisions') && word('--max-audio-revisions')) || 2,
+  } : {});
+  const flowStamp = (run, s) => {
+    const seen = [s.isLive, s.calls.length, s.activeCall?.call];
+    const look = (dir, re) => { try { for (const f of fs.readdirSync(dir)) if (!re || re.test(f)) { const st = fs.statSync(path.join(dir, f)); if (st.isFile()) seen.push(f, st.size, Math.round(st.mtimeMs)); } } catch { /* not made yet */ } };
+    look(run.dir);
+    const shelves = path.join(run.dir, 'studio_plugins');
+    if (fs.existsSync(shelves)) for (const d of fs.readdirSync(shelves)) { look(path.join(shelves, d), /\.json$/); look(path.join(shelves, d, 'web'), /\.json$/); }
+    return crypto.createHash('sha1').update(seen.join('|')).digest('hex').slice(0, 12);
+  };
+
   const enrichState = (baseState) => {
-    let tree = null;
+    let tree = null, sel = null;
     if (baseState.selectedRunId) {
       const runs = discoverRuns(rootDir, watchDir);
-      const sel = runs.find((r) => r.id === baseState.selectedRunId);
+      sel = runs.find((r) => r.id === baseState.selectedRunId);
       if (sel) {
         tree = loadOrHydrateTree(rootDir, sel.dir, sel.filename, baseState);
       }
@@ -200,6 +219,7 @@ export function startConsoleServer(options = {}) {
       gateStatus: gateBridge.getStatus(),
       wishes: runHere ? wishes.list : null,   // null: no wishes can be made here
       willMove: runHere ? Number(process.argv[process.argv.indexOf('--movements') + 1]) || 1 : null,   // how many movements were asked for, before there is a plan
+      flow: sel ? flowStamp(sel, baseState) : null,   // when this is another one, GET /api/flow has something new
       willSound: runHere && (process.argv.includes('--sc3') || features.sc3Output.enabled),
       tree,
       jobs: jobRunner.list(),
@@ -220,7 +240,7 @@ export function startConsoleServer(options = {}) {
   };
 
   // Changes with every file, and once a minute without any: 'working' can also end in silence
-  const signature = () => `${computeWorkspaceSignature(rootDir, watchDir)}|${Math.floor(Date.now() / 60_000)}|${jobRunner.list().filter((j) => j.kind === 'fork' && j.status !== 'running').length}`;   // the end of a fork is written in a folder that is not watched
+  const signature = () => `${computeWorkspaceSignature(rootDir, watchDir)}|${Math.floor(Date.now() / 60_000)}|${jobRunner.list().filter((j) => j.status !== 'running').length}`;   // the end of a fork and new plugins are written in folders that are not watched
   let prevTraceSize = 0;
   let prevTickAt = Date.now();
   try { prevTraceSize = fs.statSync(path.join(rootDir, 'logs', 'trace.log')).size; } catch { prevTraceSize = 0; }
@@ -282,7 +302,7 @@ export function startConsoleServer(options = {}) {
       }
 
       const mimeOf = (f) => MIME_TYPES[path.extname(f).toLowerCase()] || 'application/octet-stream';
-      if (await studioRoutes({ req, res, url: reqUrl, rootDir, find: resolveSafeWorkspaceFile, body: () => readJsonBody(req), raw: () => readBodyBuffer(req, 64 * 1024 * 1024), pageTakes, reply: (status, obj) => sendJson(res, status, obj), mimeOf, jobs: jobRunner, runOf: resolveRunContext, watchDir, runHere, sounds })) return;
+      if (await studioRoutes({ req, res, url: reqUrl, rootDir, find: resolveSafeWorkspaceFile, body: () => readJsonBody(req), raw: () => readBodyBuffer(req, 64 * 1024 * 1024), pageTakes, asked: askedNow(), reply: (status, obj) => sendJson(res, status, obj), mimeOf, jobs: jobRunner, runOf: resolveRunContext, watchDir, runHere, sounds })) return;
 
       // ── Vendor Local Bundles (Zero CDN!) ──
       if (pathname === '/vendor/abcjs-basic-min.js') {
@@ -758,6 +778,21 @@ export function startConsoleServer(options = {}) {
     }
   });
 
+  // The last step of a run that was asked to make plugins: every new sound of the finished movements, one movement after the other
+  const pluginsNow = async () => {
+    const state = buildConsoleState(rootDir, { watchDir, runHere }), run = discoverRuns(rootDir, watchDir).find((r) => r.id === state.selectedRunId);
+    if (!run) return;
+    const flow = buildAgentFlow({ rootDir, run, state, calls: callsOfRun(rootDir, state), asked: askedNow() });
+    for (const x of flow.movements.flatMap((m) => m.steps.filter((s) => s.kind === 'plugins' && s.manifest && !s.first))) {
+      for (const native of [false, true]) {
+        const defs = x.list.filter((d) => (native ? !d.files.length : !d.keys)).map((d) => d.def);
+        if (!defs.length) continue;
+        const { id } = jobRunner.runPlugins({ manifest: path.join(rootDir, x.manifest), manifestRel: x.manifest, defs, native });
+        while (jobRunner.jobs.get(id).status === 'running') await new Promise((r) => setTimeout(r, 300));
+      }
+    }
+  };
+
   const cleanup = async () => {
     clearInterval(timer);
     clearInterval(liveTimer);
@@ -786,6 +821,7 @@ export function startConsoleServer(options = {}) {
         server,
         url: `http://${host}:${boundPort}`,
         close: async () => {
+          if (runHere && askedNow().plugins) await pluginsNow().catch((e) => console.error(`The plugins were not made: ${e.message}`));
           if (runHere) {   // the piece has ended, but someone may still be looking at it: stay until they close the page
             runHere = false;
             for (const c of clients) c.lastSig = '';   // tell them now

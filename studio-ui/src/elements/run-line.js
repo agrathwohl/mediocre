@@ -3,10 +3,12 @@ import { El, html, I, define } from '../lib/element.js';
 // feed() takes the [STUDIO_EVENT] lines and stages of STUDIO_CONTRACT.md.
 export const STAGES = [
   { id: 'plan', name: 'Plan', gives: ['Movement plan'], ask: 'What each movement does, the voices and the drum kit' },
-  { id: 'write', name: 'Write the score', gives: ['Score (.abc)', 'MIDI (.mid)'], ask: 'The notes, part by part, then the review passes' },
+  { id: 'write', name: 'Write the score', gives: ['Score (.abc)', 'MIDI (.mid)'], ask: 'The notes, part by part' },
+  { id: 'improve', name: 'Improve', gives: ['Score (.abc)'], ask: 'The orchestrator chooses what to improve, an agent does it, and QA gives a score' },
   { id: 'design', name: 'Design the sounds', gives: ['Sound patch (.scd)', 'List of new sounds'], ask: 'A patch in SuperCollider made from what the score asks for' },
   { id: 'sing', name: 'Sing', gives: ['Dry voice stems'], ask: 'The sung and spoken lines, with no effects on them', skip: true },
   { id: 'record', name: 'Record', gives: ['Stereo mix (24-bit)', 'One file per voice (24-bit)'], ask: 'Plays the patch and writes the audio' },
+  { id: 'listen', name: 'Listen', gives: ['What the audio critic heard'], ask: 'The audio critic listens to the recording, and the sounds or notes are changed', skip: true },
   { id: 'plugins', name: 'Make plugins', gives: ['VST3 and CLAP plugins'], ask: 'Turns the new sounds into plugins you can play' },
 ];
 // Endings of the files, for the parts page, where the paths are not real
@@ -29,7 +31,7 @@ define('ms-run-line', class extends El {
       ${p.state === 'fail' ? html`<p><span class="tag bad">Failed</span> ${p.why}</p>` : ''}
       ${p.state === 'done' || p.state === 'old' ? html`<ul class="gives">${(p.files ? Object.keys(p.files).filter((g) => p.files[g].length) : pick.gives).map((g) => html`<li><span>${g}</span><button class="b" data-do="take" data-g="${g}" data-key="r-t${g}">${I.down} Take it</button></li>`)}</ul>` : ''}
       ${this.sure === pick.id ? html`<div class="trial" role="alert"><p><b>Doing this step again replaces its result.</b> ${after.length ? `${after.map((x) => x.name).join(', ')} ${after.length === 1 ? 'was' : 'were'} made from the old one, so ${after.length === 1 ? 'it is' : 'they are'} marked out of date. Nothing else is touched, and the score is not written again.` : 'Nothing after it is affected.'}${pick.id === 'sing' ? ' This sends the lyrics to ElevenLabs and uses your credits there.' : ''}${this.usual(pick.id) ? ` It took ${time(this.usual(pick.id))} last time.` : ''}</p><div class="row"><button class="b main" data-do="redo" data-key="r-yes">Do it again</button><button class="b" data-do="no" data-key="r-no">Leave it</button></div></div>`
-      : html`<div class="row">${p.open ? html`<button class="b" data-do="look" data-key="r-look">${{ score: 'Open the score', sounds: 'Open the sounds' }[p.open[0]]}</button>` : ''}${['done', 'old', 'fail'].includes(p.state) && (!r || !r.live && m.abc && pick.id === 'design') ? html`<button class="b" data-do="ask" data-s="${pick.id}" data-key="r-again">Do only this step again</button>` : ''}${p.state === 'work' && !r ? html`<button class="b no" data-do="stop" data-key="r-stop">Stop after this part</button>` : ''}${p.state === 'wait' && !p.note ? html`<p class="small soft">Starts when the step before it is done.</p>` : ''}</div>`}</div>`;
+      : html`<div class="row">${p.open ? html`<button class="b" data-do="look" data-key="r-look">${{ score: 'Open the score', sounds: 'Open the sounds', plugins: 'Open the plugins' }[p.open[0]]}</button>` : ''}${['done', 'old', 'fail'].includes(p.state) && (!r || !r.live && m.abc && pick.id === 'design') ? html`<button class="b" data-do="ask" data-s="${pick.id}" data-key="r-again">Do only this step again</button>` : ''}${p.state === 'work' && !r ? html`<button class="b no" data-do="stop" data-key="r-stop">Stop after this part</button>` : ''}${p.state === 'wait' && !p.note ? html`<p class="small soft">Starts when the step before it is done.</p>` : ''}</div>`}</div>`;
   }
   open(b) { this.at = +b.dataset.m; this.stage = b.dataset.s; this.sure = null; this.draw(); } ask(b) { this.sure = b.dataset.s; this.stage = b.dataset.s; this.draw(); } no() { this.sure = null; this.draw(); }
   // What the model does at this moment

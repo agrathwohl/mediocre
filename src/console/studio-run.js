@@ -6,17 +6,19 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { reviewOf } from './review.js';
+import { movementStem } from './version-name.js';
 import { buildSc3DataFromAbcViaFork, writeSc3DataFiles } from '../sc3/midi-to-sc3-data.js';
 
 const round = (x, n = 3) => +Number(x).toFixed(n);
 const json = (f) => (f && fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf-8')) : null);
 const text = (f) => (f && fs.existsSync(f) ? fs.readFileSync(f, 'utf-8') : null);
 
-/** The movement a file belongs to: `piece_mvt2-123_iter3`, `piece_mvt2-123_1` and `piece_mvt2-123_branch-x-9` are all `piece_mvt2-123`. */
-export const movementStem = (stem) => stem.replace(/(?:_branch-.*|_iter\d+|_\d+)$/, '');
+export { movementStem };
 
 /** The version this one was made from, if its file is still there */
 export function versionBefore(abcAbs) {
+  const heard = /^(.*)_acrev(\d+)\.abc$/.exec(abcAbs);   // changed after listening: from the change before it, or from the final score
+  if (heard) return [+heard[2] > 1 && `${heard[1]}_acrev${heard[2] - 1}.abc`, `${heard[1]}.abc`].find((f) => f && fs.existsSync(f)) || null;
   const n = Number(/_iter(\d+)\.abc$/.exec(abcAbs)?.[1] || 0);
   const base = path.join(path.dirname(abcAbs), movementStem(path.basename(abcAbs, '.abc')));
   const file = n > 1 ? `${base}_iter${n - 1}.abc` : n === 1 ? `${base}.abc` : null;

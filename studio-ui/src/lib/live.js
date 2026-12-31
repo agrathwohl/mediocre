@@ -16,5 +16,5 @@ const of = (t) => t.movements > 1 ? `, movement ${t.movement}` : '';
 export const taskText = (t) => ({
   styles: () => 'Studying the two styles', drums: () => 'Choosing the drums', movements: () => 'Planning the movements', plan: () => `Planning ${t.movement ? `movement ${t.movement}` : 'the parts'}`,
   part: () => `${t.again ? 'Fixing' : 'Writing'} “${t.name}”${of(t)}`, rewrite: () => `${t.again ? 'Fixing' : 'Rewriting'} “${t.name}”${of(t)}`, decide: () => `Choosing what to improve${of(t)}`, review: () => `Checking the result${of(t)}`,
-  sound: () => 'Designing the sound', synth: () => 'Building a new sound', expression: () => `Shaping loud and soft${of(t)}`, drumming: () => 'Working on the drums', other: () => 'Describing the piece',
+  sound: () => 'Designing the sound', synth: () => 'Building a new sound', conduct: () => 'Turning the words in the score into moves', expression: () => `Shaping how it is played${of(t)}`, ornament: () => `Adding ornaments${of(t)}`, drumming: () => 'Working on the drums', describe: () => 'Saying how it should sound', listen: () => 'Listening to the recording', judge: () => 'Deciding what to change after listening', other: () => 'Working',
 }[t.kind] || (() => 'Working'))();

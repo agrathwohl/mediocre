@@ -26,6 +26,9 @@ export const SETTINGS = {
   MEDIOCRE_STUDIO_EVENTS: '1',
 };
 
+/** Makes the new sounds of the finished piece into VST3 and CLAP plugins, before the run ends (server.js, close) */
+export const PLUGINS_AT_END = 'MEDIOCRE_STUDIO_PLUGINS';
+
 /** What the page needs to show the exact command. where: the folder for the files, seen from the workspace */
 export const briefBase = (where) => ({ abc2midi: getAbc2midiBinary(), out: where || 'output', providers: PROVIDERS, settings: SETTINGS });
 
@@ -41,6 +44,7 @@ export function commandOf(b, { abc2midi, out }, port) {
   if (b.solo === true) args.push('--solo');
   args.push('--movements', count('movements', 12), '--sequential', '--max-iterations', count('passes', 20), '--interactive', '--web', '--web-port', String(port), '--sc3');
   if (b.record === true) args.push('--sc3-render');
+  if (b.listen) args.push('--audio-critic', '--max-audio-revisions', count('listen', 10));
   args.push(...(b.sing === true ? ['--sc3-elevenlabs', 'auto'] : ['--no-sc3-elevenlabs']));   // singing costs credits, so only when it was chosen
   return args;
 }

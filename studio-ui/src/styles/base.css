@@ -7,7 +7,7 @@ a { color: inherit; } canvas, svg, img { display: block; max-width: 100%; }
 [hidden] { display: none !important; }
 
 /* Every component sits in the same kind of surface */
-:is(ms-transport, ms-score-map, ms-notation, ms-bar-editor, ms-gate, ms-takes, ms-run-line, ms-brief, ms-ramps, ms-bench, ms-desk, ms-recorder, ms-side, ms-dossier, ms-piece, ms-live-line) { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+:is(ms-transport, ms-score-map, ms-notation, ms-bar-editor, ms-gate, ms-takes, ms-run-line, ms-brief, ms-ramps, ms-bench, ms-desk, ms-recorder, ms-side, ms-dossier, ms-piece, ms-live-line, ms-flow) { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
 .pad { padding: var(--s4) clamp(14px, 2.4vw, 24px); }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
 .apart { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); }

@@ -12,6 +12,7 @@
 
 import fs from 'fs';
 import path from 'path';
+import { movementOf } from './version-name.js';
 
 const IGNORE_DIRS = new Set([
   'node_modules', '.git', 'dist', 'src', 'tests', 'docs',
@@ -191,12 +192,15 @@ function classifyAndSummarizeCall(text, thinking, toolCalls, kind, parsedObj) {
     const toolName = first.split(/\s+/)[0];
     const fileMatch = first.match(/"filePath"\s*:\s*"([^"]+)"/);
     const fname = fileMatch ? path.basename(fileMatch[1]) : first.slice(0, 60);
+    const edits = toolCalls.filter((t) => /^(insert|remove)_directive\b/.test(t)).length;
+    const told = edits ? `Put in or took out ${edits} performance ${edits === 1 ? 'setting' : 'settings'}` : { read_abc_file: `Read ${fname}`, show_bars: 'Looked at some bars', validate: 'Checked the score' }[toolName] || `Validated ${fname}`;
     return {
       stage: 'validate_abc',
-      label: toolName === 'validate_abc' ? 'ABC Validator' : `Tool · ${toolName}`,
+      label: toolName === 'validate_abc' ? 'ABC Validator' : told,
       color: '#38bdf8',
-      headline: `Validated ${fname}`,
-      excerpt: `Tool invocation: ${toolName} on ${fname}`,
+      headline: told,
+      excerpt: edits ? first.slice(0, 200) : `Tool invocation: ${toolName} on ${fname}`,
+      workerTool: /^(insert_directive|remove_directive|show_bars|validate)\b/.test(first),
     };
   }
 
@@ -241,6 +245,18 @@ function classifyAndSummarizeCall(text, thinking, toolCalls, kind, parsedObj) {
         headline: `SC3 Studio Mix · ${parsedObj.fxStyle} · ${parsedObj.voices?.length || 0} Channels · ${parsedObj.cues?.length || 0} Sec. 6 Cues`,
         excerpt: String(parsedObj.mixNotes || parsedObj.vocalStrategy || '').slice(0, 210),
       };
+    }
+    if ('scdCode' in parsedObj && 'defName' in parsedObj) {
+      return { stage: 'sound_designer', label: 'Sound Designer', color: '#10b981', headline: `New sound: ${parsedObj.defName}`, excerpt: String(parsedObj.description || '').slice(0, 220) };
+    }
+    if (Array.isArray(parsedObj.cues) && Array.isArray(parsedObj.ramps) && 'ignoredEditorialCount' in parsedObj) {
+      return { stage: 'conductor', label: 'Conductor', color: '#10b981', headline: `Made ${parsedObj.cues.length + parsedObj.ramps.length} moves from the words in the score`, excerpt: String(parsedObj.summary || '').slice(0, 220) };
+    }
+    if (['accept', 'revise_sc3', 'revise_composition'].includes(parsedObj.action) && 'reasoning' in parsedObj) {
+      return { stage: 'audio_decision', label: 'Orchestrator, after listening', color: '#f59e0b', headline: { accept: 'Accepted the recording', revise_sc3: 'Sends the sound back for changes', revise_composition: 'Sends the notes back for changes' }[parsedObj.action], excerpt: String(parsedObj.directive || parsedObj.reasoning || '').slice(0, 220) };
+    }
+    if ('verdict' in parsedObj && 'sonicIssues' in parsedObj) {
+      return { stage: 'audio_critic', label: 'Audio Critic', color: '#f43f5e', headline: `After listening: ${String(parsedObj.verdict).replace(/_/g, ' ')}`, excerpt: String(parsedObj.summary || '').slice(0, 220) };
     }
     if ('verdict' in parsedObj && parsedObj.scores && typeof parsedObj.scores === 'object') {
       const vals = Object.values(parsedObj.scores).map(Number).filter(Number.isFinite);
@@ -301,6 +317,12 @@ function classifyAndSummarizeCall(text, thinking, toolCalls, kind, parsedObj) {
     }
     if (/"fxStyle"\s*:/.test(text)) {
       return { stage: 'sc3_mix_agent', label: 'SC3 Mix Engineer', color: '#10b981', headline: 'Designing SuperCollider Mix…', excerpt: 'Assigning 24-bit studio WAV banks and Section 6 cues' };
+    }
+    if (/"scdCode"\s*:/.test(text)) {
+      return { stage: 'sound_designer', label: 'Sound Designer', color: '#10b981', headline: 'Building a new sound…', excerpt: 'Writing its SuperCollider code' };
+    }
+    if (/"action"\s*:\s*"(?:accept|revise_\w+)"/.test(text)) {
+      return { stage: 'audio_decision', label: 'Orchestrator, after listening', color: '#f59e0b', headline: 'Deciding what to do with what was heard…', excerpt: '' };
     }
     if (/"verdict"\s*:/.test(text)) {
       return { stage: 'qa_critic', label: 'QA Critic', color: '#f43f5e', headline: 'Scoring Composition Quality…', excerpt: 'Evaluating technical, musical, fusion, completeness, duration' };
@@ -448,6 +470,7 @@ export function parseTraceLogFull(rootDir) {
   let workerSegCounter = 0;
 
   for (const c of calls) {
+    if (c.workerTool && inRefinement && activeWorkerType) c.stage = 'composer';   // the worker changes the score with tools, not with a new text
     if (c.stage === 'segment_planner') {
       currentMovement += 1;
       inRefinement = false;
@@ -881,6 +904,12 @@ function buildPipelineGraph({ proc, traceCalls, mcMap, sessions, sc3Pieces, file
   ];
 }
 
+/** The calls of this run with all they said, and when each one ended */
+export function callsOfRun(rootDir, state) {
+  const own = new Map(state.calls.map((c) => [c.call, c]));
+  return parseTraceLogFull(rootDir).calls.filter((c) => own.has(c.call)).map((c) => ({ ...c, time: own.get(c.call).time, seconds: own.get(c.call).seconds }));
+}
+
 /** `<stem>_studio_run.json` of STUDIO_CONTRACT.md: how far the sound step of each score is */
 function readStudioRuns(rootDir, dir) {
   return fs.readdirSync(dir).filter((f) => f.endsWith('_studio_run.json')).map((f) => {
@@ -906,12 +935,13 @@ export function buildConsoleState(rootDir, opts = {}) {
   if (selectedRun) runDetails = inspectRunDirectory(rootDir, selectedRun);
 
   const mcById = new Map(modelCalls.calls.map((c) => [c.call, c]));
+  const studioRuns = selectedRun ? readStudioRuns(rootDir, selectedRun.dir) : [];
 
   // Lightweight call list (no megabytes of raw text; full parsed detail fetched via /api/call?id=N)
   const STAGE_ICONS = {
     genre_research: '◈', drum_arranger: '◉', movement_planner: '❖', segment_planner: '▦',
     composer: '♫', description: '✦', orchestrator: '⬡', workers: '⚙', worker_drums: '◉',
-    validate_abc: '✓', qa_critic: '◎', sc3_mix_agent: '◫',
+    validate_abc: '✓', qa_critic: '◎', sc3_mix_agent: '◫', sound_designer: '◫', conductor: '◫', audio_critic: '◎', audio_decision: '⬡',
   };
   // The trace of another run in the same folder must not show up as this one's
   const proc = runDetails.proc;
@@ -961,17 +991,21 @@ export function buildConsoleState(rootDir, opts = {}) {
     { calls: 0, seconds: 0, inputTokens: 0, cacheRead: 0, cacheWrite: 0, outputTokens: 0, outputText: 0, outputReasoning: 0, errors: 0 }
   );
 
+  // Which score a call of the sound step was for: the trace does not say it, but the times of the sound step do
+  const scoreOf = (c) => { const t = Date.parse(mcById.get(c.call)?.time); return studioRuns.find((r) => { const planned = r.stages.find((x) => x.stage === 'sc3_planned')?.at; return t >= Date.parse(r.startedAt) && (!planned || t <= Date.parse(planned) + 1000); })?.stem || null; };
+
   // Pull parsed Genre Research markdown & SC3 Mix Agent decisions directly from trace cache
   const researchCall = trace.calls.find((c) => c.stage === 'genre_research');
   const sc3MixPlans = trace.calls
     .filter((c) => c.stage === 'sc3_mix_agent' && c._parsedObj)
     .map((c, idx) => ({
       call: c.call,
-      movement: idx + 1,
+      stem: scoreOf(c),
+      movement: scoreOf(c) ? movementOf(scoreOf(c)) : idx + 1,
       seconds: mcById.get(c.call)?.seconds ?? null,
       ...c._parsedObj,
-    }));
-
+    }))
+    .filter((p, i, l) => !l.slice(i + 1).some((q) => q.movement === p.movement));   // a movement gets its first sounds early, and its last ones after the final score
   const steps = runDetails.proc?.steps || [];
   const movementPlanStep = steps.find((s) => s.step === 'movement_plan') || null;
   const segmentPlanSteps = steps.filter((s) => s.step === 'segment_plan');
@@ -988,7 +1022,6 @@ export function buildConsoleState(rootDir, opts = {}) {
   const activeCall = calls.find((c) => c.status === 'streaming') || null;
   const traceAgeMs = trace.mtimeMs ? Date.now() - trace.mtimeMs : Infinity;
   // `_process.json` is there from the first second, the trace only after the first answer. After the notes it says 'complete' while the sound step still works.
-  const studioRuns = selectedRun ? readStudioRuns(rootDir, selectedRun.dir) : [];
   const ageMs = (t) => Date.now() - t;
   const isLive = opts.runHere === true
     ? selectedRun === runs[0]
