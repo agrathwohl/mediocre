@@ -30,8 +30,15 @@ class Scsynth extends EventTarget {
     } catch (e) { if (this.reader === reader) { console.error(e); this.notSet?.(e); } }
     if (this.reader === reader) { this.id = null; this.notSet?.(new Error('SuperCollider stopped')); this.dispatchEvent(new Event('gone')); }
   }
+  // The server's clock against the sound card's. A message can only come late, so the lowest value of the last 20 seconds is the true one.
+  // While music plays the change is too small to hear, unless the clocks jumped
+  tick(off) {
+    const l = this.ticks = [...(this.off == null ? [] : this.ticks).slice(-39), off], low = Math.min(...l), end = l.slice(-3); if (end.length === 3 && end.every((x) => x - low > .1)) return this.jump(end);   // the computer slept
+    this.off = this.off == null || Math.abs(low - this.off) > .02 ? low : this.off + Math.max(-.0005, Math.min(.0005, low - this.off));
+  }
+  jump(l) { this.ticks = l; this.off = Math.min(...l); }
   async heed(m) {
-    if (m.now) { const off = this.sonic ? this.sonic.clock.now() - NTP - m.now : 0; this.off = this.off == null || Math.abs(off - this.off) > .25 ? off : this.off + Math.max(-.002, Math.min(.002, off - this.off)); return; }   // the server's clock against the sound card's
+    if (m.now) { if (this.sonic) this.tick(this.sonic.clock.now() - NTP - m.now); return; }
     if (m.hello) { this.patch = m.hello; return this.boot(m.hello); }
     if (m.set) return this.isSet();
     if (m.halt != null) { const t = ctx.currentTime, g = this.out.gain; g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(0, t + .012); await new Promise((r) => setTimeout(r, 25)); await this.clear(); this.halted = m.halt; this.dispatchEvent(new Event('halt')); return; }   // nothing that was planned may still sound
