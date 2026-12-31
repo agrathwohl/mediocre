@@ -25,6 +25,19 @@ export function versionBefore(abcAbs) {
   return file && fs.existsSync(file) ? file : null;
 }
 
+/** The last step joins the voices and drops the names of the parts. An older version of the same length still has them */
+async function partsOf(meta, from, stem) {
+  if (!from.abc || meta.segments.length > 1) return meta.segments;
+  const dir = path.dirname(from.session || stem), base = movementStem(path.basename(from.session ? from.session.replace(/_session\.json$/, '') : stem));
+  const round = (f) => Number(/_iter(\d+)\.abc$/.exec(f)?.[1] || 0), files = (fs.existsSync(dir) ? fs.readdirSync(dir) : []).filter((f) => f === `${base}.abc` || (f.startsWith(`${base}_iter`) && round(f))).sort((a, b) => round(b) - round(a)).map((f) => path.join(dir, f));
+  for (const f of files) {
+    if (path.resolve(f) === path.resolve(from.abc) || (text(f)?.match(/^% SEGMENT \d+/gm) || []).length < 2) continue;
+    const old = await compiled(f.replace(/\.abc$/, ''), f).then((x) => x.meta, () => null);
+    if (old?.segments.length > 1 && Math.abs(old.barTimes.length - meta.barTimes.length) < 2) return old.segments;
+  }
+  return meta.segments;
+}
+
 async function compiled(stem, abcAbs, asPatch) {
   const meta = `${stem}_sc3_meta.json`;
   const events = `${stem}_sc3_events.tsv`;
@@ -69,7 +82,7 @@ export async function buildStudioRun(from) {
     title: meta.title, meter: meta.barTimes[0].meter, bpm: meta.barTimes[0].bpm, duration: round(meta.durationSec),
     bars: [...meta.barTimes.map((b) => round(b.t0)), round(meta.barTimes.at(-1).t1)],
     voices: meta.voices.map((v, i) => [v, i, ids.find((id) => id.toLowerCase() === String(v.abcV || v.id).toLowerCase()) || v.abcV || v.id]).map(([v, i, id]) => ({ id, name: named(id, v.name), program: v.program, drum: !!v.isDrum, sung: !!v.hasLyrics, clef: v.clef, events: events[i] })),
-    sections: meta.segments.map((s) => ({ name: s.title.replace(/^SEGMENT \d+:\s*/i, '').replace(/\s*\(bars[^)]*\)/i, ''), from: s.barStart, to: Math.min(s.barEnd, meta.barTimes.length) })),
+    sections: (await partsOf(meta, from, stem)).filter((s) => s.barStart <= meta.barTimes.length).map((s) => ({ name: s.title.replace(/^SEGMENT \d+:\s*/i, '').replace(/\s*\(bars[^)]*\)/i, ''), from: s.barStart, to: Math.min(s.barEnd, meta.barTimes.length) })),
     directions: (meta.performanceDirectives || []).filter((d) => d.t0 != null).map((d) => ({ voice: d.vi, bar: barAt(d.t0), text: d.text })),
   };
   if (abc) run.abc = abc;

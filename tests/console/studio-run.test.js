@@ -27,6 +27,19 @@ describe('the bars of a run', () => {
     expect(await bars(8.5)).toBe(5);
   });
 
+  test('a score that lost the names of its parts takes them from the round before it', async () => {
+    const piece = (name, segments) => {
+      const stem = path.join(dir, name);
+      fs.writeFileSync(`${stem}.abc`, segments.map((s, i) => `% SEGMENT ${i + 1}: ${s.title}\n`).join(''));
+      fs.writeFileSync(`${stem}_sc3_meta.json`, JSON.stringify({ title: 'Piece', durationSec: 8, barTimes: [0, 1, 2, 3].map((i) => ({ bar: i + 1, seg: 1, bpm: 120, meter: '4/4', t0: i * 2, t1: i * 2 + 2, dur: 2 })), voices: [{ id: 'v1', name: 'One' }], segments }));
+      fs.writeFileSync(`${stem}_sc3_events.tsv`, '0\t0\t8\t60\t0.5\n');
+      return `${stem}.abc`;
+    };
+    piece('made-up-score1-123_iter1', [{ title: 'Calm', barStart: 1, barEnd: 2 }, { title: 'Storm', barStart: 3, barEnd: 4 }]);
+    const last = piece('made-up-score1-123_1', [{ title: 'Calm', barStart: 1, barEnd: 4 }]);
+    expect((await buildStudioRun({ abc: last })).sections).toEqual([{ name: 'Calm', from: 1, to: 2 }, { name: 'Storm', from: 3, to: 4 }]);
+  });
+
   test('a voice keeps the name that the score gives it', async () => {
     const abc = path.join(dir, 'piece.abc');
     fs.writeFileSync(abc, 'X:1\nT:Piece\nM:4/4\nL:1/4\nK:C\n[V:low Tuba / Contrabassoon clef=bass]\nC,4 |\n[V:lead]\nc4 |\n[V:low]\nC,4 |\n');
