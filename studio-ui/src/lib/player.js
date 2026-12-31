@@ -26,7 +26,7 @@ export class Player {
   // The run has made a patch for this score: hear that one from here on. When it does not start, the old one goes on
   fresh() { if (!this.on) return this.warm(); if (!(this.id > 0)) return void setTimeout(() => this.fresh(), 1500); const turn = ++this.turn; this.start(turn, true).catch((e) => { console.error(e); if (turn === this.turn) this.tell(null); }); }
   async start(turn, swap) {
-    const slow = setTimeout(() => turn === this.turn && this.tell('Starting SuperCollider'), 250), mine = () => turn === this.turn && this.on;
+    const slow = setTimeout(() => turn === this.turn && this.tell('Starting the sound'), 250), mine = () => turn === this.turn && this.on;
     try { await this.prepare(); } finally { clearTimeout(slow); } if (!mine()) return;
     const start = swap ? this.pos() : this.first, { need } = await this.ask('need', { from: start, to: Math.min(this.b, start + 20) });   // the rest comes in while this plays, in the order of the music
     await scsynth.load(need, (done, all) => mine() && all && this.tell(done < all ? `Loading samples, ${mb(done)} of ${mb(all)} MB` : null)); if (!mine()) return;

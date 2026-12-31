@@ -107,7 +107,7 @@ define('ms-open', class extends El {
   // What the run plans and does. It stays open while you read, also when the first notes arrive
   plan() {
     if (this.step !== 'plan' || !this.state) return; if (!this.$('ms-dossier')) { this.main.append(document.importNode(this.$('template[data-plan]').content, true)); const q = new URLSearchParams(location.search); q.set('step', 'plan'); q.delete('file'); history.replaceState(null, '', `?${q}`); }
-    const s = { ...this.state, gateStatus: this.gates }; this.$('ms-piece').call = call; this.$('ms-piece').feed(s, this.live, this.gate); this.$('ms-run-line').follow(progress(s, this.jobs)); this.$('ms-dossier').feed(s);
+    const s = { ...this.state, gateStatus: this.gates }; this.$('ms-piece').call = call; this.$('ms-piece').feed(s, this.live, this.gate); this.$('ms-run-line').follow(progress(s, this.jobs)); this.$('ms-dossier').feed(s); this.$('.deep').hidden = !this.$('ms-dossier .tab:not(:disabled)');
   }
   jump(step, file, bars) {
     if (this.studio?.unsaved) return this.hold(); if (step === 'score' || TAB[step]) { this.tab = TAB[step] || 'change'; step = 'score'; } this.step = step; this.leave(); this.picked = true; const f = this.same(file) || this.newest(); this.follow = step === 'score' && f?.file === this.asked; if (step === 'forks') { this.from = f; this.top(); return this.settle(); }

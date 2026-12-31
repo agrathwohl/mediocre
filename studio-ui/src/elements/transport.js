@@ -22,7 +22,7 @@ define('ms-transport', class extends El {
   }
   lacks() { return this.studio.tape ? '' : (this.studio.player.lack || []).map(([w, why]) => html`<p class="small lack" title="${why}"><span class="tag bad">${w}</span> ${why}</p>`); }
   // Where the sound comes from, or what it waits for
-  source() { const p = this.studio.player, g = p.patch; return p.step ? html`<span class="soft">${p.step}…</span>` : g?.made ? html`<span class="soft" title="The run makes the piece's own sounds after the notes">Standard sounds: this version has no sounds of its own yet</span>` : g ? html`<span class="soft" title="${g.patch}">SuperCollider, with the sounds of this piece</span>` : html`<span class="soft">SuperCollider</span>`; }
+  source() { const p = this.studio.player, g = p.patch; return p.step ? html`<span class="soft">${p.step}…</span>` : g?.made ? html`<span class="soft" title="The run makes the piece's own sounds after the notes">Standard sounds: this version has no sounds of its own yet</span>` : ''; }
   time() { const s = this.studio, w = this.$('.where'); if (!w) return; const b = s.barAt(s.at); w.textContent = `bar ${b} of ${s.nBars} · ${clock(s.at)} / ${clock(s.run.duration)}`; const part = s.section(b)?.name || '', p = this.$('.part'); if (p.textContent !== part) p.textContent = part; const k = this.$('.seek'); if (!this.drags) k.value = s.at / s.run.duration * 1000; k.style.setProperty('--at', `${k.value / 10}%`); }
   live() { this.studio.setTape(null); } go() { this.studio.toggle(); } part() { this.studio.playSelection(); } loop() { if (!this.studio.sel.none) this.studio.setLoop(!this.studio.loop); } faint() { this.studio.setFaint(!this.studio.faint); } all() { this.studio.hearAll(); }
 });
