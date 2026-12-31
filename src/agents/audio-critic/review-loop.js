@@ -208,29 +208,109 @@ export async function runPerMovementAudioCriticLoop(options = {}) {
     if (!sc3Result?.stereoWavPath) {
       throw new Error(`SC3 render did not produce stereoWavPath for ${label} — refusing to fall back to TiMidity/FluidSynth while --sc3 is enabled.`);
     }
-    const cRes = await _critiqueAudio({
-      inputPath: sc3Result.stereoWavPath,
-      abcPath: currentAbcPath,
-      genre: resolvedGenres.hybrid,
-      classicalGenre: resolvedGenres.classical,
-      modernGenre: resolvedGenres.modern,
-      userInstructions,
-      forceMidiRender: false,
-    });
-    currentCritique = cRes.critique;
-    currentMeta = cRes.meta;
+    try {
+      const cRes = await _critiqueAudio({
+        inputPath: sc3Result.stereoWavPath,
+        abcPath: currentAbcPath,
+        genre: resolvedGenres.hybrid,
+        classicalGenre: resolvedGenres.classical,
+        modernGenre: resolvedGenres.modern,
+        userInstructions,
+        forceMidiRender: false,
+      });
+      currentCritique = cRes.critique;
+      currentMeta = cRes.meta;
+    } catch (criticErr) {
+      console.warn(`⚠️  Audio Critic unavailable for ${label} (${criticErr.message}) — keeping rendered SC3 audio and continuing without blocking.`);
+      const historyPath = path.join(resolvedOutDir, `${initialStem}_audio_review_history.json`);
+      fs.writeFileSync(
+        historyPath,
+        JSON.stringify(
+          {
+            schemaVersion: 1,
+            originalAbcPath,
+            finalAbcPath: currentAbcPath,
+            sc3Enabled,
+            maxAudioRevisions: maxRevs,
+            revisionRoundsPerformed: 0,
+            criticSkipped: true,
+            criticError: criticErr.message,
+            finalAvgScore: null,
+            finalVerdict: null,
+            history: [],
+          },
+          null,
+          2
+        ) + '\n',
+        'utf8'
+      );
+      return {
+        originalAbcPath,
+        finalAbcPath: currentAbcPath,
+        sc3Result,
+        finalCritique: null,
+        meta: null,
+        history: [],
+        historyPath,
+        criticJsonPath: null,
+        criticMdPath: null,
+        revisionRoundsPerformed: 0,
+        criticSkipped: true,
+        criticError: criticErr.message,
+      };
+    }
   } else {
-    const cRes = await _critiqueAudio({
-      inputPath: currentAbcPath,
-      abcPath: currentAbcPath,
-      genre: resolvedGenres.hybrid,
-      classicalGenre: resolvedGenres.classical,
-      modernGenre: resolvedGenres.modern,
-      userInstructions,
-      forceMidiRender: true,
-    });
-    currentCritique = cRes.critique;
-    currentMeta = cRes.meta;
+    try {
+      const cRes = await _critiqueAudio({
+        inputPath: currentAbcPath,
+        abcPath: currentAbcPath,
+        genre: resolvedGenres.hybrid,
+        classicalGenre: resolvedGenres.classical,
+        modernGenre: resolvedGenres.modern,
+        userInstructions,
+        forceMidiRender: true,
+      });
+      currentCritique = cRes.critique;
+      currentMeta = cRes.meta;
+    } catch (criticErr) {
+      console.warn(`⚠️  Audio Critic unavailable for ${label} (${criticErr.message}) — continuing without blocking.`);
+      const historyPath = path.join(resolvedOutDir, `${initialStem}_audio_review_history.json`);
+      fs.writeFileSync(
+        historyPath,
+        JSON.stringify(
+          {
+            schemaVersion: 1,
+            originalAbcPath,
+            finalAbcPath: currentAbcPath,
+            sc3Enabled,
+            maxAudioRevisions: maxRevs,
+            revisionRoundsPerformed: 0,
+            criticSkipped: true,
+            criticError: criticErr.message,
+            finalAvgScore: null,
+            finalVerdict: null,
+            history: [],
+          },
+          null,
+          2
+        ) + '\n',
+        'utf8'
+      );
+      return {
+        originalAbcPath,
+        finalAbcPath: currentAbcPath,
+        sc3Result,
+        finalCritique: null,
+        meta: null,
+        history: [],
+        historyPath,
+        criticJsonPath: null,
+        criticMdPath: null,
+        revisionRoundsPerformed: 0,
+        criticSkipped: true,
+        criticError: criticErr.message,
+      };
+    }
   }
 
   let savedReports = saveCritiqueArtifacts(resolvedOutDir, initialStem, currentCritique, currentMeta);

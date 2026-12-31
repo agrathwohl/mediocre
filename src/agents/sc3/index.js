@@ -302,8 +302,12 @@ CORE PHILOSOPHY — NEVER LAZILY FALL BACK TO STOCK SYNTHS WHEN THE SCORE DEMAND
    - Every FX chain MUST cite the real score directive(s) or Section 6 line(s) in \`scoreQuotes\`.
 4. BAR-LOCKED SMOOTH AUTOMATION (\`automationRamps\`):
    - Schedule smooth ramps (\`startVal !== endVal\`) and exact bar hits for your \`customFxChains\`, \`customVoiceSpecs\` macros (\`macroA\`/\`macroB\`), strip controls (\`hpf\`, \`lpf\`, \`trim\`, \`pan\`, \`fxSend\`, \`dynEq\`), and global controls (\`fxAmt\`, \`fxDecay\`, \`glueAmt\`, \`mbSubDepth\`, \`hardGate\`).
-5. MIX DISCIPLINE:
+5. MIX DISCIPLINE (NON-NEGOTIABLE — PREVENT SUB-BASS DROWNING VOCALS & DRUMS):
    - Keep drums & sub-bass panned dead center (\`pan=0.0\`) and sub-bass \`fxSend <= 0.06\`.
+   - Sub-bass voices (\`isSub\`, 808, Reese, Marimba Eroica sub): keep \`trim <= 0.85\` (typically \`0.68-0.82\`) — NEVER assign \`trim >= 0.95\` to a sub-bass voice!
+   - Lead vocals (ElevenLabs sung/spoken/MC/crowd voices) and main kit drums (kick/snare/clap): keep prominent foreground \`trim\` (\`1.15-1.35\`).
+   - Sharp resonant bells, glass carboys, cloud-chamber bowls, and piercing sirens: keep \`trim <= 0.72\` so they never mask vocals or snare/clap transients.
+   - When the score/Section 6 asks for BBCut2-style vocal chopping, stutter slicing, or glitching on a vocal voice, author a dedicated \`customFxChains\` rhythmic stutter/chopper insert on that vocal bus (and/or use mode \`\\bbcut\`)!
    - Do NOT invent un-scored master mud/compression; keep \`glueAmt <= 0.18\` unless the score/style calls for heavy bus glue.`,
       prompt: `Piece: "${parsedData.title}"
 Genre: ${genreContext}
@@ -334,16 +338,31 @@ ${companionCtx.section6Text || '(None provided — honor the inline score direct
         ov.bank && (validBanks.size === 0 || validBanks.has(ov.bank))
           ? ov.bank
           : bv.bank;
+      const resolvedIsSub =
+        ov.archetype === 'subBass' ||
+        bv.isSub ||
+        /\b(sub\b|sub808|808|reese|sub[\s_-]?bass)/i.test(`${bv.id} ${bv.name}`);
+      const isVoc = bv.hasLyrics || /\b(vocal|vox|voice|voix|mc\b|singer|narrat|gang|choir|chorus|scream)/i.test(`${bv.id} ${bv.name}`);
+      const isBell = /\b(bowl|bell|glass|carboy|chime|glock)/i.test(`${bv.id} ${bv.name}`);
+      const safeTrim = resolvedIsSub
+        ? Math.min(ov.trim, 0.85)
+        : bv.archetype === 'drums'
+          ? Math.max(ov.trim, 1.05)
+          : isVoc
+            ? Math.max(ov.trim, 1.15)
+            : isBell
+              ? Math.min(ov.trim, 0.78)
+              : ov.trim;
       return {
         ...bv,
         archetype: bv.archetype === 'drums' ? 'drums' : ov.archetype,
         bank: bv.archetype === 'drums' ? bv.bank : safeBank,
-        trim: ov.trim,
-        pan: bv.isSub || bv.archetype === 'drums' ? 0.0 : ov.pan,
-        fxSend: bv.isSub ? Math.min(0.08, ov.fxSend) : ov.fxSend,
+        trim: Number(safeTrim.toFixed(3)),
+        pan: resolvedIsSub || bv.archetype === 'drums' ? 0.0 : ov.pan,
+        fxSend: resolvedIsSub ? Math.min(0.06, ov.fxSend) : ov.fxSend,
         hpf: ov.hpf,
         dynEqFreq: ov.dynEqFreq ?? bv.dynEqFreq,
-        isSub: ov.archetype === 'subBass' || bv.isSub,
+        isSub: resolvedIsSub,
       };
     });
 
@@ -358,8 +377,8 @@ ${companionCtx.section6Text || '(None provided — honor the inline score direct
       const validVoiceSpecs = (output.customVoiceSpecs || []).filter((sp) => {
         const v = mergedVoices[sp.vi];
         if (!v || v.archetype === 'drums') return false;
-        // Don't replace lyrical solo voices that ElevenLabs owns
-        if (v.hasLyrics && parsedData.vocals?.hasLyrics && parsedData.voices.filter((x) => x.hasLyrics).length === 1) {
+        // NEVER override lyrical voices that ElevenLabs (or studio choir) owns!
+        if (v.hasLyrics && parsedData.vocals?.hasLyrics) {
           return false;
         }
         return true;

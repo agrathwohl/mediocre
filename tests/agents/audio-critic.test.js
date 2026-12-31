@@ -749,4 +749,36 @@ process.stdout.write(JSON.stringify(ev) + '\\n');
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  test('runPerMovementAudioCriticLoop never blocks composition or loses rendered SC3 WAV when agy auth fails', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mediocre-ac-nonblock-'));
+    try {
+      const abcPath = path.join(tmpDir, 'AuthSkip_mvt1.abc');
+      const wavPath = path.join(tmpDir, 'AuthSkip_mvt1-stereo-24bit-48kHz.wav');
+      fs.writeFileSync(abcPath, 'X:1\nT:AuthSkip\nM:4/4\nL:1/8\nK:C\nV:1\nCDEF |\n');
+      fs.writeFileSync(wavPath, 'RIFF');
+
+      const res = await runPerMovementAudioCriticLoop({
+        abcPath,
+        sc3Enabled: true,
+        sc3Options: { render: true, mode: 'silent' },
+        maxAudioRevisions: 2,
+        _generateSc3: async () => ({ stereoWavPath: wavPath }),
+        _critiqueAudio: async () => {
+          throw new Error('agy audio critic failed (exit 1, ERROR): authentication failed or timed out');
+        },
+        _decide: async () => { throw new Error('Should not call Orchestrator when critic skipped'); },
+      });
+
+      expect(res.criticSkipped).toBe(true);
+      expect(res.criticError).toContain('authentication failed');
+      expect(res.sc3Result.stereoWavPath).toBe(wavPath);
+      expect(res.finalAbcPath).toBe(abcPath);
+      expect(fs.existsSync(res.historyPath)).toBe(true);
+      const saved = JSON.parse(fs.readFileSync(res.historyPath, 'utf8'));
+      expect(saved.criticSkipped).toBe(true);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

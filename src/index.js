@@ -336,18 +336,22 @@ addSc3Options(
         const sc3Opts = runSc3 ? buildSc3Options(options) : {};
         if (runSc3 && options.web) sc3Opts.gateController = new WebGateController();
         for (let i = 0; i < allFiles.length; i++) {
-          const reviewRes = await runPerMovementAudioCriticLoop({
-            abcPath: allFiles[i],
-            sc3Enabled: runSc3,
-            sc3Options: sc3Opts,
-            userInstructions: options.instructions || '',
-            maxAudioRevisions,
-            customSystemPrompt,
-            objectMode: options.object !== false,
-            outputDir: options.output || null,
-          });
-          if (reviewRes?.finalAbcPath) {
-            allFiles[i] = reviewRes.finalAbcPath;
+          try {
+            const reviewRes = await runPerMovementAudioCriticLoop({
+              abcPath: allFiles[i],
+              sc3Enabled: runSc3,
+              sc3Options: sc3Opts,
+              userInstructions: options.instructions || '',
+              maxAudioRevisions,
+              customSystemPrompt,
+              objectMode: options.object !== false,
+              outputDir: options.output || null,
+            });
+            if (reviewRes?.finalAbcPath) {
+              allFiles[i] = reviewRes.finalAbcPath;
+            }
+          } catch (mvtErr) {
+            console.warn(`⚠️  Per-movement SC3/Audio-Critic failed for ${path.basename(allFiles[i])} (${mvtErr.message}) — continuing with remaining movements.`);
           }
         }
       } else if (runSc3 && allFiles.length > 0) {

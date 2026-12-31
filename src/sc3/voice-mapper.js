@@ -238,7 +238,7 @@ export function mapVoiceToSc3(voiceStat, ctx, catalogBanks = null) {
       ...base,
       archetype: 'subBass',
       bank: null,
-      trim: 0.94,
+      trim: 0.78,
       pan: 0.0,
       fxSend: 0.04,
       hpf: 26,
