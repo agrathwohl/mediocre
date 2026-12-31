@@ -13,9 +13,9 @@ define('ms-transport', class extends El {
   line() {
     const s = this.studio, solo = [...s.solo].map((i) => s.run.voices[i].label), marks = s.sel;
     show(this.box, html`<input class="seek" type="range" min="0" max="1000" value="0" aria-label="Place in the piece" data-key="t-seek"><div class="apart"><div class="row">
-      <button class="b hear" data-do="go" aria-pressed="${String(!!s.playing)}" data-key="t-go" aria-label="${s.playing ? 'Stop' : 'Play'}">${s.playing ? I.stop : I.play} ${s.playing ? 'Stop' : 'Play'}</button>
-      ${marks.none ? '' : html`<button class="b" data-do="part" data-key="t-part">Play ${marks.from === marks.to ? `bar ${marks.from}` : `bars ${marks.from}–${marks.to}`}</button>
-      <button class="b" data-do="loop" aria-pressed="${String(s.loop)}" data-key="t-loop">${I.loop} Loop</button>`}</div>
+      <button class="b hear" data-do="go" aria-pressed="${String(!!s.playing)}" data-key="t-go" aria-label="${s.playing ? 'Stop' : 'Play'}">${s.playing ? I.stop : I.play} <span>${s.playing ? 'Stop' : 'Play'}</span></button>
+      ${marks.none ? '' : html`<button class="b part-only" data-do="part" data-key="t-part">Play ${marks.from === marks.to ? `bar ${marks.from}` : `bars ${marks.from}–${marks.to}`}</button>
+      <button class="b part-only" data-do="loop" aria-pressed="${String(s.loop)}" data-key="t-loop">${I.loop} Loop</button>`}</div>
       <div class="place"><b class="part"></b><div class="num where" role="status" aria-live="off"></div></div>
       <div class="row small">${solo.length ? html`<span class="tag you">You hear ${s.faint ? 'mostly' : 'only'} ${solo.length > 3 ? `${solo.length} voices` : solo.join(' + ')}</span>
         <button class="b" data-do="faint" aria-pressed="${String(s.faint)}" data-key="t-faint">Keep the rest faint</button><button class="b" data-do="all" data-key="t-all">Hear everything</button>` : s.mute.size ? html`<span class="tag">${s.mute.size} muted</span><button class="b" data-do="all" data-key="t-all">Hear everything</button>` : s.tape ? html`<span class="tag you">You hear a recording${s.tape.bars ? ` of bars ${s.tape.bars[0]} to ${s.tape.bars[1]}` : ''}</span><button class="b" data-do="live" data-key="t-live">Back to the piece itself</button>` : this.source()}</div></div>${this.lacks()}${s.player.trouble ? html`<p role="alert"><span class="tag bad">No sound</span> ${s.player.trouble}</p>` : ''}`); this.time();

@@ -1,0 +1,7 @@
+---
+// The one line under the music: point at something, try an idea on it, keep it or drop it. No props.
+import '../styles/tokens.css'; import '../styles/base.css'; import '../styles/idea-bar.css';
+const { id } = Astro.props;
+---
+<ms-idea-bar id={id}></ms-idea-bar>
+<script>import '../elements/idea-bar.js';</script>

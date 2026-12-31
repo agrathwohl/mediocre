@@ -114,6 +114,23 @@ export class Studio extends EventTarget {
   // Puts a mark on every note, or takes it off when every note has it
   has(name, where = this.where) { let any = false; for (const v of where.voices) for (let n = where.from; n <= where.to; n++) { const t = this.bar(v, n)?.rawAbc; if (!t) continue; const state = mark(t, name, null, this.opts(v, n)); if (state === false) return false; any ||= state === true; } return any; }
   mark(name, word, where = this.where) { const on = !this.has(name, where); return this.change(`${on ? word : `No ${word.toLowerCase()}`}`, (t, v, n) => mark(t, name, on, this.opts(v, n), /-\s*$/.test((this.bar(v, n - 1)?.rawAbc || '').replace(/[|\]:]+\s*$/, ''))), where); }
+  // Ideas to try on what is marked. The rhythm stays; "thin" takes out every second beat. A note that is held into the next bar counts once
+  idea(name, where = this.where) {
+    const [, word, make, drums] = IDEAS.find((x) => x[0] === name), plan = new Map(), voices = where.voices.filter((v) => drums || !this.run.voices[v].drum);
+    for (const v of voices) {
+      const slots = [], own = []; let held = new Map();
+      for (let n = where.from; n <= where.to; n++) { const t = this.bar(v, n)?.rawAbc ?? '', next = new Map(); own.push([n, readBar(t, this.opts(v, n)).map((x) => { let i = x[0] < 1e-6 ? held.get(x[2]) : null; if (i == null) i = slots.push([n * 1e4 + x[0], x[2]]) - 1; if (/^(?:[\d/]*-|[^\[\]]*\][\d/]*-)/.test(t.slice(x.src.at(-1)[1]))) next.set(x[2], i); return i; })]); held = next; }
+      const at = slots.map((x) => x[0]), now = slots.length ? make(slots.map((x) => x[1]), at) : [], used = new Set(); now.forEach((k, i) => { if (k == null) return; while (used.has(`${at[i]}:${k}`)) k += 12; used.add(`${at[i]}:${k}`); now[i] = k; });   // two notes of one chord never become the same note
+      for (const [n, l] of own) plan.set(`${v}:${n}`, l.map((i) => now[i]));
+    }
+    return this.change(word, (t, v, n) => rewrite(t, (k, i) => plan.get(`${v}:${n}`)[i], this.opts(v, n)), { ...where, voices });
+  }
+  // Marks a place that has notes when nothing is marked, and tries one idea there. Never the same idea twice in a row
+  surprise() {
+    this.dropDraft(); if (this.sel.none) { const long = Math.min(8, this.nBars), full = [];
+      this.run.voices.forEach((x, v) => { if (!x.drum) for (let a = 1; a + long - 1 <= this.nBars; a += 4) { const n = this.versions.now[v].filter((e) => e[0] >= this.start(a) - .01 && e[0] < this.end(a + long - 1)).length; if (n > 11) full.push([a, v]); } }); if (!full.length) return null; const [a, v] = full[Math.floor(Math.random() * full.length)]; this.select(a, a + long - 1, [v]); }
+    const l = IDEAS.filter((x) => x[0] !== this.lastIdea).sort(() => Math.random() - .5); for (const [k] of l) if (this.idea(k)) { this.lastIdea = k; return this.draft; } return null;
+  }
   get where() { return this.sel.none ? { from: 1, to: 0, voices: [] } : { from: this.sel.from, to: this.sel.to, voices: this.marked }; }
   dropDraft() { if (!this.draft) return; this.draft = null; delete this.versions.draft; this.version = 'now'; this.say('draft'); }
   async keep() {
@@ -161,6 +178,16 @@ export class Studio extends EventTarget {
     const model = parseScoreModel(abc); this.versions[name] = this.rebuild(model, this.versions.now, places); (this.sides ??= {})[name] = { abc, model, diff, places }; this.say('versions'); return this.sides[name];
   }
 }
+const near = (l) => { const s = [...l].sort((a, b) => a - b); return s[0] + s.at(-1); }, keep = (k) => { while (k < 24) k += 12; while (k > 105) k -= 12; return k; };
+const shuffle = (l) => { const s = [...l]; for (let i = s.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [s[i], s[j]] = [s[j], s[i]]; } return s; };
+// Puts whole chords in another order. The place keeps its number of notes
+const chords = (l, at, order) => { const places = [...new Set(at)].map((t) => at.flatMap((x, i) => x === t ? [i] : []).sort((a, b) => l[a] - l[b])), now = order(places.map((p) => p.map((i) => l[i]))), out = []; places.forEach((p, n) => p.forEach((i, j) => { const c = now[n]; out[i] = c[j % c.length] + 12 * Math.floor(j / c.length); })); return out; };
+// name, word on the button, new pitches from the old ones, and whether it works on drums. null takes the note out
+export const IDEAS = [
+  ['flip', 'Upside down', (l) => { const sum = near(l); return l.map((k) => sum - k); }], ['back', 'Backwards', (l, at) => chords(l, at, (c) => c.reverse())], ['mix', 'Shuffle', (l, at) => chords(l, at, shuffle)],
+  ['thin', 'Thin out', (l, at) => { const beats = [...new Set(at)]; return l.map((k, i) => beats.indexOf(at[i]) % 2 ? null : k); }, true],
+  ['leap', 'Leap', (l) => l.map((k) => keep(k + [-12, 0, 12][Math.floor(Math.random() * 3)]))], ['wide', 'Stretch', (l) => { const mid = Math.round(near(l) / 2); return l.map((k) => keep(mid + (k - mid) * 2)); }],
+];
 export const hue = (i, n) => `oklch(.8 .13 ${Math.round((i * 360 / Math.max(n, 6) + 25) % 360)})`;
 // The name a person reads. What stands in brackets is left out, unless two voices would then have the same name. When they are still the same, they get a number
 function label(voices) { const plain = voices.map((v) => (!v.name || /^Voice \d+$/.test(v.name) ? v.id : v.name.replace(/\s*\([^)]*\)/g, '').trim() || v.name)); voices.forEach((v, i) => { v.label = plain.indexOf(plain[i]) === plain.lastIndexOf(plain[i]) ? plain[i] : v.name; }); const now = voices.map((v) => v.label); voices.forEach((v, i) => { if (now.indexOf(now[i]) !== now.lastIndexOf(now[i])) v.label = `${now[i]} ${now.slice(0, i + 1).filter((x) => x === now[i]).length}`; }); }

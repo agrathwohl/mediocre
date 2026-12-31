@@ -8,3 +8,4 @@ html:has(ms-transport) { scroll-padding-bottom: 120px; }
 ms-transport .lack { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 6px; }
 ms-transport .place { text-align: center; min-width: 0; } ms-transport .part { display: block; font-size: 13px; line-height: 1.25; } ms-transport .part:empty { display: none; }
 @media (max-width: 600px) { ms-transport .apart { flex-wrap: nowrap; } ms-transport .place { flex: 1; } }
+ms-transport .place b.part { padding: 0; }

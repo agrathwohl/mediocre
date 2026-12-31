@@ -9,7 +9,7 @@
     "build": "npm run demo && astro build && node scripts/relative.mjs",
     "build:private": "node scripts/demo.mjs private && astro build && node scripts/relative.mjs",
     "preview": "astro preview",
-    "check": "node scripts/check-notes.mjs sample/run.json && node scripts/check-edits.mjs sample/run.json"
+    "check": "node scripts/check-notes.mjs sample/run.json && node scripts/check-edits.mjs sample/run.json && node scripts/check-ideas.mjs sample/run.json"
   },
   "dependencies": {
     "abcjs": "^6.6.1",
