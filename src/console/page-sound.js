@@ -198,7 +198,10 @@ class PageSound {
   }
   answer(address, ...args) { this.reply(encodeOscPacket(address, args)); }
   take(packet, at = clock()) {
-    const now = this.last = Math.max(at, this.last + 1e-6), time = isBundle(packet) ? timeOf(packet) : 0, on = [];
+    // At the start of a play the patch sets up to 3000 knob values, one by one. scsynth in the page can hold 2048 planned commands and drops the rest,
+    // so values that arrive within one control step get one time: the page then sends them as one command
+    const time = isBundle(packet) ? timeOf(packet) : 0, value = !time && messagesIn(packet).every((m) => named(m).toString('latin1', 0, 7) === '/c_set\0'), join = value && this.values && at - this.last < 64 / this.rate;
+    const now = join ? this.last : this.last = Math.max(at, this.last + 1e-6), on = []; this.values = value;
     for (let msg of messagesIn(packet)) {
       msg = named(msg);
       const [a, ...v] = readOsc(msg);

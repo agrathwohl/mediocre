@@ -51,6 +51,16 @@ describe('SuperCollider in the page', () => {
     expect(got).toMatchObject({ patch: 'piece_mvt1-1_1.scd', made: false, gone: { samples: 1, voices: [1] } }); expect(sounds.get(got.id).need(0, 0.5)).toEqual([0]);
   });
 
+  test('knob values that arrive almost together get one time, so that thousands of them do not fill the page', async () => {
+    const s = sounds.now, out = [], page = { write(b) { if (b.readUInt32LE(0) === 1) out.push([b.readDoubleLE(8), ...readOsc(b.subarray(16))]); } }; s.pages.add(page);
+    const once = (m) => { const h = Buffer.alloc(20); h.write('#bundle', 0); h.writeUInt32BE(1, 12); h.writeInt32BE(m.length, 16); return Buffer.concat([h, m]); }, t = s.last + 1;
+    for (let i = 0; i < 3000; i++) s.take(once(encodeOscPacket('/c_set', [i, 1])), t + i * 3e-6);
+    s.take(encodeOscPacket('/s_new', ['mcAcousticSus', 8, 0, 1000, 'buf', 0]), t + 0.00901); s.take(encodeOscPacket('/c_set', [1, 2]), t + 0.00902); s.pages.delete(page);
+    expect(out.map((x) => x[2]).slice(0, 3000)).toEqual(Array.from({ length: 3000 }, (_, i) => i));   // none is lost and the order stays
+    const times = out.map((x) => x[0]); expect(new Set(times.slice(0, 3000)).size).toBeLessThan(10); expect(times.every((x, i) => i === 0 || x >= times[i - 1])).toBe(true);
+    expect(times[3000]).toBeGreaterThan(times[2999]); expect(times[3001]).toBeGreaterThan(times[3000]);   // a note never moves to the other side of a value
+  });
+
   test('a page first gets what is already there, then each command with a time', async () => {
     const s = sounds.now, out = [], res = Object.assign(new EventEmitter(), { writeHead() {}, end() {}, write(b) { const kind = b.readUInt32LE(0); out.push([kind, b.readDoubleLE(8), kind === 1 ? readOsc(b.subarray(16)) : JSON.parse(b.subarray(16))]); } });
     s.join(res); const names = out.map(([k, , m]) => (k === 1 ? m[0] : Object.keys(m)[0])); expect(names).toEqual(['hello', '/d_recv', 'set', 'now']); expect(out[0][2].hello).toMatchObject({ outs: 6, trims: [1, 0.5], bus: { 'vTrim:0': 27 } });
