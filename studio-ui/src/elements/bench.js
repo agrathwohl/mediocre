@@ -21,7 +21,7 @@ define('ms-bench', class extends El {
   }
   async makeAll(b) { b.disabled = true; const s = this.studio; this.wrongAll = await s.save('POST /api/plugins/build', { manifest: s.run.manifest, defs: this.left }) ? null : s.trouble; this.whole(); }
   show(id) { const i = this.list.findIndex((x) => x.id === id); if (i >= 0 && i !== this.i) this.choose({ dataset: { i } }); }
-  nav() { const v = this.studio.run.voices, part = (kind, title) => html`<p class="small soft">${title}</p>${this.list.map((x, i) => x.kind === kind ? html`<button data-do="choose" data-i="${i}" data-key="h-${i}" aria-current="${String(i === this.i)}"><b>${pretty(x.id)}</b><small>${kind === 'sound' ? v[x.voices[0]].id : x.voices.map((j) => v[j]?.id || 'whole mix').slice(0, 3).join(', ') + (x.voices.length > 3 ? ` +${x.voices.length - 3}` : '')}${this.made[x.id] === 'done' || this.files[x.defName]?.length ? html` · <em>plugin</em>` : x.folder ? ' · keys' : ''}</small></button>` : '')}`; show(this.$('nav'), html`${part('sound', 'Instruments')}${part('effect', 'Effects')}`); }
+  nav() { const v = this.studio.run.voices, part = (kind, title) => html`<p class="small soft">${title}</p>${this.list.map((x, i) => x.kind === kind ? html`<button data-do="choose" data-i="${i}" data-key="h-${i}" aria-current="${String(i === this.i)}"><b>${pretty(x.id)}</b><small>${kind === 'sound' ? v[x.voices[0]].label || v[x.voices[0]].id : x.voices.map((j) => v[j]?.label || v[j]?.id || 'whole mix').slice(0, 3).join(', ') + (x.voices.length > 3 ? ` +${x.voices.length - 3}` : '')}${this.made[x.id] === 'done' || this.files[x.defName]?.length ? html` · <em>plugin</em>` : ''}</small></button>` : '')}`; show(this.$('nav'), html`${part('sound', 'Instruments')}${part('effect', 'Effects')}`); }
   async open() {
     const cur = this.$('nav [aria-current=true]'), nav = this.$('nav'); nav.scrollLeft = cur.offsetLeft - nav.offsetLeft - 40;
     const x = this.x, n = ++this.turn || (this.turn = 1), v = this.studio.run.voices; this.takeOut(); this.plugin?.quiet(); this.plugin = null; this.starting = null; this.p = null;
@@ -83,6 +83,8 @@ define('ms-bench', class extends El {
     this.tell('build-plugin', { def: x.defName, done: (files) => { if (files) this.files[x.defName] = files; end('done'); }, failed: (why) => end(null, why) });
   }
   get(b) { if (b?.dataset.p) return this.studio.take([b.dataset.p]); const f = this.files[this.x.defName]; if (f) this.studio.take(f.map((q) => q.path)); }
-  choose(b) { this.i = +b.dataset.i; this.studio.stop(); if (this.alone) { this.alone = false; this.studio.hearAll(); } this.off = false; this.nav(); this.open(); }
+  choose(b) { this.i = +b.dataset.i; this.studio.stop(); if (this.alone) { this.alone = false; this.studio.hearAll(); } this.off = false; this.nav(); this.open().then(() => this.near()); }
+  // Next to the piece the panel is short: bring the sound you picked into it
+  near() { const box = this.closest('ms-side'), at = this.$('.work'); if (box && box.scrollHeight > box.clientHeight + 4) box.scrollTo({ top: box.scrollTop + at.getBoundingClientRect().top - box.getBoundingClientRect().top - (box.querySelector('nav')?.offsetHeight || 0), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); }
 });
 const log = (j, title) => html`<div role="alert"><p class="small"><span class="tag bad">${title}</span> ${j.recentLogs.findLast((l) => /could not|error|not found|missing/i.test(l)) || j.recentLogs.at(-1) || ''}</p><details class="small"><summary>Read the last lines of the build</summary><pre>${j.recentLogs.join('\n')}</pre></details></div>`;
