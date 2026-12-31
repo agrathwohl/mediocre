@@ -902,6 +902,42 @@ export function parseCompiledMidiToSc3Data(data, abcMeta = null, sourceName = 'c
     });
   }
 
+  // Consolidate extra synthetic `%%MIDI drumon` channel-9 tracks when abc2midi emits more
+  // channel-9 drum tracks than declared percussion/drum voices in the ABC header. Without this,
+  // duplicate `%%MIDI drumon` blocks create extra tracks that steal melodic voice identities
+  // (e.g. turning Cello/Strings/Vocals into drum/noise channels!).
+  const getPrimaryCh = (mt) => {
+    let bestCh = 0;
+    let bestCnt = -1;
+    for (const [ch, cnt] of mt.channelHits.entries()) {
+      if (cnt > bestCnt) {
+        bestCnt = cnt;
+        bestCh = ch;
+      }
+    }
+    return bestCh;
+  };
+  if (abcMeta?.voices?.length) {
+    const ch9Tracks = musicTracks.filter((mt) => getPrimaryCh(mt) === 9);
+    // abc2midi emits multiple synthetic channel-9 tracks whenever `%%MIDI drumon` toggles across voices.
+    // Whenever extra ch-9 tracks push track count above declared ABC voices, consolidate all unnamed
+    // ch-9 tracks into a single clean drum track so they never steal melodic voice identities!
+    if (ch9Tracks.length > 1 && musicTracks.length > abcMeta.voices.length) {
+      const primaryDrum = {
+        ...ch9Tracks[0],
+        notes: ch9Tracks.flatMap((t) => t.notes),
+        ccs: ch9Tracks.flatMap((t) => t.ccs),
+        pbs: ch9Tracks.flatMap((t) => t.pbs),
+        lyrics: ch9Tracks.flatMap((t) => t.lyrics),
+        channelHits: new Map([[9, ch9Tracks.reduce((a, t) => a + (t.channelHits.get(9) || 0), 0)]]),
+      };
+      const mergedSet = new Set(ch9Tracks.slice(1));
+      musicTracks = musicTracks
+        .filter((mt) => !mergedSet.has(mt))
+        .map((mt) => (mt === ch9Tracks[0] ? primaryDrum : mt));
+    }
+  }
+
   // Convert each musical MIDI track into a voice with exact wall-clock events, CCs, pitchbends
   const allEvents = [];
   const allCcs = [];
@@ -911,16 +947,27 @@ export function parseCompiledMidiToSc3Data(data, abcMeta = null, sourceName = 'c
   /** @type {Array<[number, number]>} */
   const globalNoteIntervals = [];
 
+  // Pre-split ABC declared voices when `!hasExactTrackAlignment` so a channel-9 drum track NEVER
+  // steals a melodic voice identity (like Cello, Strings, or Vocals), while non-drum tracks with
+  // pitched MIDI programs (e.g. V:15 Industrial Percussion on ch 4) still keep their ABC names!
+  const abcAllVoices = abcMeta?.voices || [];
+  const ch9TrackCount = musicTracks.filter((mt) => getPrimaryCh(mt) === 9).length;
+  const nonDrumTrackCount = musicTracks.length - ch9TrackCount;
+  const abcDrumPool = abcAllVoices.filter((v) => v.isPerc);
+  // Only reserve `ch9TrackCount` perc voices for ch-9 tracks if non-drum tracks don't need them
+  const reservedDrumSet = new Set(
+    nonDrumTrackCount <= abcAllVoices.length - abcDrumPool.length
+      ? abcDrumPool
+      : abcDrumPool.slice(0, Math.max(0, abcAllVoices.length - nonDrumTrackCount))
+  );
+  const abcNonDrumVoices = abcAllVoices.filter((v) => !reservedDrumSet.has(v));
+  const abcDrumVoices = abcAllVoices.filter((v) => reservedDrumSet.has(v));
+  let nonDrumCursor = 0;
+  let drumCursor = 0;
+
   musicTracks.forEach((mt, vi) => {
     // Primary MIDI channel for this track
-    let primaryCh = 0;
-    let maxHits = -1;
-    for (const [ch, cnt] of mt.channelHits.entries()) {
-      if (cnt > maxHits) {
-        maxHits = cnt;
-        primaryCh = ch;
-      }
-    }
+    const primaryCh = getPrimaryCh(mt);
     const isDrum = primaryCh === 9;
     const program = isDrum ? null : (mt.programs.get(primaryCh) ?? [...mt.programs.values()][0] ?? null);
 
@@ -930,9 +977,16 @@ export function parseCompiledMidiToSc3Data(data, abcMeta = null, sourceName = 'c
       abcMeta?.voices?.length && rawTracks.length === 1 + abcMeta.voices.length && mt.trk > 0
     );
     const canonVoiceIdx = hasExactTrackAlignment ? mt.trk - 1 : vi;
-    const abcVoice = hasExactTrackAlignment
-      ? abcMeta.voices[mt.trk - 1] || null
-      : abcMeta?.voices?.[vi] || null;
+    let abcVoice = null;
+    if (hasExactTrackAlignment) {
+      abcVoice = abcMeta.voices[mt.trk - 1] || null;
+    } else if (abcMeta?.voices?.length) {
+      if (isDrum) {
+        abcVoice = abcDrumVoices[drumCursor++] || null;
+      } else {
+        abcVoice = abcNonDrumVoices[nonDrumCursor++] || null;
+      }
+    }
     const abcV = abcVoice?.id || (isDrum ? 'drums' : String(canonVoiceIdx + 1));
     const displayName =
       abcVoice?.name && abcVoice.name !== abcVoice.id

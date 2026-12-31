@@ -149,7 +149,10 @@ ${sampleContract}
    - Read score-directive macro buses via: var mA = In.kr(macroA).lag(0.04).clip(0.0, 1.0); var mB = In.kr(macroB).lag(0.04).clip(0.0, 1.0);
 3. MUST free itself cleanly with doneAction: 2 (using sustain-aware EnvGen) so zero nodes leak.
 4. MUST output stereo [2 channels] wrapped in Out.ar(out, Sanitize.ar(LeakDC.ar(sig * env * amp))).
-5. Make the timbre genuinely distinctive, musical, audible (healthy level ~ -14 to -6 dBFS at amp=0.6), and faithful to the composer's sonic brief — NEVER emit a boring bare sine wave unless explicitly asked for a pure sine.`;
+5. Make the timbre genuinely distinctive, musical, and GAIN-MATCHED to real 48 kHz studio acoustic samples (RMS around -18 to -14 dBFS at amp=0.6; NEVER emit a boring bare sine wave unless explicitly asked):
+   - SUB-BASS / 808 / LOW-END SYNTHS (<120 Hz fundamentals): pure sines have ~12 dB higher RMS than acoustic instruments! Keep final output gain <= 0.48 (after any tanh/saturation) and HPF at 26-28 Hz so sub-bass NEVER slams the master limiter or drowns vocals/drums/mids.
+   - SHARP RESONANT BELLS / BOWLS / GONGS / KLANK / CHIMES: keep resonant gain <= 0.42 (wrapped in soft .tanh) so a single metallic/glass partial NEVER sticks out 10 dB above vocals and ensemble.
+   - NEVER use Mix.ar(stereo) * 0.7071 on correlated mono signals (always * 0.5 for unity mono sum).`;
 
   const makeUserPrompt = (repairErr = null) => `${defName ? `Required SynthDef Name: ${defName}\n` : ''}Voice: "${voiceName}"
 ${voiceRole ? `Voice Role in Score: ${voiceRole}\n` : ''}${genreContext ? `Genre Context: ${genreContext}\n` : ''}${usesSampleBank ? `Source Studio Sample Bank: ${usesSampleBank}\n` : ''}${macroADesc ? `macroA (0..1) controls: ${macroADesc}\n` : ''}${macroBDesc ? `macroB (0..1) controls: ${macroBDesc}\n` : ''}Sound Design Request:

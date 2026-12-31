@@ -309,4 +309,94 @@ Z2
     expect(data.performanceDirectives[1].text).toContain('LPF 400Hz');
     expect(data.performanceDirectives[1].t0).toBeGreaterThan(data.performanceDirectives[0].t0);
   });
+
+  test('consolidates extra %%MIDI drumon channel-9 tracks without stealing melodic voice identities', async () => {
+    const drumonAbc = `X:1
+T:Drumon Alignment Guard
+M:4/4
+L:1/8
+Q:1/4=120
+K:C
+%%MIDI drum dzdz 36 38 100 90
+%%MIDI drumon
+V:1 name="French Horn" clef=treble
+%%MIDI program 1 60
+C4 G4 | C4 G4 |
+V:2 name="Cello" clef=bass
+%%MIDI program 2 42
+C,4 G,4 | C,4 G,4 |
+%%MIDI drumoff
+%%MIDI drum dddz 36 38 42 110 100 90
+%%MIDI drumon
+V:3 name="Vocal Lead" clef=treble
+%%MIDI program 3 53
+E4 G4 | c4 G4 |
+`;
+    const abcPath = path.join(tmpDir, 'drumon_guard.abc');
+    await fs.promises.writeFile(abcPath, drumonAbc, 'utf-8');
+    const data = await buildSc3DataFromAbcViaFork(abcPath, { seed: 42 });
+
+    const cello = data.voices.find((v) => /cello/i.test(v.name));
+    const vocal = data.voices.find((v) => /vocal/i.test(v.name));
+    const drums = data.voices.filter((v) => v.isDrum);
+    expect(cello).toBeDefined();
+    expect(cello.isDrum).toBe(false);
+    expect(vocal).toBeDefined();
+    expect(vocal.isDrum).toBe(false);
+    // Synthetic %%MIDI drumon blocks consolidate to at most 1 drum voice
+    expect(drums.length).toBeLessThanOrEqual(1);
+  });
+
+  test('emits unity mono-sum (* 0.5), calibrated sub headroom, dense-ensemble densSc, drum backbeat bypass, and Mode 7 bbcut', async () => {
+    const abc = `X:1
+T:Console DSP Headroom Regression Guard
+M:4/4
+L:1/8
+Q:1/4=140
+K:Cm
+[V:mc name="MC Vocal" clef=treble]
+C4 D4 | E4 G4 |
+[V:sub name="808 Sub Bass" clef=bass]
+C,,8 | G,,8 |
+[V:dr name="Riddim Drums" clef=perc]
+%%MIDI channel 10
+C,2 D,2 E,2 F,2 | C,2 D,2 E,2 F,2 |
+`;
+    const abcPath = path.join(tmpDir, 'console_guard.abc');
+    await fs.promises.writeFile(abcPath, abc, 'utf-8');
+    const data = await buildSc3DataFromAbcViaFork(abcPath, { seed: 42 });
+    const ctx = {
+      genre: 'Experimental Dub',
+      classicalGenre: 'Partch',
+      modernGenre: 'The Bug',
+      style: 'sound system dub',
+      section6Text: '',
+    };
+    const mixPlan = buildDeterministicMixPlan(data, ctx);
+    const scd = generateSc3PatchSource({
+      stem: 'console_guard',
+      parsedData: data,
+      mixPlan,
+      companionCtx: ctx,
+      dataFiles: {
+        evPath: path.join(tmpDir, 'e.tsv'),
+        ccPath: path.join(tmpDir, 'c.tsv'),
+        pbPath: path.join(tmpDir, 'p.tsv'),
+      },
+    });
+
+    // ZERO +3 dB correlated mono-sum bugs anywhere in console!
+    expect(scd).not.toMatch(/Mix\.ar\([^)]+\)\s*\*\s*0\.7071/);
+    // Dedicated sub-band ceiling + calibrated isSub RMS scaling + dense-ensemble densSc
+    expect(scd).toContain('var subMon = Mix.ar(s1) * 0.5 * 0.38;');
+    expect(scd).toContain('var densSc =');
+    expect(scd).toContain('Limiter.ar(SelectX.ar(kDuck, [low1, lowDk]), 0.30, 0.008)');
+    // Drum backbeat chord-attenuation bypass + snare/clap snap
+    expect(scd).toContain('~patch[\\voiceIsDrum]');
+    expect(scd).toContain('if(isDrum) { effVel.clip(0.10, 1.0) }');
+    expect(scd).toContain('snSnap = 0.0');
+    // Mode 7 BBCut2 vocal stutter/chop
+    expect(scd).toContain('\\bbcut, { 7 }, \\chop, { 7 }');
+    expect(scd).toContain('var cGate  = Demand.kr');
+  });
 });

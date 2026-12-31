@@ -15,6 +15,10 @@ import { modifyMusicWithAgent } from '../composition/index.js';
 import { readAbcFileTool } from '../shared/tools.js';
 import { ADVENTUROUSNESS_MANDATE } from '../shared/adventurousness-directive.js';
 import { reviewCompositionWithAgent } from '../qa/index.js';
+import {
+  formatAudioCriticForOrchestrator,
+  averageAudioCriticScore,
+} from '../audio-critic/index.js';
 import { addOrnamentation } from '../workers/ornamentation.js';
 import { addMidiExpression } from '../workers/midi-expression.js';
 import { writeFailure } from '../shared/utils.js';
@@ -138,6 +142,7 @@ export async function orchestratorAgent(options) {
     qaFeedback = null,
     qaResult = null,
     midiMetrics = null,
+    audioCriticResult = null,
     iteration = 0,
     maxIterations = 10,
     selectedSoundfonts = null,
@@ -163,6 +168,7 @@ export async function orchestratorAgent(options) {
     workHistory,
     qaFeedback: qaFeedback ?? qaResult?.recommendations ?? null,
     qaResult,
+    audioCriticResult,
     midiMetrics,
     iteration,
   });
@@ -235,7 +241,7 @@ ${abc2midiWarnings.slice(0, 15).join('\n')}`
 ${context.midiMetricsSummary}
 
 ## LATEST QA FEEDBACK
-${context.qaFeedbackSummary}
+${context.qaFeedbackSummary}${context.audioCriticSummary ? `\n\n## LATEST AUDIO CRITIC FEEDBACK (ACTUAL LISTENING VIA AGY NEON HIGH)\n${context.audioCriticSummary}` : ''}
 
 ## LOADED SOUNDFONTS (${selectedSoundfonts ? selectedSoundfonts.length : 0} total)
 ${selectedSoundfonts && selectedSoundfonts.length > 0
@@ -431,6 +437,7 @@ export async function orchestratorAgentEnhance(options) {
     workHistory = [],
     qaFeedback = null,
     qaResult = null,
+    audioCriticResult = null,
     midiMetrics = null,
     iteration = 0,
     maxIterations = 10,
@@ -459,6 +466,7 @@ export async function orchestratorAgentEnhance(options) {
     workHistory,
     qaFeedback: qaFeedback ?? qaResult?.recommendations ?? null,
     qaResult,
+    audioCriticResult,
     midiMetrics,
     iteration,
   });
@@ -523,7 +531,7 @@ ${abc2midiWarnings.slice(0, 15).join('\n')}`
 ${context.midiMetricsSummary}
 
 ## LATEST QA FEEDBACK
-${context.qaFeedbackSummary}
+${context.qaFeedbackSummary}${context.audioCriticSummary ? `\n\n## LATEST AUDIO CRITIC FEEDBACK (ACTUAL LISTENING VIA AGY NEON HIGH)\n${context.audioCriticSummary}` : ''}
 
 ## LOADED SOUNDFONTS (${selectedSoundfonts ? selectedSoundfonts.length : 0} total)
 ${selectedSoundfonts && selectedSoundfonts.length > 0
@@ -637,7 +645,14 @@ function segmentsForErrors(abc, errors) {
  * so orchestrator gates (e.g. techniqueFidelity / fusionStrategy) have real data.
  */
 export function buildOrchestratorContext(options) {
-  const { musicalContext, workHistory, qaFeedback, qaResult = null, midiMetrics = null } = options;
+  const {
+    musicalContext,
+    workHistory,
+    qaFeedback,
+    qaResult = null,
+    audioCriticResult = null,
+    midiMetrics = null,
+  } = options;
 
   // Musical context summary
   const musicalContextSummary = musicalContext?.analysis
@@ -685,11 +700,15 @@ export function buildOrchestratorContext(options) {
   }
 
   const midiMetricsSummary = formatMidiReport(midiMetrics);
+  const audioCriticSummary = audioCriticResult
+    ? formatAudioCriticForOrchestrator(audioCriticResult)
+    : null;
 
   return {
     musicalContextSummary,
     workHistorySummary,
     qaFeedbackSummary,
+    audioCriticSummary,
     midiMetricsSummary,
   };
 }
@@ -1149,4 +1168,188 @@ export async function orchestratePostProcessing(options) {
     sessionLogPath,
     drumSpecialistResult,
   };
+}
+
+/**
+ * Schema for Orchestrator's post-movement Audio Critic review decision.
+ * The Audio Critic (agy gemini-4-neon high) is an advisor with ears;
+ * the Orchestrator owns the decision on whether feedback is warranted and who fixes it.
+ */
+export const audioReviewDecisionSchema = z.object({
+  action: z
+    .enum(['accept', 'revise_sc3', 'revise_composition'])
+    .describe('Accept the movement as-is, or route a concrete revision directive to SC3 or Composition'),
+  reasoning: z
+    .string()
+    .describe('Why this decision was made — weighing heard defects against the piece\'s own intent and remaining revision budget'),
+  directive: z
+    .string()
+    .describe('Specific, actionable directive for the target agent (empty string when action is "accept")'),
+  preserveHighlights: z
+    .array(z.string())
+    .describe('Timestamped working moments from the Audio Critic report that MUST be preserved intact during revision'),
+  segments: z
+    .array(z.number().int())
+    .describe('Optional 1-based segment numbers for revise_composition ([] = whole score or not applicable)'),
+  expectedAudibleFix: z
+    .string()
+    .describe('What concrete audible improvement should be heard in the verification listen'),
+});
+
+/**
+ * Programmatic safety gates on Orchestrator audio-review decisions.
+ */
+export function applyAudioReviewGates(decision, { sc3Enabled = false, revisionRound = 0, maxAudioRevisions = 2 } = {}) {
+  const result = {
+    action: decision?.action || 'accept',
+    reasoning: decision?.reasoning || '',
+    directive: decision?.directive || '',
+    preserveHighlights: Array.isArray(decision?.preserveHighlights) ? decision.preserveHighlights : [],
+    segments: Array.isArray(decision?.segments) ? decision.segments : [],
+    expectedAudibleFix: decision?.expectedAudibleFix || '',
+  };
+
+  if (revisionRound >= maxAudioRevisions && result.action !== 'accept') {
+    result.action = 'accept';
+    result.reasoning = `${result.reasoning ? `${result.reasoning} ` : ''}(Reached maxAudioRevisions=${maxAudioRevisions}; accepting current render.)`.trim();
+    result.directive = '';
+    return result;
+  }
+
+  if (!sc3Enabled && result.action === 'revise_sc3') {
+    result.action = 'accept';
+    result.reasoning = `${result.reasoning ? `${result.reasoning} ` : ''}(SC3 is disabled, so revise_sc3 is unavailable; accepting current movement.)`.trim();
+    result.directive = '';
+    return result;
+  }
+
+  if (result.action !== 'accept' && !String(result.directive || '').trim()) {
+    result.action = 'accept';
+    result.reasoning = `${result.reasoning ? `${result.reasoning} ` : ''}(Empty revision directive; accepting current movement.)`.trim();
+    return result;
+  }
+
+  return result;
+}
+
+/**
+ * Orchestrator-owned per-movement decision after the Audio Critic listens to a completed movement.
+ *
+ * Uses the active Orchestrator provider (e.g. Claude Opus via --claude-code or Anthropic API),
+ * NEVER the Audio Critic itself. Decides whether the heard feedback warrants a revision:
+ *   - `accept`             → keep the movement; Audio Critic does not run again
+ *   - `revise_sc3`         → (SC3 mode only) send concrete mix/SynthDef/FX/Conductor directive to SC3 designer, re-render, re-critique
+ *   - `revise_composition` → send concrete score directive to Composition agent, validate, re-render, re-critique
+ */
+export async function orchestratorAudioReviewDecision(options) {
+  const {
+    audioCriticResult,
+    audioCriticMeta = null,
+    currentAbc = '',
+    genres = {},
+    userInstructions = '',
+    sc3Enabled = false,
+    revisionRound = 0,
+    maxAudioRevisions = 2,
+    audioReviewHistory = [],
+    _generateDecision = null,
+  } = options;
+
+  if (revisionRound >= maxAudioRevisions) {
+    return applyAudioReviewGates(
+      {
+        action: 'accept',
+        reasoning: `Reached maximum audio revision rounds (${maxAudioRevisions}). Accepting current movement.`,
+        directive: '',
+        preserveHighlights: [],
+        segments: [],
+        expectedAudibleFix: '',
+      },
+      { sc3Enabled, revisionRound, maxAudioRevisions }
+    );
+  }
+
+  const avgScore = averageAudioCriticScore(audioCriticResult);
+  const criticSummary = formatAudioCriticForOrchestrator(audioCriticResult);
+  const dsp = audioCriticMeta?.dspMetrics;
+  const dspLine = dsp
+    ? `Duration ${dsp.durationFormatted} (${dsp.durationSec}s) | Integrated ${dsp.integratedLufs ?? '?'} LUFS | LRA ${dsp.loudnessRangeLu ?? '?'} LU | True Peak ${dsp.truePeakDbfs ?? '?'} dBFS | Silence gaps >=3s: ${dsp.silenceGapsOver3s?.length ? dsp.silenceGapsOver3s.map((g) => `${g.window} (${g.durationSec}s)`).join(', ') : 'none'}`
+    : 'No DSP metrics available';
+
+  const historyBlock = audioReviewHistory.length > 0
+    ? `\n## PRIOR AUDIO REVIEW ROUNDS (${audioReviewHistory.length})\n${audioReviewHistory
+        .map(
+          (h) =>
+            `- Round ${h.round}: Critic=${h.critique?.verdict} (${Number(h.avgScore || 0).toFixed(1)}/10) → Orchestrator=${h.decision?.action}${h.decision?.directive ? ` ("${h.decision.directive.slice(0, 140)}")` : ''}`
+        )
+        .join('\n')}\n`
+    : '';
+
+  const availableActions = sc3Enabled
+    ? `- **"accept"**: Movement's audio already realizes the composition effectively, or remaining critic points are minor nitpicks / subjective preference not worth another render cycle.
+- **"revise_sc3"**: Real heard defects belong to the SuperCollider mix/DSP layer — balance, frequency masking, low-end collapse, harsh resonances, thin/plasticky SynthDefs, vocal level/processing, FX/reverb/delay throws, dead/untrimmed tails, or Conductor automation cues. Preserves the ABC score and cached ElevenLabs vocal stems; fastest targeted fix.
+- **"revise_composition"**: Real heard defects require rewriting the ABC notation itself — pacing/form collapse, missing climax or structural contrast, overcrowded notation causing unfixable congestion, bad register/voicing choices, or harmonic/melodic/rhythmic problems. Triggers score edit + full SC3 rebuild & re-render.`
+    : `- **"accept"**: Movement's audition audio shows the composition works well, or remaining critic points are minor nitpicks / SoundFont-timbre artifacts rather than real compositional flaws.
+- **"revise_composition"**: Real heard compositional defects (voicing mud, register collisions, weak transitions, dead stretches, pacing/form issues, dynamic flatlining, weak ending) warrant revising the ABC score and re-auditioning.
+- NOTE: SuperCollider is NOT enabled on this run, so "revise_sc3" is NOT available — choose ONLY "accept" or "revise_composition".`;
+
+  const prompt = `You are the Master Orchestrator reviewing a per-movement Audio Critic report for a completed movement.
+
+## OWNERSHIP RULE (CRITICAL)
+The Audio Critic (\`agy gemini-4-neon --effort high\`) actually listened to the rendered audio and gave you an ear-grounded report, but **YOU — the Orchestrator — decide whether its feedback is warranted**.
+- Do NOT rubber-stamp every complaint. Weigh severity, concrete audible evidence, and whether the defect genuinely undermines this piece's own aesthetic intent.
+- If the recording already hits hard and only minor nitpicks remain, choose \`action: "accept"\`.
+- If a genuine, concrete audible defect IS holding the movement back (e.g. buried foreground, frequency masking/sub collapse, duplicated/glitched vocal stem, unintended dead air, weak/thin SynthDef, broken pacing), route ONE clear, surgical revision directive to the right agent.
+- Always list the Audio Critic's working moments in \`preserveHighlights\` so revisions do NOT break what already lands.
+
+## PIECE CONTEXT
+- Hybrid Genre: ${genres.hybrid || [genres.classical, genres.modern].filter(Boolean).join(' × ') || 'unspecified'}
+- Classical: ${genres.classical || 'unspecified'} | Modern: ${genres.modern || 'unspecified'}
+- Audio Source: ${audioCriticMeta?.sourceKind || (sc3Enabled ? 'sc3-render' : 'audition-render')}
+- DSP Telemetry: ${dspLine}
+- Audio Revision Budget: Round ${revisionRound + 1} of ${maxAudioRevisions} max revision(s) remaining
+${userInstructions ? `\n## USER CREATIVE BRIEF / HARD REQUIREMENTS\n${userInstructions}\n` : ''}${historyBlock}
+## AUDIO CRITIC REPORT (avg ${avgScore.toFixed(1)}/10)
+${criticSummary}
+${currentAbc ? `\n${segmentLimitsSection(currentAbc)}\n` : ''}
+## AVAILABLE ACTIONS
+${availableActions}
+
+Decide now: \`accept\`, ${sc3Enabled ? '`revise_sc3`, or ' : ''}\`revise_composition\`.`;
+
+  let rawDecision;
+  if (_generateDecision) {
+    rawDecision = await _generateDecision({ prompt, schema: audioReviewDecisionSchema });
+  } else {
+    const anthropic = getAnthropic();
+    const { output } = await generateText({
+      model: anthropic(getModel('claude-opus-5-5')),
+      output: Output.object({ schema: audioReviewDecisionSchema }),
+      prompt,
+      providerOptions: {
+        anthropic: {
+          cacheControl: { type: 'ephemeral' },
+        },
+      },
+    });
+    rawDecision = output;
+  }
+
+  const finalDecision = applyAudioReviewGates(rawDecision, {
+    sc3Enabled,
+    revisionRound,
+    maxAudioRevisions,
+  });
+
+  console.log(`\n🎼 Orchestrator Audio Review Decision (Round ${revisionRound + 1}/${maxAudioRevisions}):`);
+  console.log(`   Action: ${finalDecision.action}`);
+  if (finalDecision.reasoning) console.log(`   Reasoning: ${finalDecision.reasoning}`);
+  if (finalDecision.action !== 'accept' && finalDecision.directive) {
+    console.log(`   Directive: ${finalDecision.directive}`);
+  }
+  if (finalDecision.action !== 'accept' && finalDecision.expectedAudibleFix) {
+    console.log(`   Expected audible fix: ${finalDecision.expectedAudibleFix}`);
+  }
+
+  return finalDecision;
 }

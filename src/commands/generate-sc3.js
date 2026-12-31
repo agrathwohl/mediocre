@@ -135,7 +135,13 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
   // 3. Build SC3 studio mix plan (AI SC3 designer agent BY DEFAULT unless --deterministic is set; auto-falls back to deterministic on any LLM error)
   const shouldUseAgent = !options.deterministic && (options.useAgent ?? true);
   let mixPlan = shouldUseAgent
-    ? await designSc3MixWithAgent({ parsedData, companionCtx, manifestPath })
+    ? await designSc3MixWithAgent({
+        parsedData,
+        companionCtx,
+        manifestPath,
+        revisionDirective: options.revisionDirective || '',
+        preserveHighlights: options.preserveHighlights || [],
+      })
     : buildDeterministicMixPlan(parsedData, companionCtx, manifestPath);
 
   // Optional Gate D (Web HITM Studio): allow user to adjust faders/banks/cues before emitting .scd
@@ -319,6 +325,7 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
     bespokeManifestPath,
     studioRunPath,
     scriptPath,
+    stereoWavPath: studioState.artifacts.stereoWavPath || null,
     dataFiles,
     parsedData,
     mixPlan,

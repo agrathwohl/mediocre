@@ -20,6 +20,8 @@ import os from 'os';
 import path from 'path';
 
 export const DEFAULT_ANTIGRAVITY_MODEL = 'gemini-4-neon';
+export const AUDIO_CRITIC_MODEL = 'gemini-4-neon';
+export const AUDIO_CRITIC_EFFORT = 'high';
 
 // Lazy isolated root so importing this module does not leak /tmp dirs when --agy is unused.
 let _isolatedRoot = null;
@@ -154,8 +156,13 @@ export function resolveAgyEffort(modelId, effort) {
   return null;
 }
 
-export function buildAgentMarkdown(system, { hasSchema = false } = {}) {
-  const toolsBlock = hasSchema ? 'tools:\n  - finish' : 'tools: []';
+export function buildAgentMarkdown(system, { hasSchema = false, tools = null } = {}) {
+  const toolList = Array.isArray(tools)
+    ? tools
+    : (hasSchema ? ['finish'] : []);
+  const toolsBlock = toolList.length > 0
+    ? `tools:\n${toolList.map(t => `  - ${t}`).join('\n')}`
+    : 'tools: []';
   const body = (system || 'You are a helpful assistant.').trimStart();
   return [
     '---',
@@ -170,6 +177,163 @@ export function buildAgentMarkdown(system, { hasSchema = false } = {}) {
     body,
     '',
   ].join('\n');
+}
+
+/**
+ * Parse all successfully completed `read_file` paths from `agy --output-format stream-json` output.
+ * Used to programmatically verify that an audio critic call actually ingested every staged audio file
+ * through the native multimodal `read_file` tool rather than hallucinating from text.
+ */
+export function extractReadFilePathsFromAgyStream(out) {
+  const readPaths = [];
+  for (const rawLine of String(out || '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    let parsed;
+    try { parsed = JSON.parse(line); } catch { continue; }
+    const su = parsed?.event === 'step_update' ? parsed.step_update : null;
+    if (!su || su.step_type !== 'tool' || su.tool_name !== 'read_file' || su.state !== 'DONE') continue;
+    const p = su.tool_info?.parameters?.Path ?? su.tool_info?.parameters?.path;
+    if (typeof p === 'string' && p.length > 0) {
+      readPaths.push(path.resolve(p));
+    }
+  }
+  return readPaths;
+}
+
+/**
+ * Dedicated multimodal audio runner for `agy` (Antigravity CLI).
+ * Always uses `gemini-4-neon` at `high` effort regardless of global CLI provider flags,
+ * unlocks `read_file` strictly for the staged audio directory(ies) while keeping shell/write/MCP/web
+ * denied, and hard-verifies via `stream-json` tool telemetry that every staged audio file was read.
+ */
+export function runAgyWithAudio({
+  system,
+  user,
+  schema,
+  audioPaths = [],
+  modelId = AUDIO_CRITIC_MODEL,
+  effort = AUDIO_CRITIC_EFFORT,
+  abortSignal,
+  verifyAudioRead = true,
+}) {
+  const resolvedAudioPaths = (audioPaths || []).map(p => path.resolve(p));
+  if (resolvedAudioPaths.length === 0) {
+    return Promise.reject(new Error('runAgyWithAudio requires at least one audioPath'));
+  }
+  for (const ap of resolvedAudioPaths) {
+    if (!fs.existsSync(ap)) {
+      return Promise.reject(new Error(`Audio file not found for agy critic: ${ap}`));
+    }
+  }
+
+  const callDir = fs.mkdtempSync(path.join(getIsolatedRoot(), 'audio-critic-'));
+  const cleanup = () => {
+    try { fs.rmSync(callDir, { recursive: true, force: true }); } catch { /* ignore */ }
+  };
+
+  try {
+    const partitioned = partitionLargePrompt(system, user);
+    fs.mkdirSync(path.join(callDir, '.agents', 'agents'), { recursive: true });
+    fs.writeFileSync(
+      path.join(callDir, '.agents', 'agents', 'call.md'),
+      buildAgentMarkdown(partitioned.system, {
+        hasSchema: Boolean(schema),
+        tools: schema ? ['read_file', 'finish'] : ['read_file'],
+      }),
+    );
+
+    const audioSettings = JSON.stringify({
+      permissions: {
+        deny: ['mcp(*)', 'command(*)', 'write_file(*)', 'read_url(*)', 'execute_url(*)'],
+        allow: ['read_file(*)'],
+      },
+      disableSlashCommands: true,
+    });
+
+    const uniqueDirs = [...new Set(resolvedAudioPaths.map(p => path.dirname(p)))];
+    const args = [
+      '--input-format', 'stream-json',
+      '--output-format', 'stream-json',
+      '--agent', 'call',
+      '--model', modelId,
+      '--settings', audioSettings,
+      '--disable-slash-commands',
+    ];
+    for (const dir of uniqueDirs) {
+      args.push('--add-dir', dir);
+    }
+    const resolvedEffort = resolveAgyEffort(modelId, effort);
+    if (resolvedEffort) args.push('--effort', resolvedEffort);
+    if (schema) {
+      const schemaPath = path.join(callDir, 'schema.json');
+      fs.writeFileSync(schemaPath, JSON.stringify(stripSchemaKey(schema)));
+      args.push('--json-schema', schemaPath);
+    }
+
+    const timeoutMs = getTimeoutMs();
+    const bin = process.env.MEDIOCRE_AGY_BIN || 'agy';
+
+    return new Promise((resolve, reject) => {
+      const child = spawn(bin, args, {
+        cwd: callDir,
+        env: process.env,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        signal: abortSignal,
+      });
+      let out = '', err = '', settled = false;
+      const finish = (fn, val) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        cleanup();
+        fn(val);
+      };
+      const timer = setTimeout(() => {
+        child.kill('SIGTERM');
+        finish(reject, new Error(`agy audio critic timed out after ${Math.round(timeoutMs / 1000)}s`));
+      }, timeoutMs);
+      child.stdout.on('data', d => { out += d; });
+      child.stderr.on('data', d => { err += d; });
+      child.stdin.on('error', () => { /* ignore EPIPE */ });
+      child.on('error', (e) => finish(reject, e));
+      child.on('close', code => {
+        const result = parseAgyStreamOutput(out);
+        if (!result) {
+          return finish(reject, new Error(`agy audio critic exited ${code} with unparsable output: ${(out || err).slice(0, 2000)}`));
+        }
+        if (code !== 0 || result.status !== 'SUCCESS') {
+          return finish(reject, new Error(`agy audio critic failed (exit ${code}, ${result.status ?? 'unknown'}): ${result.error || result.response || err}`));
+        }
+        const readPaths = extractReadFilePathsFromAgyStream(out);
+        const readSet = new Set(readPaths);
+        const unread = resolvedAudioPaths.filter(p => !readSet.has(p));
+        if (verifyAudioRead && unread.length > 0) {
+          return finish(
+            reject,
+            new Error(
+              `Audio modality verification failed: agy did not invoke read_file on ${unread.length}/${resolvedAudioPaths.length} staged audio chunk(s): ${unread.map(p => path.basename(p)).join(', ')}`
+            )
+          );
+        }
+        finish(resolve, {
+          result,
+          structuredOutput: result.structured_output ?? null,
+          responseText: result.response ?? '',
+          readPaths,
+          modelId,
+          effort: resolvedEffort || effort,
+          usage: result.usage || null,
+          durationSeconds: result.duration_seconds ?? null,
+        });
+      });
+      const payload = JSON.stringify({ event: 'user', message: { content: partitioned.user || 'Continue.' } }) + '\n';
+      child.stdin.end(payload);
+    });
+  } catch (e) {
+    cleanup();
+    return Promise.reject(e);
+  }
 }
 
 export function parseAgyStreamOutput(out) {

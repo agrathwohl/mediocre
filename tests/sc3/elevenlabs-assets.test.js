@@ -3,6 +3,8 @@ import os from 'os';
 import path from 'path';
 import {
   sanitizeMusicStyleString,
+  wrapMusicLyricLines,
+  snapMusicSliceBoundaries,
   buildDeterministicAssetPlan,
   generateElevenLabsAssets,
   extractWavOnsets24Bit,
@@ -388,5 +390,166 @@ describe('Unified 3-Endpoint ElevenLabs Studio Asset Engine', () => {
     // ALWAYS \dry — zero SC3 distortion/FX coloration on top of ElevenLabs vocals!
     expect(plan.musicSession.sections[0].dspMode).toBe('dry');
     expect(plan.musicSession.sections[1].dspMode).toBe('dry');
+  });
+
+  test('per-voice ElevenLabs routing supports multi-singer casts AND mixed sung+spoken casts in the same movement without vocalVoices.length > 1 kill-switch', () => {
+    const reg = loadVoiceCastRegistry();
+    // Mixed cast (like Harry Partch x Boredoms): Shaman-Conductor + Survivor sing via /v1/music while Clerk speaks via TTS!
+    const mixedPlan = buildDeterministicAssetPlan({
+      parsedData: {
+        baseBpm: 140,
+        voices: [
+          { vi: 0, id: '1', name: 'Shaman-Conductor', hasLyrics: true },
+          { vi: 1, id: '2', name: 'Survivor', hasLyrics: true },
+          { vi: 2, id: '3', name: 'Clerk', hasLyrics: true },
+        ],
+        vocals: {
+          hasLyrics: true,
+          vocalSections: [
+            { seg: 1, vi: 0, title: 'Act1', activeT0: 5, durSec: 15, bpm: 140, lines: ['Rise up'] },
+            { seg: 1, vi: 1, title: 'Act1', activeT0: 10, durSec: 15, bpm: 140, lines: ['My name'] },
+            { seg: 1, vi: 2, title: 'Act1', activeT0: 20, durSec: 10, bpm: 140, lines: ['Redacted'] },
+          ],
+          vocalPhraseEvents: [
+            { seg: 1, bar: 1, t0: 5, durSec: 3, vi: 0, voiceName: 'Shaman-Conductor', text: 'Rise up' },
+            { seg: 1, bar: 4, t0: 10, durSec: 3, vi: 1, voiceName: 'Survivor', text: 'My name' },
+            { seg: 1, bar: 8, t0: 20, durSec: 3, vi: 2, voiceName: 'Clerk', text: 'Redacted' },
+          ],
+        },
+      },
+      mode: 'auto',
+      registry: reg,
+    });
+    expect(mixedPlan.musicSessions.map((s) => s.vi)).toEqual([0, 1]);
+    expect(mixedPlan.musicSessions[0].sections[0].slug).not.toBe(mixedPlan.musicSessions[1].sections[0].slug);
+    expect(mixedPlan.ttsClips.map((c) => c.vi)).toEqual([2]);
+
+    // Multi-singer duet (Low Voice + High Voice) -> BOTH get dedicated /v1/music sessions, ZERO TTS!
+    const duetPlan = buildDeterministicAssetPlan({
+      parsedData: {
+        baseBpm: 96,
+        voices: [
+          { vi: 0, id: '1', name: 'Low Voice', clef: 'bass', hasLyrics: true },
+          { vi: 1, id: '2', name: 'High Voice', clef: 'treble', hasLyrics: true },
+        ],
+        vocals: {
+          hasLyrics: true,
+          vocalSections: [
+            { seg: 1, vi: 0, title: 'Jump', activeT0: 4, durSec: 20, bpm: 96, lines: ['Fletcher jumps high'] },
+            { seg: 1, vi: 1, title: 'Jump', activeT0: 12, durSec: 16, bpm: 96, lines: ['So high'] },
+          ],
+          vocalPhraseEvents: [],
+        },
+      },
+      companionCtx: { genre: 'Miles Davis_x_King Midas Sound', style: 'spoken dub' },
+      mode: 'auto',
+      registry: reg,
+    });
+    expect(duetPlan.musicSessions.length).toBe(2);
+    expect(duetPlan.musicSessions[0].isLowVoice).toBe(true);
+    expect(duetPlan.musicSessions[1].isLowVoice).toBe(false);
+    expect(duetPlan.ttsClips.length).toBe(0);
+  });
+
+  test('generateSc3PatchSource fixes +6 dB mono-sum sub bug (uses * 0.5 + sub ceiling), bypasses csz drum attenuation, and includes BBCut2 vocal mode', () => {
+    const src = generateSc3PatchSource({
+      stem: 'mix_regression_guard',
+      parsedData: {
+        title: 'Mix Regression Guard',
+        baseBpm: 140,
+        durationSec: 60,
+        numVoices: 3,
+        numChannels: 7,
+        voices: [
+          { vi: 0, id: 'vox', name: 'Vocal', program: 53, isDrum: false },
+          { vi: 1, id: 'sub808', name: '808 Sub', program: 38, isDrum: false },
+          { vi: 2, id: 'kit', name: 'Drums', program: 0, isDrum: true },
+        ],
+      },
+      mixPlan: {
+        manifestPath: '/tmp/manifest.scd',
+        globalProfile: { fxStyle: 'dub_space', masterAmp: 0.72, mbSubDepth: 0.5, kickDuck: 0.4, subDuck: 0.5, glueAmt: 0.12, fxAmt: 0.4, fxDecay: 0.75 },
+        voices: [
+          { vi: 0, id: 'vox', name: 'Vocal', archetype: 'acousticSus', bank: 'solo_vocal', trim: 1.25, pan: 0, fxSend: 0.25, hpf: 100 },
+          { vi: 1, id: 'sub808', name: '808 Sub', archetype: 'subBass', bank: null, trim: 0.78, pan: 0, fxSend: 0.04, hpf: 26, isSub: true },
+          { vi: 2, id: 'kit', name: 'Drums', archetype: 'drums', drumStyle: 'soundSystem', bank: 'kick_elec', trim: 1.2, pan: 0, fxSend: 0.1, hpf: 28 },
+        ],
+        timeCues: [],
+        neededBanks: ['solo_vocal', 'kick_elec'],
+      },
+      companionCtx: { genre: 'Test', classicalGenre: 'Test', modernGenre: 'Test', section6Text: '' },
+      dataFiles: { evPath: '/tmp/e.tsv', ccPath: '/tmp/c.tsv', pbPath: '/tmp/p.tsv', metaPath: '/tmp/m.json' },
+      elevenLabsAssets: null,
+    });
+    expect(src).not.toContain('Mix.ar(s1) * 0.7071');
+    expect(src).not.toContain('Mix.ar(lowB) * 0.7071');
+    expect(src).toContain('var subMon = Mix.ar(s1) * 0.5 * 0.38;');
+    expect(src).toContain('var lowM   = [Mix.ar(lowB) * 0.5, Mix.ar(lowB) * 0.5];');
+    expect(src).toContain('var lowOut = Limiter.ar(SelectX.ar(kDuck, [low1, lowDk]), 0.30, 0.008);');
+    expect(src).toContain('~patch[\\voiceIsDrum]');
+    expect(src).toContain('if(isDrum) { effVel.clip(0.10, 1.0) }');
+    expect(src).toContain('\\bbcut, { 7 }');
+  });
+
+  test('verifySc3RenderWavs flags subOverwhelming mixes (sub - mid > +8 dB) as failed', () => {
+    const subWav = path.join(tmpDir, 'sub_blown.wav');
+    const sr = 48000;
+    const dur = 1.0;
+    const n = sr * dur;
+    const data = Buffer.alloc(n * 2 * 3);
+    for (let i = 0; i < n; i++) {
+      // Huge 55 Hz sub sine (-3 dB) + tiny 1400 Hz mid (-28 dB) => ~+25 dB tilt!
+      const v = Math.sin((2 * Math.PI * 55 * i) / sr) * 0.7 + Math.sin((2 * Math.PI * 1400 * i) / sr) * 0.04;
+      const iv = Math.max(-8388607, Math.min(8388607, Math.round(v * 8388607)));
+      for (let ch = 0; ch < 2; ch++) {
+        const o = (i * 2 + ch) * 3;
+        data[o] = iv & 0xff;
+        data[o + 1] = (iv >> 8) & 0xff;
+        data[o + 2] = (iv >> 16) & 0xff;
+      }
+    }
+    const hdr = Buffer.alloc(44);
+    hdr.write('RIFF', 0); hdr.writeUInt32LE(36 + data.length, 4); hdr.write('WAVE', 8);
+    hdr.write('fmt ', 12); hdr.writeUInt32LE(16, 16); hdr.writeUInt16LE(1, 20); hdr.writeUInt16LE(2, 22);
+    hdr.writeUInt32LE(sr, 24); hdr.writeUInt32LE(sr * 6, 28); hdr.writeUInt16LE(6, 32); hdr.writeUInt16LE(24, 34);
+    hdr.write('data', 36); hdr.writeUInt32LE(data.length, 40);
+    fs.writeFileSync(subWav, Buffer.concat([hdr, data]));
+
+    const rep = verifySc3RenderWavs(subWav);
+    expect(rep.stereo.subOverwhelming).toBe(true);
+    expect(rep.stereo.subMidTiltDb).toBeGreaterThan(15);
+    expect(rep.passed).toBe(false);
+  });
+
+  test('wrapMusicLyricLines splits >200-char lines cleanly at punctuation/word boundaries to prevent ElevenLabs /v1/music HTTP 422', () => {
+    const longLine =
+      'December twentyfour. Office of the Seal. Dear Counsel, dear Counsel, we thank you for your letter. Your two thirds have been received and filed., You ask us for the charging memos, clean, with no black bars. We decline to produce the memos. We decline The reasons for this choice are found in the The pages number three point five million. Count the bars, count the';
+    expect(longLine.length).toBeGreaterThan(200);
+    const wrapped = wrapMusicLyricLines([longLine, 'Short line.'], 175);
+    expect(wrapped.length).toBeGreaterThanOrEqual(3);
+    for (const ln of wrapped) {
+      expect(ln.length).toBeLessThanOrEqual(175);
+      expect(ln.length).toBeGreaterThan(0);
+    }
+    expect(wrapped.join(' ')).toContain('three point five million');
+    expect(wrapped[wrapped.length - 1]).toBe('Short line.');
+  });
+
+  test('snapMusicSliceBoundaries shifts interior /v1/music cuts off mid-word syllables into the nearest silence valley', async () => {
+    // 4 seconds at 4 kHz mono s16le: loud vocal 0..2.25s, silent gap 2.25..2.55s, loud vocal 2.55..4.0s
+    const sr = 4000;
+    const pcm = Buffer.alloc(sr * 4 * 2);
+    for (let i = 0; i < sr * 4; i++) {
+      const t = i / sr;
+      const inGap = t >= 2.25 && t <= 2.55;
+      const val = inGap ? 0 : Math.round(Math.sin(2 * Math.PI * 300 * t) * 18000);
+      pcm.writeInt16LE(val, i * 2);
+    }
+    const mockExec = async () => ({ stdout: pcm });
+    // Nominal cut at 2.0s sits RIGHT in the middle of the word ending at 2.25s!
+    const snapped = await snapMusicSliceBoundaries('/tmp/fake.mp3', [2.0], 4.0, mockExec);
+    expect(snapped.length).toBe(1);
+    expect(snapped[0]).toBeGreaterThanOrEqual(2.24);
+    expect(snapped[0]).toBeLessThanOrEqual(2.56);
   });
 });

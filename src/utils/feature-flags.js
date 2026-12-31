@@ -23,6 +23,7 @@ export const features = {
     timidityConfig: process.env.AGENT_TIMIDITY_CONFIG === 'true',
     sequential: process.env.AGENT_SEQUENTIAL === 'true',
     sc3: process.env.AGENT_SC3 === 'true',
+    audioCritic: process.env.AGENT_AUDIO_CRITIC === 'true',
   },
 
   // SuperCollider (.scd + .sh) output workflow
@@ -148,6 +149,22 @@ export function isSc3WorkflowEnabled(cliFlag) {
     process.env.AGENT_SC3 === 'true' ||
     features.sc3Output.enabled ||
     features.agentMode.sc3
+  );
+}
+
+/**
+ * Check if the native-audio critic agent (`agy` gemini-4-neon high effort) should run
+ * on top of symbolic QA / post-SC3 render.
+ * Respects explicit CLI `--audio-critic` / `--no-audio-critic`, falling back to `AGENT_AUDIO_CRITIC=true`.
+ * @param {boolean|undefined} [cliFlag]
+ * @returns {boolean}
+ */
+export function isAudioCriticEnabled(cliFlag) {
+  if (cliFlag === false) return false;
+  if (cliFlag === true) return true;
+  return (
+    process.env.AGENT_AUDIO_CRITIC === 'true' ||
+    features.agentMode.audioCritic
   );
 }
 
