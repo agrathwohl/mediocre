@@ -44,11 +44,11 @@ define('ms-score-map', class extends El {
     }
     const x = this.x(s.at); if (x >= -1 && x <= w + 1) { g.fillStyle = '#00e0f0'; g.fillRect(x - .75, this.head - 8, 1.5, h); g.beginPath(); g.moveTo(x - 6, this.head - 14); g.lineTo(x + 6, this.head - 14); g.lineTo(x, this.head - 6); g.fill(); }
   }
-  // The notes that sound now light up
+  // The notes that sound now light up. A drum lights for its hit only, and a very long note only near the line
   glow(g, w) {
     const s = this.studio, now = s.at, l = s.notes(), n = l.length; g.save(); g.shadowBlur = 14;
-    l.forEach((own, i) => { if (!s.level(i)) return; const keys = this.keys?.[i]; if (!keys) return; const y = this.head + i * this.h, pad = this.h * .14, thick = Math.max(2.4, this.h / 17), room = this.h - pad * 2 - thick; g.shadowColor = hue(i, n); g.fillStyle = '#fff';
-      for (const [t, d, k] of own) { if (t > now) break; if (t + Math.max(d, .16) < now) continue; const x = this.x(t); if (x > w) continue; g.fillRect(x - 1, y + pad + (1 - (k - keys[0]) / (keys[1] - keys[0])) * room - 1, Math.max(3, this.x(t + d) - x), thick + 2); } }); g.restore();
+    l.forEach((own, i) => { if (!s.level(i)) return; const keys = this.keys?.[i]; if (!keys) return; const drums = s.run.voices[i].drum, y = this.head + i * this.h, pad = this.h * .14, thick = Math.max(2.4, this.h / 17), room = this.h - pad * 2 - thick; g.shadowColor = hue(i, n); g.fillStyle = '#fff';
+      for (const [t0, d0, k] of own) { if (t0 > now) break; let t = t0, d = drums ? Math.min(d0, .25) : d0; if (t + Math.max(d, .16) < now) continue; if (d > 6) { const e = Math.min(t + d, now + 1.5); t = Math.max(t, now - 1.5); d = e - t; } const x = this.x(t); if (x > w) continue; g.fillRect(x - 1, y + pad + (1 - (k - keys[0]) / (keys[1] - keys[0])) * room - 1, Math.max(3, this.x(t + d) - x), thick + 2); } }); g.restore();
   }
   names() {
     const s = this.studio, n = s.run.voices.length, a = document.activeElement, key = this.$('.names').contains(a) && a.dataset.key; show(this.$('.names'), html`<div class="top" style="height:${this.head}px">${this.stage ? '' : html`<b title="${s.run.title}">${s.run.title}</b><span class="small soft">${n} voices, ${s.nBars} bars</span>`}</div>${s.run.voices.map((v, i) => html`<div class="name ${s.marked.includes(i) && s.sel.voices ? 'on' : ''} ${s.level(i) ? '' : 'quiet'}" style="height:${this.h}px;--c:${hue(i, n)}">

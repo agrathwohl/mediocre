@@ -13,7 +13,7 @@ define('ms-live-line', class extends El {
   // live: lib/live.js. state: the server's. big: show the whole text of what is not notes
   feed(live, state, { gate = false, big = false, voices = null, old = null, halt = null } = {}) {
     if (!this.c) { this.waiting = [live, state, { gate, big, voices, old, halt }]; return; } const stop = this.$('button'); stop.hidden = halt == null; stop.setAttribute('aria-pressed', String(!!halt)); this.set('button', halt ? 'Stops at the next step' : 'Stop at the next step'); this.live = live; this.big = big; const call = live.now, on = !gate && (!!call || !!old || state?.isLive); this.hidden = !on; if (!on) return; this.call = call; this.old = old;
-    const t = call?.task, notes = t && ['part', 'rewrite'].includes(t.kind); let what = call ? `${call.job ? 'Fork: ' : ''}${taskText(t)}` : old?.text || 'Working', says = '', far = null;
+    const t = call?.task, notes = t && ['part', 'rewrite'].includes(t.kind); let what = call ? `${/^job-fork/.test(call.job) ? 'Fork: ' : ''}${taskText(t)}` : old?.text || 'Working', says = '', far = null;
     if (call) {
       if (notes && call.write) { const parts = voices?.(t); const n = writtenNow(call, { bars: parts?.bars || 1 }, parts?.voices || []); says = n.voice ? `${n.voice}: bar ${Math.min(n.bar || 1, n.bars)} of ${n.bars}` : 'The first notes'; far = n.part; }
       else says = tail(call.write ? readWords(call.write) : call.think) || (call.write ? 'Writing the answer' : 'Thinking');

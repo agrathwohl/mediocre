@@ -123,13 +123,13 @@ export class Studio extends EventTarget {
       const at = slots.map((x) => x[0]), now = slots.length ? make(slots.map((x) => x[1]), at) : [], used = new Set(); now.forEach((k, i) => { if (k == null) return; while (used.has(`${at[i]}:${k}`)) k += 12; used.add(`${at[i]}:${k}`); now[i] = k; });   // two notes of one chord never become the same note
       for (const [n, l] of own) plan.set(`${v}:${n}`, l.map((i) => now[i]));
     }
-    return this.change(word, (t, v, n) => rewrite(t, (k, i) => plan.get(`${v}:${n}`)[i], this.opts(v, n)), { ...where, voices });
+    const d = this.change(word, (t, v, n) => rewrite(t, (k, i) => plan.get(`${v}:${n}`)[i], this.opts(v, n)), { ...where, voices }); if (d) this.lastIdea = name; return d;
   }
   // Marks a place that has notes when nothing is marked, and tries one idea there. Never the same idea twice in a row
   surprise() {
     this.dropDraft(); if (this.sel.none) { const long = Math.min(8, this.nBars), full = [];
       this.run.voices.forEach((x, v) => { if (!x.drum) for (let a = 1; a + long - 1 <= this.nBars; a += 4) { const n = this.versions.now[v].filter((e) => e[0] >= this.start(a) - .01 && e[0] < this.end(a + long - 1)).length; if (n > 11) full.push([a, v]); } }); if (!full.length) return null; const [a, v] = full[Math.floor(Math.random() * full.length)]; this.select(a, a + long - 1, [v]); }
-    const l = IDEAS.filter((x) => x[0] !== this.lastIdea).sort(() => Math.random() - .5); for (const [k] of l) if (this.idea(k)) { this.lastIdea = k; return this.draft; } return null;
+    const l = IDEAS.filter((x) => x[0] !== this.lastIdea).sort(() => Math.random() - .5); for (const [k] of l) if (this.idea(k)) return this.draft; return null;
   }
   get where() { return this.sel.none ? { from: 1, to: 0, voices: [] } : { from: this.sel.from, to: this.sel.to, voices: this.marked }; }
   dropDraft() { if (!this.draft) return; this.draft = null; delete this.versions.draft; this.version = 'now'; this.say('draft'); }

@@ -58,7 +58,7 @@ define('ms-recorder', class extends El {
   }
   plugins() { this.studio.take(this.shelf.map((f) => f.path)); }
   // The recording drawn at its place in the whole piece
-  wave(t) { const W = 400, d = this.studio.run.duration, per = t.seconds / t.shape.length, x = (i) => ((t.start || 0) - (t.lead || 0) + i * per) / d * W, w = Math.max(.6, per / d * W * .72); return html`<svg class="wave" viewBox="0 0 ${W} 36" preserveAspectRatio="none" aria-hidden="true">${t.shape.map((v, i) => { const h = Math.max(.6, v * 34); return x(i) < 0 || x(i) > W ? '' : html`<rect x="${x(i).toFixed(1)}" y="${(18 - h / 2).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}"/>`; })}</svg>`; }
+  wave(t) { const W = 400, d = Math.max(.1, t.seconds - (t.lead || 0)), per = t.seconds / t.shape.length, x = (i) => (i * per - (t.lead || 0)) / d * W, w = Math.max(.6, per / d * W * .72); return html`<svg class="wave" viewBox="0 0 ${W} 36" preserveAspectRatio="none" aria-hidden="true">${t.shape.map((v, i) => { const h = Math.max(.6, v * 34); return x(i) < 0 || x(i) > W ? '' : html`<rect x="${x(i).toFixed(1)}" y="${(18 - h / 2).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}"/>`; })}</svg>`; }
   notes(t) {
     const v = this.studio.run.voices, quiet = (t.silent || []).map((i) => v[i]?.label).filter(Boolean), say = [];
     if (t.why) say.push(html`${t.why}.`); if (quiet.length) say.push(html`<b>No sound from ${quiet.join(', ')}.</b> ${quiet.length === 1 ? 'It has' : 'They have'} notes here${t.noSamples ? ', but the samples were not found on this computer' : t.missing?.length ? `, but these samples are missing: ${t.missing.join(', ')}` : ''}.`);
