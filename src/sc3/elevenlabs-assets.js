@@ -108,6 +108,7 @@ export function sanitizeMusicStyleString(text, extraNames = []) {
     'Ornette Coleman', 'Count Basie', 'Duke Ellington', 'Stockhausen',
     'Varèse', 'Varese', 'Quad City DJs', 'Steve Reich', 'Sunn O)))',
     'Zach Hill', 'Charles Mingus', 'Eric Dolphy', 'Beethoven', 'Sibelius',
+    'Miles Davis', 'King Midas Sound', 'Roger Robinson', 'Kevin Martin', 'Kiki Hitomi',
   ].filter((x) => x && x.trim().length >= 3);
 
   for (const name of banned) {
@@ -286,13 +287,17 @@ export function buildDeterministicAssetPlan({
     // Character-name priority first so distinct vocal roles in a multi-character cast NEVER collapse onto the same actor!
     if (/\b(survivor|witness|victim|courier|breathy|female|soprano|woman)\b/.test(vLow)) return 'courier';
     if (/\b(clerk|official|judge|bureaucrat|attorney|lawyer|doj|prosecutor)\b/.test(vLow)) return 'radio';
-    if (/\b(jamaican|patois|dancehall|selecta|dub)\b/.test(vLow)) return 'jamaican_mc';
+    if (/\b(jamaican|patois|dancehall|selecta|selector|toaster|riddim|dub)\b/.test(vLow)) return /\b(female|woman|ghost|whisper|kiki)\b/.test(vLow) ? 'dub_female' : /\b(deep|bass|low|booming)\b/.test(vLow) ? 'deep_mc' : 'jamaican_mc';
     if (/\b(shaman|conductor|mc|shouter|screamer|punk|riot)\b/.test(vLow)) return 'grime_mc';
     if (/\b(kiosk|checkout|pa|announcer)\b/.test(vLow)) return 'kiosk';
     if (/\b(narrator|prophet|chorus|baritone)\b/.test(vLow)) return 'narrator';
     if (/\b(hobo|outlaw|drifter)\b/.test(vLow)) return 'outlaw';
     if (/kiosk|checkout|receipt|pa\b|security/.test(combo)) return 'kiosk';
-    if (/patois|jamaican|dub|dancehall|selecta|bwoy/.test(combo)) return 'jamaican_mc';
+    if (/patois|jamaican|dub|dancehall|selecta|selector|bwoy|king\s*midas|south\s*london|brixton|riddim|sound\s*system|the\s*bug/.test(combo)) {
+      if (/\b(female|woman|ghost|whisper|soprano)\b/.test(vLow)) return 'dub_female';
+      if (/\b(deep|bass|low|baritone)\b/.test(vLow)) return 'deep_mc';
+      return 'jamaican_mc';
+    }
     if (/grime|london|punk|noise|boredoms|riot|uprising/.test(combo)) return 'grime_mc';
     if (/hobo|barstow|freight|outlaw|train/.test(combo)) return 'outlaw';
     if (/radio|fm\b|signal|carrier/.test(combo)) return 'radio';

@@ -138,6 +138,70 @@ export function stripAndExtractTimingDirectives(abcText) {
 }
 
 /**
+ * Fix `abc2midi` key-signature `%%MIDI drummap` misses: when an ABC tune uses a non-C key
+ * signature (e.g. `K:Gm`, `K:Dm`, `K:Bb`, `K:Dmix`, `K:Flyd`), `abc2midi` applies key-signature
+ * accidentals to percussion voices BEFORE looking up `%%MIDI drummap`, silently shifting kicks,
+ * snares, and hats onto wrong GM percussion pitches. Injecting `K:C` inside percussion/channel-10
+ * voices in the temporary compile-only ABC copy preserves exact `%%MIDI drummap` hits without
+ * modifying the original `.abc` score.
+ *
+ * @param {string} abcText
+ * @returns {{ text: string, modified: boolean }}
+ */
+export function normalizePercVoiceKeySigForAbc2Midi(abcText) {
+  const src = String(abcText || '');
+  if (!/^\s*%%MIDI\s+drummap\b/im.test(src)) {
+    return { text: src, modified: false };
+  }
+  const lines = src.replace(/\r\n/g, '\n').split('\n');
+  // Detect which voices are percussion / channel 10
+  const percVoices = new Set();
+  let scanVid = null;
+  let hasNonNeutralKey = false;
+  for (const raw of lines) {
+    const s = raw.trim();
+    const km = s.match(/^K:\s*([^\s%]+)/i);
+    if (km && !/^(C|Cmaj|Am|Amin|none)$/i.test(km[1])) {
+      hasNonNeutralKey = true;
+    }
+    const bvm = s.match(/^\[V:([^\s\]]+)(.*)\]/);
+    const vm = !bvm ? s.match(/^V:([^\s]+)(.*)/i) : null;
+    if (bvm || vm) {
+      scanVid = (bvm || vm)[1];
+      const rest = (bvm || vm)[2] || '';
+      if (/clef\s*=\s*perc/i.test(rest)) percVoices.add(scanVid);
+    } else if (scanVid && /^\s*%%MIDI\s+channel\s+10\b/i.test(s)) {
+      percVoices.add(scanVid);
+    }
+  }
+  if (!hasNonNeutralKey || percVoices.size === 0) {
+    return { text: src, modified: false };
+  }
+
+  const out = [];
+  let passedHeaderKey = false;
+  let modified = false;
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    const s = raw.trim();
+    if (/^K:/i.test(s)) passedHeaderKey = true;
+    out.push(raw);
+    if (!passedHeaderKey) continue;
+    const bvm = s.match(/^\[V:([^\s\]]+)[^\]]*\]\s*$/);
+    const vm = !bvm ? s.match(/^V:([^\s]+)/i) : null;
+    const vid = bvm ? bvm[1] : vm ? vm[1] : null;
+    if (vid && percVoices.has(vid)) {
+      const nextTrim = (lines[i + 1] || '').trim();
+      if (!/^K:\s*C\b/i.test(nextTrim)) {
+        out.push('K:C');
+        modified = true;
+      }
+    }
+  }
+  return { text: out.join('\n'), modified };
+}
+
+/**
  * Apply scored `%%PNEUMA` / `%%ENSEMBLE` micro-timing onto compiled SC3 events with ZERO cumulative drift:
  *   - `%%ENSEMBLE voice N` / `%%ENSEMBLE offset N`: constant per-voice pocket offset `(N / 480) * (60 / bpm)` seconds
  *   - `%%PNEUMA humanize N` / `%%ENSEMBLE jitter N`: seeded zero-mean chord-bucketed micro-jitter
@@ -904,8 +968,7 @@ export function parseCompiledMidiToSc3Data(data, abcMeta = null, sourceName = 'c
 
   // Consolidate extra synthetic `%%MIDI drumon` channel-9 tracks when abc2midi emits more
   // channel-9 drum tracks than declared percussion/drum voices in the ABC header. Without this,
-  // duplicate `%%MIDI drumon` blocks create extra tracks that steal melodic voice identities
-  // (e.g. turning Cello/Strings/Vocals into drum/noise channels!).
+  // duplicate `%%MIDI drumon` blocks create extra tracks that steal melodic voice identities.
   const getPrimaryCh = (mt) => {
     let bestCh = 0;
     let bestCnt = -1;
@@ -919,9 +982,6 @@ export function parseCompiledMidiToSc3Data(data, abcMeta = null, sourceName = 'c
   };
   if (abcMeta?.voices?.length) {
     const ch9Tracks = musicTracks.filter((mt) => getPrimaryCh(mt) === 9);
-    // abc2midi emits multiple synthetic channel-9 tracks whenever `%%MIDI drumon` toggles across voices.
-    // Whenever extra ch-9 tracks push track count above declared ABC voices, consolidate all unnamed
-    // ch-9 tracks into a single clean drum track so they never steal melodic voice identities!
     if (ch9Tracks.length > 1 && musicTracks.length > abcMeta.voices.length) {
       const primaryDrum = {
         ...ch9Tracks[0],
@@ -948,13 +1008,11 @@ export function parseCompiledMidiToSc3Data(data, abcMeta = null, sourceName = 'c
   const globalNoteIntervals = [];
 
   // Pre-split ABC declared voices when `!hasExactTrackAlignment` so a channel-9 drum track NEVER
-  // steals a melodic voice identity (like Cello, Strings, or Vocals), while non-drum tracks with
-  // pitched MIDI programs (e.g. V:15 Industrial Percussion on ch 4) still keep their ABC names!
+  // steals a melodic voice identity (like Cello, Strings, or Vocals).
   const abcAllVoices = abcMeta?.voices || [];
   const ch9TrackCount = musicTracks.filter((mt) => getPrimaryCh(mt) === 9).length;
   const nonDrumTrackCount = musicTracks.length - ch9TrackCount;
   const abcDrumPool = abcAllVoices.filter((v) => v.isPerc);
-  // Only reserve `ch9TrackCount` perc voices for ch-9 tracks if non-drum tracks don't need them
   const reservedDrumSet = new Set(
     nonDrumTrackCount <= abcAllVoices.length - abcDrumPool.length
       ? abcDrumPool
@@ -1355,13 +1413,15 @@ export async function buildSc3DataFromAbcViaFork(abcFilePath, options = {}) {
   const abcMeta = scanAbcHeaderMetadata(abcText);
   const useZeroDrift = options.zeroDriftTiming !== false;
   const extracted = useZeroDrift ? stripAndExtractTimingDirectives(abcText) : null;
+  const baseForCompile = extracted?.hasTimingDirectives ? extracted.sanitizedAbc : abcText;
+  const percKeyNorm = normalizePercVoiceKeySigForAbc2Midi(baseForCompile);
 
   let compileTarget = abcFilePath;
   let tmpAbcPath = null;
   let compileOpts = options;
-  if (extracted?.hasTimingDirectives) {
+  if (extracted?.hasTimingDirectives || percKeyNorm.modified) {
     tmpAbcPath = path.join(os.tmpdir(), `mediocre_sc3_nodrift_${process.pid}_${Date.now()}.abc`);
-    await fs.promises.writeFile(tmpAbcPath, extracted.sanitizedAbc, 'utf-8');
+    await fs.promises.writeFile(tmpAbcPath, percKeyNorm.text, 'utf-8');
     compileTarget = tmpAbcPath;
     compileOpts = {
       ...options,

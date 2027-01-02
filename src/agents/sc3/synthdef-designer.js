@@ -117,14 +117,29 @@ export async function designCustomSynthDef({
   genreContext = '',
   defName = null,
   usesSampleBank = null,
+  isDrum = false,
   macroADesc = '',
   macroBDesc = '',
 }) {
   const anthropic = getAnthropic();
   const model = anthropic(getModel('claude-opus-5-6'), { cacheControl: { type: 'ephemeral' } });
 
-  const sampleContract = usesSampleBank
-    ? `HYBRID SAMPLE + DSP CONTRACT (this voice loads a real 48 kHz studio WAV from bank "${usesSampleBank}" into \`buf\`):
+  const sampleContract = isDrum
+    ? usesSampleBank
+      ? `BESPOKE HYBRID DRUM KIT CONTRACT (this drum voice receives MIDI drum note numbers 35..81 AND loads studio WAV bank "${usesSampleBank}" into \`buf\`):
+   arg out = 0, kickScOut = 0, pbBus = 0, modBus = 0, cutBus = 0, resBus = 0, macroA = 0, macroB = 0,
+       buf = 0, root = 60, gain = 1.0, startOffsetSec = 0.0,
+       midinote = 36, sustain = 0.25, amp = 0.8, isAcc = 0.0, isStac = 0.0;
+   - Use UGen-safe boolean masks on \`midinote\` (NEVER SC3 \`if\` on UGens!) to sculpt/synthesize distinct kit pieces for kick (35..36), snare (38, 40), clap (39), rim (37), hats (42, 44, 46), toms (41..50), cymbals (49..59), and a crisp percussive fallback for any other note.
+   - Read the studio sample via PlayBuf.ar(2, buf, BufRateScale.kr(buf) * rate, startPos: sFr, loop: 0) * gain and layer/process it with your piece-specific kit DSP!
+   - Also write kick/low-drum energy to sidechain bus: Out.ar(kickScOut, Sanitize.ar(HPF.ar(Mix.ar(kickPart) * 0.5, 34) * env * amp * isKick));`
+      : `BESPOKE SYNTHESIZED DRUM KIT CONTRACT (this drum voice receives MIDI drum note numbers 35..81):
+   arg out = 0, kickScOut = 0, pbBus = 0, modBus = 0, cutBus = 0, resBus = 0, macroA = 0, macroB = 0,
+       midinote = 36, sustain = 0.25, amp = 0.8, isAcc = 0.0, isStac = 0.0;
+   - Use UGen-safe boolean masks on \`midinote\` (NEVER SC3 \`if\` on UGens! e.g. \`var isKick = (midinote >= 34.5) * (midinote <= 36.5);\`) to build a complete, distinctive, piece-specific drum kit across kick (35..36), snare (38, 40), clap (39), rim (37), closed/pedal/open hats (42, 44, 46), toms (41, 43, 45, 47, 48, 50), cymbals (49..59), and a musical percussive fallback for any other note.
+   - Also send kick energy to the sidechain bus: Out.ar(kickScOut, Sanitize.ar(HPF.ar(Mix.ar(kickPart) * 0.5, 34) * env * amp * isKick));`
+    : usesSampleBank
+      ? `HYBRID SAMPLE + DSP CONTRACT (this voice loads a real 48 kHz studio WAV from bank "${usesSampleBank}" into \`buf\`):
    arg out = 0, pbBus = 0, modBus = 0, cutBus = 0, resBus = 0, macroA = 0, macroB = 0,
        buf = 0, root = 60, gain = 1.0, startOffsetSec = 0.0,
        midinote = 60, sustain = 0.5, amp = 0.5, isAcc = 0.0, isStac = 0.0;
@@ -132,7 +147,7 @@ export async function designCustomSynthDef({
      (or Phasor + BufRd loop for long sustains), where rate = (midinote + pb - root).midiratio.clip(0.25, 3.0)
      and sFr = (startOffsetSec.clip(0.0, 0.25) * BufSampleRate.kr(buf)).min(BufFrames.kr(buf) * 0.25).
    - Process/morph that live studio sample through your bespoke DSP graph controlled by mod/cut/res/macroA/macroB!`
-    : `PURE SYNTHESIS CONTRACT:
+      : `PURE SYNTHESIS CONTRACT:
    arg out = 0, pbBus = 0, modBus = 0, cutBus = 0, resBus = 0, macroA = 0, macroB = 0,
        midinote = 60, sustain = 0.5, amp = 0.5, isAcc = 0.0, isStac = 0.0;`;
 
@@ -149,10 +164,7 @@ ${sampleContract}
    - Read score-directive macro buses via: var mA = In.kr(macroA).lag(0.04).clip(0.0, 1.0); var mB = In.kr(macroB).lag(0.04).clip(0.0, 1.0);
 3. MUST free itself cleanly with doneAction: 2 (using sustain-aware EnvGen) so zero nodes leak.
 4. MUST output stereo [2 channels] wrapped in Out.ar(out, Sanitize.ar(LeakDC.ar(sig * env * amp))).
-5. Make the timbre genuinely distinctive, musical, and GAIN-MATCHED to real 48 kHz studio acoustic samples (RMS around -18 to -14 dBFS at amp=0.6; NEVER emit a boring bare sine wave unless explicitly asked):
-   - SUB-BASS / 808 / LOW-END SYNTHS (<120 Hz fundamentals): pure sines have ~12 dB higher RMS than acoustic instruments! Keep final output gain <= 0.48 (after any tanh/saturation) and HPF at 26-28 Hz so sub-bass NEVER slams the master limiter or drowns vocals/drums/mids.
-   - SHARP RESONANT BELLS / BOWLS / GONGS / KLANK / CHIMES: keep resonant gain <= 0.42 (wrapped in soft .tanh) so a single metallic/glass partial NEVER sticks out 10 dB above vocals and ensemble.
-   - NEVER use Mix.ar(stereo) * 0.7071 on correlated mono signals (always * 0.5 for unity mono sum).`;
+5. Make the timbre genuinely distinctive, musical, audible (healthy level ~ -14 to -6 dBFS at amp=0.6 with natural dynamics and intact transients — external mastering is handled by Crestiable), and faithful to the composer's sonic brief — NEVER emit a boring bare sine wave unless explicitly asked for a pure sine.`;
 
   const makeUserPrompt = (repairErr = null) => `${defName ? `Required SynthDef Name: ${defName}\n` : ''}Voice: "${voiceName}"
 ${voiceRole ? `Voice Role in Score: ${voiceRole}\n` : ''}${genreContext ? `Genre Context: ${genreContext}\n` : ''}${usesSampleBank ? `Source Studio Sample Bank: ${usesSampleBank}\n` : ''}${macroADesc ? `macroA (0..1) controls: ${macroADesc}\n` : ''}${macroBDesc ? `macroB (0..1) controls: ${macroBDesc}\n` : ''}Sound Design Request:
@@ -232,14 +244,15 @@ NON-NEGOTIABLE GUARDRAILS:
    var amt = In.kr(amtBus).lag(0.04).clip(0.0, 1.0);
    var pA  = In.kr(paramABus).lag(0.04).clip(0.0, 1.0);
    var pB  = In.kr(paramBBus).lag(0.04).clip(0.0, 1.0);
-3. TRANSPARENT BYPASS & AUDIBLE IMPACT:
+3. TRANSPARENT BYPASS, AUDIBLE IMPACT & ZERO MASTERING LIMITERS:
    - When amt == 0.0, output MUST equal \`dry\` cleanly via SelectX.ar(amt, [dry, wet]) (or dry * (1 - amt) + wet * amt).
    - When amt == 1.0, the effect MUST produce a clearly audible, musically unmistakable transformation (>= 2 dB spectral/dynamic difference!) faithful to the score's directives.
-   - Keep feedback loops strictly stabilized (feedback <= 0.88, wrapped in .tanh / Limiter.ar and LeakDC.ar) so they NEVER explode or NaN.
+   - NEVER author mastering limiters, brickwall peak guards, or master-bus glue compressors — external mastering is handled by Crestiable after capture.
+   - Keep feedback loops strictly stabilized (feedback <= 0.88, wrapped in .tanh and LeakDC.ar) so they NEVER explode or NaN.
 4. DO NOT use doneAction: 2 — this is a persistent insert FX Synth that lives on the voice/master bus for the entire movement.
 5. MUST end with:
    var outSig = SelectX.ar(amt, [dry, wet]);
-   ReplaceOut.ar(bus, Sanitize.ar(LeakDC.ar(Limiter.ar(outSig, 0.98, 0.005))));
+   ReplaceOut.ar(bus, Sanitize.ar(LeakDC.ar(outSig)));
    }).add;`;
 
   const makeUserPrompt = (repairErr = null) => `Required SynthDef Name: ${defName}

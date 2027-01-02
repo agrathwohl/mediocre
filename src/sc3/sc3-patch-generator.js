@@ -234,22 +234,26 @@ export function generateSc3PatchSource({ stem, parsedData, mixPlan, companionCtx
   const reqOuts = 2 + nV + 2;
   const fxOutCh = 2 + nV;
   const gp = mixPlan.globalProfile;
+  const isAgentMix = mixPlan.source === 'agent';
 
-  // Auto-spread duplicate centered percussion voices (e.g. Taiko 1/2/3) across stereo so drum circles separate cleanly!
-  const taikoIndices = mixPlan.voices
-    .filter((v) => !v.isSub && v.archetype !== 'drums' && /taiko|tom|woodblock|conga|bongo/i.test(`${v.id} ${v.name} ${v.bank || ''}`) && Math.abs(v.pan ?? 0) < 0.05)
-    .map((v) => v.vi);
+  // Deterministic fallback only: auto-spread duplicate centered percussion voices (never override the SC3 agent's pans!)
   const autoPanByVi = new Map();
-  if (taikoIndices.length >= 2) {
-    taikoIndices.forEach((vi, i) => {
-      const spread = -0.34 + (0.68 * i) / (taikoIndices.length - 1);
-      autoPanByVi.set(vi, Number(spread.toFixed(3)));
-    });
+  if (!isAgentMix) {
+    const taikoIndices = mixPlan.voices
+      .filter((v) => !v.isSub && v.archetype !== 'drums' && /taiko|tom|woodblock|conga|bongo/i.test(`${v.id} ${v.name} ${v.bank || ''}`) && Math.abs(v.pan ?? 0) < 0.05)
+      .map((v) => v.vi);
+    if (taikoIndices.length >= 2) {
+      taikoIndices.forEach((vi, i) => {
+        const spread = -0.34 + (0.68 * i) / (taikoIndices.length - 1);
+        autoPanByVi.set(vi, Number(spread.toFixed(3)));
+      });
+    }
   }
 
   const voiceIdsSc = mixPlan.voices.map((v) => `\\${v.id}`).join(', ');
   const voiceTrimsSc = mixPlan.voices
     .map((v) => {
+      if (isAgentMix) return scNum(v.trim ?? 1.0, 3);
       const isShortWood = /woodblock|claves/i.test(`${v.bank || ''} ${v.id} ${v.name}`);
       const effTrim = isShortWood ? Math.max(v.trim ?? 1.0, 2.2) : (v.trim ?? 1.0);
       return scNum(effTrim, 3);
@@ -270,6 +274,14 @@ export function generateSc3PatchSource({ stem, parsedData, mixPlan, companionCtx
     })
     .join(', ');
   const allNeededBankSet = new Set((mixPlan.neededBanks || []).filter((b) => b && b !== 'harmonium'));
+  for (const v of mixPlan.voices || []) {
+    if (v.drumBankMap) {
+      for (const db of Object.values(v.drumBankMap)) {
+        const clean = db ? String(db).replace(/^\\/, '').replace(/[^a-zA-Z0-9_]/g, '') : '';
+        if (clean && clean !== 'harmonium') allNeededBankSet.add(clean);
+      }
+    }
+  }
   for (const cue of mixPlan.timeCues || []) {
     if (cue.action === 'bankSwitch') {
       const b1 = cue.bank ? String(cue.bank).replace(/^\\/, '').replace(/[^a-zA-Z0-9_]/g, '') : '';
@@ -280,45 +292,61 @@ export function generateSc3PatchSource({ stem, parsedData, mixPlan, companionCtx
   }
   const neededBanksSc = [...allNeededBankSet].map((b) => `\\${b}`).join(', ');
 
-  // Build per-voice trigger dispatch cases
+  // Track which fallback stock archetypes are actually referenced by non-custom voices so unused stock SynthDefs are omitted
+  const usedArchetypes = new Set();
+  for (const v of mixPlan.voices) {
+    if (!v.customDef) {
+      usedArchetypes.add(v.archetype || 'acousticSus');
+    }
+  }
+  const emitIf = (arch, code) => (usedArchetypes.has(arch) ? `${code}\n` : '');
+
+  // Build per-voice trigger dispatch cases (fallback when no bespoke customDef is assigned to the voice)
   const voiceDispatchBlocks = mixPlan.voices.map((v) => {
     const idx = v.vi;
     const arch = v.archetype;
     if (arch === 'drums') {
-      const kickDrive = v.drumStyle === 'breakcore' ? 3.8 : v.drumStyle === 'soundSystem' ? 3.2 : 1.8;
-      const kickBodyScale = v.drumStyle === 'acoustic' ? 0.25 : 1.0;
-      return `\t\t{ vi == ${idx} } { // ${scStr(v.name)} [drums / ${v.drumStyle}]
+      const dmMap = v.drumBankMap || {};
+      const customCases = Object.entries(dmMap)
+        .filter(([k, bk]) => Number.isFinite(Number(k)) && bk && bk !== 'harmonium')
+        .map(([k, bk]) => {
+          const note = Math.round(Number(k));
+          const isKick = note === 35 || note === 36;
+          return `\t\t\t{ dm == ${note} } { bPick = \\${bk}; rateP = rrand(0.98, 1.02); scFire = ${isKick ? '1.0' : '0.0'}; maxDP = ${isKick ? '0.60' : '0.75'}; }`;
+        })
+        .join('\n');
+      return `\t\t{ vi == ${idx} } { // ${scStr(v.name)} [drums — pure studio WAV playback]
 \t\t\tdm = midi.round(1).asInteger;
-\t\t\tbPick = \\snare_elec; rateP = 1.0; panP = 0.0; hpfP = 30; lpfP = 15500;
-\t\t\tmaxDP = 0.48; scFire = 0.0; kBod = 0.0; granB = 0.0; snapD = 2.4; airD = 0.0; dAmp = 1.0; snSnp = 0.0;
+\t\t\tbPick = \\snare_elec; rateP = 1.0; panP = 0.0; hpfP = 24; lpfP = 18000;
+\t\t\tmaxDP = 0.75; scFire = 0.0;
 \t\t\tcase
-\t\t\t{ dm == 36 } { bPick = if(0.65.coin) { \\kick_elec } { \\kick_virt }; rateP = rrand(0.98, 1.02); hpfP = 30; lpfP = 5400; maxDP = 0.38; scFire = 1.0; kBod = ${scNum(kickBodyScale, 2)}; snapD = 3.2; dAmp = 1.18; }
-\t\t\t{ dm == 35 } { bPick = if(0.55.coin) { \\perc_bdrum } { \\kick_virt }; rateP = rrand(0.96, 1.02); hpfP = 28; lpfP = 4000; maxDP = 0.52; scFire = 0.90; granB = 0.95; snapD = 2.0; dAmp = 1.15; }
-\t\t\t{ dm == 40 } { bPick = if(0.65.coin) { \\snare_elec } { \\rust_snare }; rateP = rrand(0.96, 1.04); panP = rrand(-0.08, 0.08); hpfP = 125; lpfP = 14800; maxDP = 0.34; snapD = 4.8; airD = 2.0; dAmp = 1.38; snSnp = 1.0; }
-\t\t\t{ dm == 38 } { bPick = if(0.65.coin) { \\snare_mod } { \\perc_snare_orch }; rateP = rrand(0.96, 1.04); panP = -0.14; hpfP = 135; lpfP = 14400; maxDP = 0.30; snapD = 4.4; airD = 1.8; dAmp = 1.34; snSnp = 0.90; }
-\t\t\t{ dm == 39 } { bPick = if(0.60.coin) { \\clap_elec } { \\clap_studio }; rateP = rrand(0.97, 1.03); panP = rrand(-0.20, 0.20); hpfP = 240; lpfP = 14500; maxDP = 0.28; snapD = 4.8; airD = 2.0; dAmp = 1.40; snSnp = 0.95; }
-\t\t\t{ dm == 37 } { bPick = \\rim_elec; rateP = rrand(0.96, 1.05); panP = 0.24; hpfP = 320; lpfP = 13500; maxDP = 0.16; snapD = 4.2; dAmp = 1.12; }
-\t\t\t{ dm == 42 } { bPick = if(0.55.coin) { \\hh_cl_elec } { \\hh_cl_vcsl }; rateP = rrand(0.96, 1.05); panP = 0.34; hpfP = 1500; lpfP = 16500; maxDP = 0.12; snapD = 2.2; airD = 2.0; dAmp = 0.78; }
-\t\t\t{ dm == 44 } { bPick = if(0.55.coin) { \\hh_pedal } { \\rust_hat_pedal }; rateP = rrand(0.96, 1.04); panP = 0.30; hpfP = 1200; maxDP = 0.16; snapD = 2.0; airD = 1.6; dAmp = 0.78; }
-\t\t\t{ dm == 46 } { bPick = if(0.55.coin) { \\hh_op_elec } { \\hh_op_vcsl }; rateP = rrand(0.97, 1.04); panP = 0.40; hpfP = 1100; lpfP = 16500; maxDP = 0.40; snapD = 2.2; airD = 2.0; dAmp = 0.80; }
-\t\t\t{ (dm == 41) or: { dm == 43 } } { bPick = \\perc_tom_lo; rateP = if(dm == 41) { 0.90 } { 1.02 }; panP = -0.28; hpfP = 46; lpfP = 5800; maxDP = 0.52; scFire = 0.40; snapD = 2.2; }
-\t\t\t{ (dm == 45) or: { dm == 47 } or: { dm == 48 } or: { dm == 50 } } { bPick = \\rust_tom; rateP = ((dm - 45) * 0.6).midiratio; panP = 0.22; hpfP = 75; lpfP = 7200; maxDP = 0.44; snapD = 2.4; }
-\t\t\t{ (dm == 49) or: { dm == 57 } } { bPick = \\rust_crash; rateP = if(dm == 57) { 1.08 } { 0.96 }; panP = if(dm == 57) { 0.44 } { -0.44 }; hpfP = 380; maxDP = 1.6; snapD = 2.0; airD = 1.6; dAmp = 0.82; }
-\t\t\t{ (dm == 51) or: { dm == 59 } } { bPick = \\ride_flat; rateP = rrand(0.97, 1.03); panP = 0.38; hpfP = 680; maxDP = 0.85; snapD = 2.0; airD = 1.6; dAmp = 0.82; }
-\t\t\t{ dm == 52 } { bPick = \\rust_china; rateP = rrand(0.97, 1.03); panP = -0.46; hpfP = 420; maxDP = 1.3; snapD = 2.4; airD = 1.4; dAmp = 0.82; }
-\t\t\t{ dm == 53 } { bPick = \\ride_bell; rateP = rrand(0.97, 1.04); panP = -0.34; hpfP = 900; maxDP = 0.58; snapD = 2.6; airD = 1.8; dAmp = 0.84; }
-\t\t\t{ dm == 55 } { bPick = \\splash_cymb; panP = 0.42; hpfP = 700; maxDP = 0.72; snapD = 2.2; airD = 1.8; dAmp = 0.82; }
-\t\t\t{ dm == 56 } { bPick = \\cowbell; panP = -0.26; hpfP = 420; maxDP = 0.30; snapD = 2.8; }
-\t\t\t{ dm == 58 } { bPick = \\vibraslap; panP = 0.40; hpfP = 320; maxDP = 0.85; snapD = 2.4; }
-\t\t\t{ dm == 65 } { bPick = \\timbale_hi; rateP = rrand(0.97, 1.04); panP = 0.34; hpfP = 220; maxDP = 0.42; snapD = 3.6; airD = 1.4; }
-\t\t\t{ dm == 66 } { bPick = \\timbale_lo; rateP = rrand(0.97, 1.04); panP = 0.18; hpfP = 140; maxDP = 0.48; snapD = 3.2; }
-\t\t\t{ dm == 70 } { bPick = \\perc_shaker; panP = 0.38; hpfP = 1400; maxDP = 0.24; snapD = 1.8; airD = 2.0; dAmp = 0.80; }
-\t\t\t{ dm == 75 } { bPick = \\claves; panP = -0.32; hpfP = 800; maxDP = 0.18; snapD = 3.2; }
-\t\t\t{ dm == 76 } { bPick = \\woodblock_hi; panP = -0.30; hpfP = 480; maxDP = 0.20; snapD = 3.4; }
-\t\t\t{ dm == 77 } { bPick = \\woodblock_lo; panP = -0.20; hpfP = 340; maxDP = 0.24; snapD = 3.0; }
-\t\t\t{ dm == 80 } { bPick = \\tri_mute; panP = -0.42; hpfP = 1800; maxDP = 0.22; snapD = 2.6; dAmp = 0.85; }
-\t\t\t{ dm == 81 } { bPick = \\tri_open; panP = 0.42; hpfP = 1600; maxDP = 0.90; snapD = 2.2; airD = 2.0; dAmp = 0.85; }
-\t\t\t{ true }     { bPick = if(dm < 42) { \\perc_tom_lo } { \\rim_elec }; panP = rrand(-0.3, 0.3); hpfP = 220; maxDP = 0.28; snapD = 2.8; };
+${customCases ? `${customCases}\n` : ''}\t\t\t{ dm == 36 } { bPick = if(0.65.coin) { \\kick_elec } { \\kick_virt }; rateP = rrand(0.98, 1.02); maxDP = 0.55; scFire = 1.0; }
+\t\t\t{ dm == 35 } { bPick = if(0.60.coin) { \\kick_virt } { \\kick_elec }; rateP = rrand(0.97, 1.02); maxDP = 0.65; scFire = 0.90; }
+\t\t\t{ dm == 40 } { bPick = \\snare_elec; rateP = rrand(0.97, 1.03); panP = rrand(-0.08, 0.08); maxDP = 0.48; }
+\t\t\t{ dm == 38 } { bPick = if(0.55.coin) { \\snare_mod } { \\snare_elec }; rateP = rrand(0.97, 1.03); panP = -0.10; maxDP = 0.45; }
+\t\t\t{ dm == 39 } { bPick = if(0.60.coin) { \\clap_elec } { \\clap_studio }; rateP = rrand(0.97, 1.03); panP = rrand(-0.18, 0.18); maxDP = 0.40; }
+\t\t\t{ dm == 37 } { bPick = \\rim_elec; rateP = rrand(0.97, 1.04); panP = 0.20; maxDP = 0.25; }
+\t\t\t{ dm == 42 } { bPick = \\hh_cl_elec; rateP = rrand(0.97, 1.04); panP = 0.30; maxDP = 0.18; }
+\t\t\t{ dm == 44 } { bPick = \\hh_pedal; rateP = rrand(0.97, 1.03); panP = 0.28; maxDP = 0.22; }
+\t\t\t{ dm == 46 } { bPick = if(0.65.coin) { \\hh_op_elec } { \\hh_op_vcsl }; rateP = rrand(0.97, 1.03); panP = 0.36; maxDP = 0.55; }
+\t\t\t{ (dm == 41) or: { dm == 43 } } { bPick = \\perc_tom_lo; rateP = if(dm == 41) { 0.90 } { 1.02 }; panP = -0.26; maxDP = 0.65; scFire = 0.35; }
+\t\t\t{ (dm == 45) or: { dm == 47 } or: { dm == 48 } or: { dm == 50 } } { bPick = \\rust_tom; rateP = ((dm - 45) * 0.6).midiratio; panP = 0.22; maxDP = 0.55; }
+\t\t\t{ (dm == 49) or: { dm == 57 } } { bPick = \\rust_crash; rateP = if(dm == 57) { 1.08 } { 0.96 }; panP = if(dm == 57) { 0.42 } { -0.42 }; maxDP = 2.0; }
+\t\t\t{ (dm == 51) or: { dm == 59 } } { bPick = \\ride_flat; rateP = rrand(0.97, 1.03); panP = 0.36; maxDP = 1.1; }
+\t\t\t{ dm == 52 } { bPick = \\rust_china; rateP = rrand(0.97, 1.03); panP = -0.44; maxDP = 1.5; }
+\t\t\t{ dm == 53 } { bPick = \\ride_bell; rateP = rrand(0.97, 1.04); panP = -0.32; maxDP = 0.70; }
+\t\t\t{ dm == 55 } { bPick = \\splash_cymb; panP = 0.40; maxDP = 0.85; }
+\t\t\t{ dm == 56 } { bPick = \\cowbell; panP = -0.24; maxDP = 0.38; }
+\t\t\t{ dm == 58 } { bPick = \\vibraslap; panP = 0.38; maxDP = 0.95; }
+\t\t\t{ dm == 65 } { bPick = \\timbale_hi; rateP = rrand(0.97, 1.04); panP = 0.32; maxDP = 0.50; }
+\t\t\t{ dm == 66 } { bPick = \\timbale_lo; rateP = rrand(0.97, 1.04); panP = 0.18; maxDP = 0.55; }
+\t\t\t{ dm == 70 } { bPick = \\perc_shaker; panP = 0.36; maxDP = 0.30; }
+\t\t\t{ dm == 75 } { bPick = \\claves; panP = -0.30; maxDP = 0.22; }
+\t\t\t{ dm == 76 } { bPick = \\woodblock_hi; panP = -0.28; maxDP = 0.24; }
+\t\t\t{ dm == 77 } { bPick = \\woodblock_lo; panP = -0.20; maxDP = 0.28; }
+\t\t\t{ dm == 80 } { bPick = \\tri_mute; panP = -0.40; maxDP = 0.26; }
+\t\t\t{ dm == 81 } { bPick = \\tri_open; panP = 0.40; maxDP = 1.0; }
+\t\t\t{ true }     { bPick = if(dm < 42) { \\perc_tom_lo } { \\rim_elec }; panP = rrand(-0.28, 0.28); maxDP = 0.35; };
 \t\t\tz = p[\\pickRand].value(bPick);
 \t\t\tif(z.isNil) { z = p[\\pickRand].value(\\snare_elec) ? p[\\pickRand].value(\\kick_elec) };
 \t\t\tif(z.notNil) {
@@ -326,9 +354,8 @@ export function generateSc3PatchSource({ stem, parsedData, mixPlan, companionCtx
 \t\t\t\t\tSynth(\\mcStudioDrum, [
 \t\t\t\t\t\t\\out, busIx, \\kickScOut, p[\\kickScBus].index, \\buf, z[\\buf].bufnum, \\gain, z[\\gain],
 \t\t\t\t\t\t\\startOffsetSec, z[\\onsetSec] ? 0.0,
-\t\t\t\t\t\t\\amp, (amp * dAmp).clip(0.08, 1.35), \\pan, panP, \\rate, rateP, \\hpf, hpfP, \\lpf, lpfP,
-\t\t\t\t\t\t\\maxDur, maxDP, \\firesKickSc, scFire, \\punch, 1.85 + (isAcc * 0.45),
-\t\t\t\t\t\t\\kickDrive, ${scNum(kickDrive, 2)}, \\kickBody, kBod, \\granBoom, granB, \\snapDb, snapD, \\airDb, airD, \\snSnap, snSnp
+\t\t\t\t\t\t\\amp, amp, \\pan, panP, \\rate, rateP, \\hpf, hpfP, \\lpf, lpfP,
+\t\t\t\t\t\t\\maxDur, maxDP, \\firesKickSc, scFire
 \t\t\t\t\t], p[\\srcGrp]);
 \t\t\t\t});
 \t\t\t};
@@ -636,7 +663,7 @@ ${bankPickCode}
 			var sprg  = LPF.ar(HPF.ar(FreeVerb2.ar(sp2[0], sp2[1], mix: 1.0, room: dcy, damp: 0.45), 180), 6200);
 			var ret   = ((tape * 0.64) + (sprg * 0.56)) * amt * 0.56 * gate;
 			Out.ar(mainOut, Sanitize.ar(LeakDC.ar(ret)));
-			Out.ar(fxStereoOut, Sanitize.ar(Limiter.ar(LeakDC.ar(ret * dGain), 0.94, 0.008)));
+			Out.ar(fxStereoOut, Sanitize.ar(LeakDC.ar(ret * dGain)));
 		}).add;`
       : gp.fxStyle === 'industrial_void'
         ? `		// INDUSTRIAL / DARK VOID SPACE (Diffused Metallic Cavern + Modulated Dark Tail)
@@ -645,7 +672,7 @@ ${bankPickCode}
 				fxAmtBus = 0, fxDecayBus = 0, fxGateBus = 0, directGainBus = 0;
 			var sig   = In.ar(fxInBus, 2);
 			var amt   = In.kr(fxAmtBus).lag(0.08).clip(0, 1.4);
-			var dcy   = In.kr(fxDecayBus).lag(0.15).clip(0.40, 0.95);
+			var dcy   = In.kr(fxDecayBus).lag(0.15).clip(0.20, 0.95);
 			var gate  = In.kr(fxGateBus).lag(0.003).clip(0, 1);
 			var dGain = In.kr(directGainBus).lag(0.05);
 			var hp    = HPF.ar(DelayC.ar(sig * gate, 0.08, 0.032), 160);
@@ -654,7 +681,7 @@ ${bankPickCode}
 			var dark  = FreeVerb2.ar(d2[0], d2[1], mix: 1.0, room: dcy, damp: 0.58);
 			var ret   = LPF.ar(HPF.ar(asymSat.value(dark, 1.35, 0.02), 145), 6800) * amt * 0.48 * gate;
 			Out.ar(mainOut, Sanitize.ar(LeakDC.ar(ret)));
-			Out.ar(fxStereoOut, Sanitize.ar(Limiter.ar(LeakDC.ar(ret * dGain), 0.94, 0.008)));
+			Out.ar(fxStereoOut, Sanitize.ar(LeakDC.ar(ret * dGain)));
 		}).add;`
         : `		// CONCERT / BAYREUTH HALL SPACE (Allpass Diffused Stereo Hall with 3ms Hard-Gate Rupture Cutoff)
 		SynthDef(\\mcGlobalFx, {
@@ -662,7 +689,7 @@ ${bankPickCode}
 				fxAmtBus = 0, fxDecayBus = 0, fxGateBus = 0, directGainBus = 0;
 			var sig   = In.ar(fxInBus, 2);
 			var amt   = In.kr(fxAmtBus).lag(0.10).clip(0, 1.4);
-			var dcy   = In.kr(fxDecayBus).lag(0.15).clip(0.35, 0.94);
+			var dcy   = In.kr(fxDecayBus).lag(0.15).clip(0.20, 0.95);
 			var gate  = In.kr(fxGateBus).lag(0.003).clip(0, 1);
 			var dGain = In.kr(directGainBus).lag(0.05);
 			var hp    = HPF.ar(DelayC.ar(sig * gate, 0.06, 0.024), 160);
@@ -671,7 +698,7 @@ ${bankPickCode}
 			var hall  = FreeVerb2.ar(d2[0], d2[1], mix: 1.0, room: dcy, damp: 0.40);
 			var ret   = LPF.ar(HPF.ar(hall, 150), 8400) * amt * 0.46 * gate;
 			Out.ar(mainOut, Sanitize.ar(LeakDC.ar(ret)));
-			Out.ar(fxStereoOut, Sanitize.ar(Limiter.ar(LeakDC.ar(ret * dGain), 0.94, 0.008)));
+			Out.ar(fxStereoOut, Sanitize.ar(LeakDC.ar(ret * dGain)));
 		}).add;`;
 
   const sec6HeaderLines = companionCtx.section6Text
@@ -802,10 +829,9 @@ Server.default.waitForBoot({
 	var byV, ccByV, pbByV, maxEnd = 0.0, totEv = 0, totCc = 0, totPb = 0;
 
 	// ========================================================================
-	// 1. STUDIO CORE-UGEN SYNTHDEFS (ZERO sc3-plugins, SUPERNOVA COMPATIBLE)
+	// 1. FALLBACK STUDIO CORE-UGEN SYNTHDEFS (ONLY THOSE USED BY THIS PIECE)
 	// ========================================================================
-
-	// A. Acoustic Sustained (Clean Studio Orchestral Strings/Brass/Winds/Reeds/Choir/Organ — ZERO un-scored saturation!)
+${emitIf('acousticSus', `	// A. Acoustic Sustained (Clean Studio Orchestral Strings/Brass/Winds/Reeds/Choir/Organ — ZERO un-scored saturation!)
 	SynthDef(\\mcAcousticSus, {
 		arg out = 0, pbBus = 0, modBus = 0, buf = 0, root = 60, gain = 1.0,
 			midinote = 60, sustain = 0.8, amp = 0.65,
@@ -826,10 +852,9 @@ Server.default.waitForBoot({
 		var raw   = SelectX.ar(isFast, [susS, fstS]);
 		var eq0   = HPF.ar(LPF.ar(raw, lpf.clip(700, 17500)), hpf.clip(22, 800));
 		var eq1   = BPeakEQ.ar(BPeakEQ.ar(eq0, warmHz, 1.1, warmDb), presHz, 1.0, presDb);
-		Out.ar(out, Sanitize.ar(LeakDC.ar(eq1 * env * amp * 0.84)));
-	}).add;
-
-	// B. Acoustic Plucked / Struck / Mallet / Keyboard (Clean Studio WAV — ZERO un-scored saturation!)
+		Out.ar(out, Sanitize.ar(LeakDC.ar(eq1 * env * amp * 0.72)));
+	}).add;`)}
+${emitIf('pluckedMallet', `	// B. Acoustic Plucked / Struck / Mallet / Keyboard (Clean Studio WAV — ZERO un-scored saturation!)
 	SynthDef(\\mcStudioPluck, {
 		arg out = 0, pbBus = 0, buf = 0, root = 60, gain = 1.0,
 			midinote = 60, sustain = 0.5, amp = 0.68,
@@ -842,10 +867,9 @@ Server.default.waitForBoot({
 		var env   = EnvGen.kr(Env([0, 1, 0.92, 0], [0.002, (dur - 0.002).max(0.02), rT], [1.8, -0.4, -3.0]), doneAction: 2);
 		var raw   = PlayBuf.ar(2, buf, rate, startPos: sFr, loop: 0) * gain;
 		var eqd   = BPeakEQ.ar(HPF.ar(LPF.ar(raw, lpf.clip(700, 17500)), hpf.clip(22, 800)), warmHz, 1.1, warmDb);
-		Out.ar(out, Sanitize.ar(LeakDC.ar(eqd * env * amp * 0.88)));
-	}).add;
-
-	// C. Contrabass / Baritone Sax MC (Close-miked reed buzz + percussive slap)
+		Out.ar(out, Sanitize.ar(LeakDC.ar(eqd * env * amp * 0.74)));
+	}).add;`)}
+${emitIf('contrabassReed', `	// C. Contrabass / Baritone Sax MC (Close-miked reed buzz + percussive slap)
 	SynthDef(\\mcContrabassReed, {
 		arg out = 0, pbBus = 0, modBus = 0, buf = 0, root = 40, gain = 1.0,
 			midinote = 40, sustain = 0.28, amp = 0.76, isStac = 0.0, isAcc = 0.0;
@@ -863,9 +887,8 @@ Server.default.waitForBoot({
 		var eqd   = BPeakEQ.ar(BPeakEQ.ar(HPF.ar(LPF.ar((raw * 0.88) + buzz + slap, 5800), 44), 190, 1.1, 2.4), 1350, 1.0, 4.0);
 		var sat   = asymSat.value(eqd, 2.15 + (isAcc * 0.65), 0.055);
 		Out.ar(out, Sanitize.ar(LeakDC.ar(sat * env * amp * 0.80)));
-	}).add;
-
-	// D. Tuned Forged-Iron Anvil (supports Section 6 anvilDecayBus shortening)
+	}).add;`)}
+${emitIf('anvil', `	// D. Tuned Forged-Iron Anvil (supports Section 6 anvilDecayBus shortening)
 	SynthDef(\\mcAnvil, {
 		arg out = 0, decayBus = 0, buf = 0, gain = 1.0, midinote = 72, sustain = 0.4, amp = 0.70, isAcc = 0.0;
 		var dur   = sustain.clip(0.03, 3.0);
@@ -880,9 +903,8 @@ Server.default.waitForBoot({
 		var m3    = Ringz.ar(imp, (f0 * 4.18).min(13000), 0.08 * dSc) * 0.12;
 		var iron  = asymSat.value((realA * 0.82) + ((m1 + m2 + m3) * 0.62), 1.9 + (isAcc * 0.6), 0.04);
 		Out.ar(out, Sanitize.ar(LeakDC.ar(HPF.ar(LPF.ar(iron, 9800), 210) * env * amp * 0.72)));
-	}).add;
-
-	// E. TB-303 Acid Lead / Bass (CC74 cutoff + CC71 resonance + accent squelch)
+	}).add;`)}
+${emitIf('acid303', `	// E. TB-303 Acid Lead / Bass (CC74 cutoff + CC71 resonance + accent squelch)
 	SynthDef(\\mcTB303, {
 		arg out = 0, pbBus = 0, cutBus = 0, resBus = 0, midinote = 60, sustain = 0.16, amp = 0.72, isAcc = 0.0, isStac = 0.0;
 		var dur   = sustain.clip(0.025, 4.0);
@@ -901,9 +923,8 @@ Server.default.waitForBoot({
 		var filt  = MoogFF.ar(osc, fEnv.clip(160, 9600), (2.4 + (accB * 0.65) + (cc71 * 0.65)).clip(2.0, 3.55));
 		var drv   = asymSat.value(filt * (1.35 + (accB * 0.50)), 2.85, 0.055);
 		Out.ar(out, Sanitize.ar(LeakDC.ar(HPF.ar(LPF.ar(drv, 9800), 95) * env * amp * 0.68)));
-	}).add;
-
-	// F. Buchla / Eurorack West-Coast FM & Ring-Mod
+	}).add;`)}
+${emitIf('buchlaFm', `	// F. Buchla / Eurorack West-Coast FM & Ring-Mod
 	SynthDef(\\mcBuchlaFM, {
 		arg out = 0, pbBus = 0, modBus = 0, midinote = 84, sustain = 0.20, amp = 0.62, isAcc = 0.0;
 		var dur   = sustain.clip(0.025, 6.0);
@@ -921,9 +942,8 @@ Server.default.waitForBoot({
 		var raw   = (fold * 0.74) + (rm * 0.42);
 		var tilt  = BHiShelf.ar(HPF.ar(LPF.ar(raw, 10800), 180), 4200, 0.85, 2.2);
 		Out.ar(out, Sanitize.ar(LeakDC.ar(tilt * env * amp * 0.56)));
-	}).add;
-
-	// G. Pitch-Rushed Breakcore Comb Snare (adaptive decay for 131-Hz & 256th-note runs!)
+	}).add;`)}
+${emitIf('pitchSnare', `	// G. Pitch-Rushed Breakcore Comb Snare
 	SynthDef(\\mcPitchSnare, {
 		arg out = 0, pbBus = 0, buf = 0, gain = 1.0, midinote = 76, sustain = 0.08, amp = 0.76, isAcc = 0.0;
 		var dur   = sustain.clip(0.010, 1.8);
@@ -936,13 +956,11 @@ Server.default.waitForBoot({
 		var noise = BPF.ar(WhiteNoise.ar(0.85 ! 2), (f0 * 2.0).clip(800, 8800), 0.75) * EnvGen.kr(Env.perc(0.0005, dur.min(0.12).max(0.012)));
 		var buzz  = CombC.ar((realS * 0.65) + (noise * 0.72), 0.02, (1.0 / f0).clip(0.00023, 0.015), dur.min(0.18).max(0.022));
 		var drv   = asymSat.value((realS * 0.55) + (buzz * 0.68), 2.45 + (isAcc * 0.80), 0.045);
-		// Gentle high-shelf attenuation above MIDI 80 (e''/C7) to keep 256th-note runs pitched without piercing fizz
 		var hiCut = ((midinote - 80.0).max(0.0) * -0.24).clip(-5.5, 0.0);
 		var sig   = BHiShelf.ar(HPF.ar(LPF.ar(drv, 10800), 180), 3200.0, 0.85, hiCut);
 		Out.ar(out, Sanitize.ar(LeakDC.ar(sig * env * amp * 0.64)));
-	}).add;
-
-	// G2. Tuned Gabber 909 Kick (accurate pitch tracking + tight adaptive decay for 131-Hz rolls + kickScOut!)
+	}).add;`)}
+${emitIf('tunedKick', `	// G2. Tuned Kick
 	SynthDef(\\mcTunedKick, {
 		arg out = 0, kickScOut = 0, pbBus = 0, buf = 0, gain = 1.0,
 			midinote = 40, sustain = 0.16, amp = 0.88, isAcc = 0.0;
@@ -960,9 +978,8 @@ Server.default.waitForBoot({
 		var mono  = Mix.ar(sig) * 0.5;
 		Out.ar(out, Sanitize.ar(LeakDC.ar(sig * env * amp * 0.88)));
 		Out.ar(kickScOut, Sanitize.ar(HPF.ar(mono, 36) * env * amp));
-	}).add;
-
-	// H. Sound-System Dub Siren / Square Lead (CC1 LFO + Section 6 softenBus)
+	}).add;`)}
+${emitIf('dubSiren', `	// H. Sound-System Dub Siren / Square Lead (CC1 LFO + Section 6 softenBus)
 	SynthDef(\\mcDubSiren, {
 		arg out = 0, pbBus = 0, modBus = 0, softenBus = 0, midinote = 84, sustain = 0.5, amp = 0.62, isAcc = 0.0;
 		var dur   = sustain.clip(0.03, 24.0);
@@ -978,9 +995,8 @@ Server.default.waitForBoot({
 		var lpfHz = soft.linexp(0.0, 1.0, 6200.0, 3100.0);
 		var drv   = asymSat.value(LPF.ar(HPF.ar(src, 220), lpfHz), 1.85 - (soft * 0.55) + (isAcc * 0.35), 0.04);
 		Out.ar(out, Sanitize.ar(LeakDC.ar(drv * env * amp * 0.56)));
-	}).add;
-
-	// I. Tape-Degraded Dub / Rotting Echo Voice
+	}).add;`)}
+${emitIf('rottingEcho', `	// I. Tape-Degraded Dub / Rotting Echo Voice
 	SynthDef(\\mcRottingEcho, {
 		arg out = 0, pbBus = 0, modBus = 0, midinote = 60, sustain = 0.4, amp = 0.64, isAcc = 0.0;
 		var dur   = sustain.clip(0.03, 18.0);
@@ -997,9 +1013,8 @@ Server.default.waitForBoot({
 			DelayC.ar(grit[1], 0.05, 0.023 + SinOsc.kr(0.39, pi).range(-0.002, 0.002))
 		];
 		Out.ar(out, Sanitize.ar(LeakDC.ar(HPF.ar(LPF.ar((grit * 0.62) + (dubC * 0.58), 5200), 80) * env * amp * 0.64)));
-	}).add;
-
-	// J. Industrial Growl / Fuzz Bass (Real Studio Bass/Guitar -> Fuzz Cabinet)
+	}).add;`)}
+${emitIf('growlBass', `	// J. Industrial Growl / Fuzz Bass
 	SynthDef(\\mcGrowlBass, {
 		arg out = 0, pbBus = 0, modBus = 0, buf = 0, root = 48, gain = 1.0,
 			midinote = 44, sustain = 0.5, amp = 0.78, isAcc = 0.0;
@@ -1014,9 +1029,8 @@ Server.default.waitForBoot({
 		var fuzz  = asymSat.value((raw * 1.45) + snarl, 4.4 + (isAcc * 1.1) + (cc1 * 0.9), 0.10);
 		var cab   = BPeakEQ.ar(BPeakEQ.ar(HPF.ar(LPF.ar(fuzz, 3600), 86), 240, 1.1, 2.2), 1150, 1.0, 2.6);
 		Out.ar(out, Sanitize.ar(LeakDC.ar(cab * env * amp * 0.66)));
-	}).add;
-
-	// K. Pure Fundamental Sub-Bass by Default (Optional Reese layer ONLY when explicitly scored via reeseAmt > 0!)
+	}).add;`)}
+${emitIf('subBass', `	// K. Pure Fundamental Sub-Bass
 	SynthDef(\\mcSubReese, {
 		arg out = 0, pbBus = 0, cutBus = 0, midinote = 36, sustain = 0.8, amp = 0.84, isAcc = 0.0, reeseAmt = 0.0;
 		var dur   = sustain.clip(0.03, 36.0);
@@ -1028,10 +1042,9 @@ Server.default.waitForBoot({
 		var rCut  = (f0 * cc74.linexp(0.0, 1.0, 2.6, 6.2)).clip(140, 620);
 		var rBody = HPF.ar(LPF.ar(Saw.ar(f0 * [0.993, 1.007]) * 0.42, rCut), 75) * reeseAmt.clip(0.0, 1.0);
 		var sig   = HPF.ar([pure, pure] + rBody, 24.0);
-		Out.ar(out, Sanitize.ar(LeakDC.ar(sig * env * amp * 0.55)));
-	}).add;
-
-	// L. Lush Submerged / Atmospheric Synth Pad
+		Out.ar(out, Sanitize.ar(LeakDC.ar(sig * env * amp * 0.78)));
+	}).add;`)}
+${emitIf('pad', `	// L. Lush Atmospheric Synth Pad
 	SynthDef(\\mcLushPad, {
 		arg out = 0, pbBus = 0, cutBus = 0, modBus = 0, midinote = 60, sustain = 1.6, amp = 0.58, atk = 0.12, rel = 0.55;
 		var dur   = sustain.clip(0.05, 36.0);
@@ -1046,9 +1059,8 @@ Server.default.waitForBoot({
 		var cutHz = cc74.linexp(0.0, 1.0, 520.0, 4800.0) * (1.0 + (cc1 * 0.35));
 		var filt  = RLPF.ar(osc, cutHz.clip(320, 7200), 0.72);
 		Out.ar(out, Sanitize.ar(LeakDC.ar(HPF.ar(filt, 85) * env * amp * 0.56)));
-	}).add;
-
-	// M. Band-Sculpted Feedback / Harsh Noise Chain (CC74 cutoff + CC71 resonance + PitchBend)
+	}).add;`)}
+${emitIf('feedback', `	// M. Band-Sculpted Feedback / Harsh Noise Chain
 	SynthDef(\\mcFeedbackChain, {
 		arg out = 0, pbBus = 0, cutBus = 0, resBus = 0, midinote = 64, sustain = 0.5, amp = 0.62, isAcc = 0.0;
 		var dur   = sustain.clip(0.025, 24.0);
@@ -1063,33 +1075,24 @@ Server.default.waitForBoot({
 		var filt  = BPF.ar(src, bpHz, rq) * (1.8 + (cc71 * 2.2));
 		var sat   = asymSat.value(filt, 3.8 + (isAcc * 1.2), 0.08);
 		Out.ar(out, Sanitize.ar(LeakDC.ar(HPF.ar(LPF.ar(sat, 9600), 65) * env * amp * 0.58)));
-	}).add;
+	}).add;`)}
 
-	// N. Studio Multi-Kit Drum Voice (Clean 48kHz/24bit WAVs + Tight Kick Punch/Click + Snare/Clap Shell/Snap + Sidechain Trigger)
+	// N. Studio Multi-Kit Drum Voice (100% Pure 48 kHz Studio WAV Playback + Sidechain Trigger — ZERO fake synth layers!)
 	SynthDef(\\mcStudioDrum, {
 		arg out = 0, kickScOut = 0, buf = 0, gain = 1.0, startOffsetSec = 0.0,
-			amp = 0.92, pan = 0.0, rate = 1.0, hpf = 30, lpf = 15500,
-			maxDur = 0.55, firesKickSc = 0.0, punch = 1.85, kickDrive = 3.2,
-			kickBody = 0.0, granBoom = 0.0, snapDb = 0.0, airDb = 0.0, snSnap = 0.0;
-		var sFr  = (startOffsetSec.clip(0.0, 0.12) * BufSampleRate.kr(buf)).min(BufFrames.kr(buf) * 0.20);
-		var raw  = PlayBuf.ar(2, buf, BufRateScale.kr(buf) * rate, startPos: sFr, loop: 0) * gain;
-		var env  = EnvGen.kr(Env([0, 1, 1, 0], [0.0005, (maxDur - 0.024).max(0.018), 0.024]), doneAction: 2);
-		var kPch = SinOsc.ar(EnvGen.kr(Env([170, 62, 48], [0.008, 0.085], -3.6))) * EnvGen.kr(Env.perc(0.0005, 0.135)) * kickBody * 0.46;
-		var kMid = SinOsc.ar(EnvGen.kr(Env([260, 125], [0.022], -3.0))) * EnvGen.kr(Env.perc(0.0005, 0.045)) * kickBody * 0.26;
-		var kClk = BPF.ar(WhiteNoise.ar(0.85), 2500, 0.50) * EnvGen.kr(Env.perc(0.0003, 0.013)) * kickBody * 0.48;
-		var bPch = SinOsc.ar(EnvGen.kr(Env([110, 56, 42], [0.012, 0.18], -3.0))) * EnvGen.kr(Env.perc(0.002, 0.22)) * granBoom * 0.36;
-		var snBd = SinOsc.ar(EnvGen.kr(Env([260, 185], [0.026], -3.0))) * EnvGen.kr(Env.perc(0.0006, 0.115)) * snSnap * 0.44;
-		var snWr = BPF.ar(WhiteNoise.ar(0.90 ! 2), 2650, 0.55) * EnvGen.kr(Env.perc(0.0006, 0.095)) * snSnap * 0.38;
-		var eq0  = HPF.ar(LPF.ar(raw, lpf.clip(800, 17800)), hpf.clip(24, 2400));
-		var eq1  = BHiShelf.ar(BPeakEQ.ar(eq0, 2500, 0.9, snapDb), 8500, 0.85, airDb);
-		var drv  = eq1 + [kPch + kMid + kClk + bPch + snBd, kPch + kMid + kClk + bPch + snBd] + snWr;
-		var mono = Mix.ar(drv) * 0.5;
-		var panned = Balance2.ar(drv[0], drv[1], pan.clip(-0.85, 0.85));
-		Out.ar(out, Sanitize.ar(LeakDC.ar(panned * env * amp * 1.50)));
+			amp = 0.92, pan = 0.0, rate = 1.0, hpf = 24, lpf = 18000,
+			maxDur = 0.75, firesKickSc = 0.0;
+		var sFr    = (startOffsetSec.clip(0.0, 0.12) * BufSampleRate.kr(buf)).min(BufFrames.kr(buf) * 0.20);
+		var raw    = PlayBuf.ar(2, buf, BufRateScale.kr(buf) * rate, startPos: sFr, loop: 0) * gain;
+		var env    = EnvGen.kr(Env([0, 1, 1, 0], [0.0005, (maxDur - 0.024).max(0.018), 0.024]), doneAction: 2);
+		var filt   = HPF.ar(LPF.ar(raw, lpf.clip(200, 18500)), hpf.clip(20, 4000));
+		var mono   = Mix.ar(filt) * 0.5;
+		var panned = Balance2.ar(filt[0], filt[1], pan.clip(-0.92, 0.92));
+		Out.ar(out, Sanitize.ar(LeakDC.ar(panned * env * amp)));
 		Out.ar(kickScOut, Sanitize.ar(HPF.ar(mono, 34) * env * amp * firesKickSc));
 	}).add;
 
-	// O. Per-Voice Mixer Strip (Live CC7/10/11/91 + Section 6 Dynamic HPF/LPF/Dynamic EQ + Sub Sidechain + Hard Gate)
+	// O. Per-Voice Mixer Strip (Live CC7/10/11/91 + Score Dynamic HPF/LPF/Dynamic EQ + Sub Sidechain + Hard Gate)
 	SynthDef(\\mcVoiceStrip, {
 		arg inBus = 0, kickScBus = 0, sumOut = 0, fxOut = 0, directOut = 2,
 			hpfBus = 0, trimBus = 0, secLpfBus = 0, dynEqBus = 0, subDuckBus = 0,
@@ -1124,12 +1127,12 @@ Server.default.waitForBoot({
 		var cutDb  = ((bDb - (-22.0)).max(0.0) * 0.80).clip(0.0, dynEqMaxCut) * deAmt;
 		var eq1    = BPeakEQ.ar(sF, dynEqFreq, dynEqRq, cutDb.neg);
 
-		// Fast kick sidechain ducking on sub-bass stems
+		// Optional kick sidechain ducking on sub-bass stems (only when subDuck > 0)
 		var ducked = Compander.ar(eq1, kSc, thresh: 0.11, slopeBelow: 1.0, slopeAbove: 0.26, clampTime: 0.002, relaxTime: 0.052);
 		var s1     = SelectX.ar(sDuck, [eq1, ducked]);
 
-		// Unity correlated mono sum (* 0.5, NEVER * 0.7071!) + calibrated sub RMS headroom (* 0.38) so pure-sine subs match studio samples!
-		var subMon = Mix.ar(s1) * 0.5 * 0.38;
+		// Unity correlated mono sum (* 0.5) for sub stems — zero artificial +3 dB boost and zero forced attenuation
+		var subMon = Mix.ar(s1) * 0.5;
 		var panned = SelectX.ar(isSub, [Balance2.ar(s1[0], s1[1], ccPan), [subMon, subMon]]);
 		var wet    = panned * trim * expG * volG * mGate;
 		var fxSend = (baseFxSend * ccRev.linlin(0.0, 1.0, 0.0, 1.75)).clip(0.0, 1.35);
@@ -1137,125 +1140,89 @@ Server.default.waitForBoot({
 
 		Out.ar(sumOut, Sanitize.ar(LeakDC.ar(wet)));
 		Out.ar(fxOut, Sanitize.ar(LeakDC.ar(wet * fxSend)));
-		Out.ar(directOut, Sanitize.ar(Limiter.ar(LeakDC.ar(dirM * dGain), 0.94, 0.008)));
+		Out.ar(directOut, Sanitize.ar(LeakDC.ar(dirM * dGain)));
 	}).add;
 
 ${globalFxDef}
 
-	// Q. Transparent Studio Master Console (LR4 100 Hz Controlled Unity Mono Sub + Dedicated Sub-Band Ceiling + True-Peak-Safe Limiter)
+	// Q. Pure Linear Summing Bus (ZERO in-patch mastering, ZERO multiband/glue/limiting — 32-bit float output ready for Crestiable!)
 	SynthDef(\\mcMaster, {
 		arg mainInBus = 0, kickScBus = 0, masterOut = 0,
 			dynGainBus = 0, masterAmpBus = 0, masterMonBus = 0, mbSubDepthBus = 0, kickDuckBus = 0,
 			glueAmtBus = 0, masterGateBus = 0;
 		var sig    = In.ar(mainInBus, 2);
-		var kSc    = In.ar(kickScBus, 1);
 		var dynG   = In.kr(dynGainBus).lag(0.012).clip(0, 1.5);
 		var mAmp   = In.kr(masterAmpBus).lag(0.06);
 		var mMon   = In.kr(masterMonBus).lag(0.015).clip(0, 1);
-		var mbDep  = In.kr(mbSubDepthBus).lag(0.08).clip(0, 1);
-		var kDuck  = In.kr(kickDuckBus).lag(0.08).clip(0, 1);
-		var gAmt   = In.kr(glueAmtBus).lag(0.08).clip(0, 1);
 		var mGate  = In.kr(masterGateBus).lag(0.003).clip(0, 1);
-
-		var densSc = ${scNum(0.68 * Math.sqrt(8.0 / Math.max(8, nV)), 4)};
-		var clean  = BHiPass4.ar(sig * densSc, 24.0, 0.74);
-		// Exact LR4 100 Hz crossover: unity correlated mono sub (* 0.5, NEVER * 0.7071!) + wide stereo mids/highs
-		var lowB   = LPF.ar(LPF.ar(clean, 100.0), 100.0);
-		var hiB    = HPF.ar(HPF.ar(clean, 100.0), 100.0);
-		var lowM   = [Mix.ar(lowB) * 0.5, Mix.ar(lowB) * 0.5];
-		var lowCmp = Compander.ar(lowM, lowM[0], thresh: 0.16, slopeBelow: 1.0, slopeAbove: 0.24, clampTime: 0.005, relaxTime: 0.10);
-		var low1   = SelectX.ar(mbDep.max(0.65), [lowM, lowCmp]);
-		var lowDk  = Compander.ar(low1, kSc, thresh: 0.12, slopeBelow: 1.0, slopeAbove: 0.40, clampTime: 0.002, relaxTime: 0.050);
-		// Dedicated sub-band safety ceiling BEFORE summing with hiB so <100 Hz can NEVER slam the full-band limiter and crush vocals/drums!
-		var lowOut = Limiter.ar(SelectX.ar(kDuck, [low1, lowDk]), 0.30, 0.008);
-		var sum1   = lowOut + hiB;
-		var glued  = Compander.ar(sum1, sum1, thresh: 0.58, slopeBelow: 1.0, slopeAbove: 0.58, clampTime: 0.014, relaxTime: 0.15);
-		var fin    = SelectX.ar(gAmt, [sum1, glued]) * mGate * dynG;
-		var out    = Limiter.ar(LeakDC.ar(fin * mAmp), 0.89, 0.008);
+		var clean  = HPF.ar(LeakDC.ar(sig), 22.0);
+		var out    = clean * mGate * dynG * mAmp;
 		Out.ar(masterOut, Sanitize.ar(out * mMon));
 	}).add;
 
-	// R. Unified ElevenLabs Vocal Section Engine (2ch stereo /v1/music stems + Section 6 8-mode DSP incl. BBCut2-style stutter/chop!)
-	// 0=dry, 1=whisper, 2=megaphone, 3=distort, 4=phoneme, 5=stacked, 6=ethereal, 7=bbcut/chop
+	// R. Unified ElevenLabs Vocal Section Engine (Mode 0 = 100% pure transparent dry playback; SC3 customFxChains own vocal FX!)
+	// 0=dry, 1=whisper, 2=megaphone, 3=distort, 4=phoneme, 5=stacked, 6=ethereal, 7=bbcut
 	SynthDef(\\mcElVocalSection, {
 		arg out = 0, buf = 0, dur = 15.0, gain = 0.85, amp = 1.0, modeIdx = 0, bpm = 120.0;
-		var nFr    = BufFrames.kr(buf).max(4096);
-		var sRate  = BufSampleRate.kr(buf).max(44100);
-		var basePh = Phasor.ar(0, BufRateScale.kr(buf), 0, nFr);
-		var rawS   = BufRd.ar(2, buf, basePh, 0, 4) * gain;
+		var rawS   = PlayBuf.ar(2, buf, BufRateScale.kr(buf), loop: 0) * gain;
 		var env    = EnvGen.kr(Env([0, 1, 1, 0], [0.012, (dur - 0.062).max(0.2), 0.050]), doneAction: 2);
-		var clean  = HPF.ar(rawS, 95);
-		var pres   = MidEQ.ar(clean, 2800, 1.05, 2.2);
-		var monoL  = Mix.ar(pres) * 0.5;
-		var dblL   = DelayC.ar(pres[0], 0.04, 0.010 + SinOsc.kr(0.85).range(-0.0007, 0.0007));
-		var dblR   = DelayC.ar(pres[1], 0.04, 0.015 + SinOsc.kr(1.05, pi).range(-0.0007, 0.0007));
-		var wide   = [dblL, dblR];
-		var mDry   = (pres * 1.04) + (wide * 0.14);
-		var mWhisp = MidEQ.ar(clean, 4200, 1.2, 2.5) * 0.92;
-		var bpM    = BPF.ar(clean, 1650, 1.15) * 1.50 + (HPF.ar(LPF.ar(clean, 4600), 320) * 0.52);
-		var mMega  = (asymSat.value(bpM * 1.22, 2.0, 0.04) * 0.88) + (pres * 0.22);
-		var drvD   = asymSat.value(HPF.ar(LPF.ar(wide, 6400), 240) * 1.60, 3.1, 0.06);
-		var mDist  = (pres * 0.74) + (drvD * 0.52);
+		var clean  = HPF.ar(rawS, 65);
+		var monoL  = Mix.ar(clean) * 0.5;
+		var mDry   = clean;
+		var mWhisp = MidEQ.ar(clean, 4200, 1.2, 2.2) * 0.92;
+		var bpM    = BPF.ar(clean, 1650, 1.15) * 1.45 + (HPF.ar(LPF.ar(clean, 4600), 320) * 0.50);
+		var mMega  = (asymSat.value(bpM * 1.18, 2.0, 0.04) * 0.88) + (clean * 0.20);
+		var drvD   = asymSat.value(HPF.ar(LPF.ar(clean, 6400), 220) * 1.50, 3.0, 0.05);
+		var mDist  = (clean * 0.72) + (drvD * 0.50);
 		var slap   = HPF.ar(LPF.ar(DelayC.ar(monoL, 0.25, 0.092), 4200), 280);
-		var mPhon  = (pres * 0.68) + (drvD * 0.54) + ([slap, DelayC.ar(slap, 0.04, 0.016)] * 0.28);
+		var mPhon  = (clean * 0.68) + (drvD * 0.52) + ([slap, DelayC.ar(slap, 0.04, 0.016)] * 0.28);
 		var subO   = HPF.ar(LPF.ar(PitchShift.ar(monoL, 0.11, 0.5, 0.008, 0.012), 620), 105);
-		var mStack = (pres * 0.80) + (mMega * 0.26) + (drvD * 0.46) + (subO.dup * 0.20);
+		var mStack = (clean * 0.80) + (mMega * 0.24) + (drvD * 0.44) + (subO.dup * 0.20);
 		var shL    = PitchShift.ar(monoL, 0.14, 1.498, 0.03, 0.025);
 		var shR    = PitchShift.ar(monoL, 0.14, 2.0, 0.03, 0.025);
-		var mEther = (pres * 0.88) + (HPF.ar(LPF.ar([shL, shR], 5600), 280) * 0.22);
-		// Mode 7: Razor-crisp BBCut2 beat-synced 16th/32nd stutter + true positive-bounds reverse-flip + Zorn pitch-shatter + hard ping-pong pan!
-		var bHz    = (bpm / 60.0).clip(0.8, 4.0);
-		var cGate  = Demand.kr(Impulse.kr(bHz), 0, Dseq([0, 1, 1, 0, 1, 1, 1, 0], inf));
-		var fSel   = TRand.kr(0, 1, Impulse.kr(bHz * 2.0)) > 0.45;
-		var sTr    = Select.ar(fSel, [Impulse.ar(bHz * 4.0), Impulse.ar(bHz * 8.0)]);
-		var sLen   = (sRate / (bHz * Select.kr(fSel, [4.0, 8.0]))).clip(1600, 18000);
-		var sDur   = (sLen / sRate).clip(0.045, 0.28);
-		var rFlip  = TRand.kr(0, 1, Impulse.kr(bHz * 2.0)) > 0.50;
-		var anc    = Latch.ar(basePh, Impulse.ar(bHz));
-		var ramp   = Sweep.ar(sTr, sRate).clip(0, sLen);
-		var off    = Select.ar(K2A.ar(rFlip), [ramp, (sLen - ramp).max(0)]);
-		var cPh    = (anc + off).clip(0, nFr - 2);
-		var cWin   = EnvGen.ar(Env([0, 1, 1, 0], [0.003, (sDur * 0.68).max(0.025), 0.008]), sTr);
-		var cRaw   = HPF.ar(BufRd.ar(2, buf, cPh, 0, 4) * gain, 95) * cWin;
-		var cPitch = TChoose.kr(Impulse.kr(bHz * 4.0), [0.5, 0.7071, 1.0, 1.4142, 1.4983, 2.0]);
-		var cShift = PitchShift.ar(cRaw, 0.045, cPitch, 0.01, 0.015);
-		var cMega  = (BPF.ar(cShift, 1650, 0.85) * 4.2).tanh * 0.65;
-		var cPan   = TRand.kr(-0.88, 0.88, Impulse.kr(bHz * 4.0));
-		var cCore  = (cRaw * 0.85) + (cShift * 0.75) + (cMega * 0.55);
-		var cWet   = Balance2.ar(cCore[0], cCore[1], cPan.lag(0.005));
-		var mChop  = SelectX.ar(cGate.lag(0.003), [pres * 1.15, MidEQ.ar(cWet, 2600, 1.0, 3.0) * 1.45]);
-		var sel    = Select.ar(modeIdx.clip(0, 7), [mDry, mWhisp, mMega, mDist, mPhon, mStack, mEther, mChop]);
-		var cmp    = Compander.ar(sel, Mix.ar(sel) * 0.5, thresh: 0.26, slopeBelow: 1.0, slopeAbove: 0.45, clampTime: 0.006, relaxTime: 0.10) * 1.48;
-		Out.ar(out, Sanitize.ar(LeakDC.ar(cmp * env * amp)).clip2(1.8));
+		var mEther = (clean * 0.88) + (HPF.ar(LPF.ar([shL, shR], 5600), 280) * 0.22);
+		// Mode 7: Beat-synced BBCut2 stutter/reverse/pitch-shatter (ONLY when explicitly tagged \\bbcut)
+		var bSec   = (60.0 / bpm.clip(50.0, 220.0));
+		var nFr    = BufFrames.kr(buf).max(4096);
+		var srB    = BufSampleRate.kr(buf).max(8000);
+		var grid16 = Impulse.kr((4.0 / bSec).clip(2.0, 18.0));
+		var grid32 = Impulse.kr((8.0 / bSec).clip(4.0, 36.0));
+		var cutP   = (Line.kr(0.0, dur * srB, dur) + (TRand.kr(-0.25, 0.25, grid16) * bSec * srB)).clip(0.0, (nFr - 2048).max(1));
+		var stepSz = Select.kr(TRand.kr(0, 3, grid16).floor, [bSec * 0.25, bSec * 0.125, bSec * 0.1875, bSec * 0.0625]) * srB;
+		var isRev  = TRand.kr(0.0, 1.0, grid16) > 0.68;
+		var pRat   = Select.kr(TRand.kr(0, 5, grid16).floor, [1.0, 1.0, 1.0, 1.189, 0.841]);
+		var rateB  = BufRateScale.kr(buf) * pRat * Select.kr(isRev, [1.0, -1.0]);
+		var phEnd  = (cutP + stepSz).min(nFr - 64);
+		var phB    = Phasor.ar(grid32, rateB, cutP, phEnd, Select.kr(isRev, [cutP, phEnd - 32]));
+		var bWin   = EnvGen.ar(Env.perc(0.002, (bSec * 0.24).clip(0.04, 0.30)), grid32);
+		var mBbcut = HPF.ar(BufRd.ar(2, buf, phB.clip(0.0, nFr - 2), 0, 4) * gain * (0.35 + (bWin * 0.75)), 75);
+		var sel    = Select.ar(modeIdx.clip(0, 7), [mDry, mWhisp, mMega, mDist, mPhon, mStack, mEther, mBbcut]);
+		Out.ar(out, Sanitize.ar(LeakDC.ar(sel * env * amp)));
 	}).add;
 
-	// S1 & S2. Unified ElevenLabs TTS / Mob / Stutter / Retrograde Clip Players (1ch Mono & 2ch Stereo, broadcast vocal-leveled!)
+	// S1 & S2. Unified ElevenLabs TTS / Mob / Stutter / Retrograde Clip Players (100% pure dry on mode 0 — ZERO forced Compander/clip2!)
 	SynthDef(\\mcElVocalClip1, {
 		arg out = 0, buf = 0, startFr = 0.0, dur = 2.0, rate = 1.0, amp = 1.0, pan = 0.0, modeIdx = 0;
 		var rawM   = PlayBuf.ar(1, buf, BufRateScale.kr(buf) * rate, startPos: startFr, loop: 0);
 		var env    = EnvGen.kr(Env([0, 1, 1, 0], [0.004, (dur - 0.020).max(0.04), 0.016]), doneAction: 2);
-		var clean  = HPF.ar(rawM, 85);
-		var pres   = MidEQ.ar(clean, 2800, 1.0, 2.4);
-		var bpM    = BPF.ar(clean, 1650, 1.15) * 1.50 + (HPF.ar(LPF.ar(clean, 4400), 320) * 0.50);
-		var drv    = asymSat.value(pres * 1.55, 2.8, 0.05);
-		var sel    = Select.ar(modeIdx.clip(0, 4), [pres, MidEQ.ar(clean, 4200, 1.2, 2.4) * 0.9, bpM, (pres * 0.65) + (drv * 0.50), (pres * 0.85) + (drv * 0.35)]);
-		var cmp    = Compander.ar(sel, sel, thresh: 0.24, slopeBelow: 1.0, slopeAbove: 0.42, clampTime: 0.005, relaxTime: 0.085) * 1.72;
-		var st     = Pan2.ar(cmp, pan.clip(-0.8, 0.8)) * env * amp;
-		Out.ar(out, Sanitize.ar(LeakDC.ar(st)).clip2(1.8));
+		var clean  = HPF.ar(rawM, 65);
+		var bpM    = BPF.ar(clean, 1650, 1.15) * 1.45 + (HPF.ar(LPF.ar(clean, 4400), 320) * 0.50);
+		var drv    = asymSat.value(clean * 1.45, 2.4, 0.04);
+		var sel    = Select.ar(modeIdx.clip(0, 4), [clean, MidEQ.ar(clean, 4200, 1.2, 2.0) * 0.92, bpM, (clean * 0.65) + (drv * 0.45), (clean * 0.85) + (drv * 0.30)]);
+		var st     = Pan2.ar(sel, pan.clip(-0.88, 0.88)) * env * amp;
+		Out.ar(out, Sanitize.ar(LeakDC.ar(st)));
 	}).add;
 
 	SynthDef(\\mcElVocalClip2, {
 		arg out = 0, buf = 0, startFr = 0.0, dur = 2.0, rate = 1.0, amp = 1.0, pan = 0.0, modeIdx = 0;
 		var rawS   = PlayBuf.ar(2, buf, BufRateScale.kr(buf) * rate, startPos: startFr, loop: 0);
 		var env    = EnvGen.kr(Env([0, 1, 1, 0], [0.004, (dur - 0.020).max(0.04), 0.016]), doneAction: 2);
-		var clean  = HPF.ar(rawS, 85);
-		var pres   = MidEQ.ar(clean, 2800, 1.0, 2.4);
-		var bpM    = BPF.ar(clean, 1650, 1.15) * 1.50 + (HPF.ar(LPF.ar(clean, 4400), 320) * 0.50);
-		var drv    = asymSat.value(pres * 1.55, 2.8, 0.05);
-		var sel    = Select.ar(modeIdx.clip(0, 4), [pres, MidEQ.ar(clean, 4200, 1.2, 2.4) * 0.9, bpM, (pres * 0.65) + (drv * 0.50), (pres * 0.85) + (drv * 0.35)]);
-		var cmp    = Compander.ar(sel, Mix.ar(sel) * 0.5, thresh: 0.24, slopeBelow: 1.0, slopeAbove: 0.42, clampTime: 0.005, relaxTime: 0.085) * 1.72;
-		var st     = Balance2.ar(cmp[0], cmp[1], pan.clip(-0.8, 0.8)) * env * amp;
-		Out.ar(out, Sanitize.ar(LeakDC.ar(st)).clip2(1.8));
+		var clean  = HPF.ar(rawS, 65);
+		var bpM    = BPF.ar(clean, 1650, 1.15) * 1.45 + (HPF.ar(LPF.ar(clean, 4400), 320) * 0.50);
+		var drv    = asymSat.value(clean * 1.45, 2.4, 0.04);
+		var sel    = Select.ar(modeIdx.clip(0, 4), [clean, MidEQ.ar(clean, 4200, 1.2, 2.0) * 0.92, bpM, (clean * 0.65) + (drv * 0.45), (clean * 0.85) + (drv * 0.30)]);
+		var st     = Balance2.ar(sel[0], sel[1], pan.clip(-0.88, 0.88)) * env * amp;
+		Out.ar(out, Sanitize.ar(LeakDC.ar(st)));
 	}).add;
 
 	// T. Sample-Smooth Control-Bus Automation Ramp SynthDef (Bar-Locked Score Directives!)
@@ -1587,12 +1554,8 @@ ${masterFxInsertLines.join('\n')}
 		var stac  = ev[4];
 		var acc   = ev[5];
 		var csz   = ev[6].max(1);
-		// NEVER attenuate simultaneous drum hits (kick+snare+clap+hat are distinct instruments in separate frequency bands!)
-		// Gentle velocity curve (vel.pow(0.78)) prevents pp acoustic samples (already softly recorded in v1) from double-dipping to -31 dB!
-		var isDrum = (p[\\voiceIsDrum].notNil and: { (p[\\voiceIsDrum][vi] ? 0.0) > 0.5 });
-		var isSubV = (p[\\voiceIsSub].notNil and: { (p[\\voiceIsSub][vi] ? 0.0) > 0.5 });
-		var effVel = if(isSubV) { vel } { vel.pow(0.78) };
-		var amp   = if(isDrum) { effVel.clip(0.10, 1.0) } { (effVel * csz.sqrt.reciprocal).clip(0.10, 1.0) };
+		var isDrm = (p[\\voiceIsDrum].notNil and: { p[\\voiceIsDrum][vi] > 0.5 });
+		var amp   = (vel * if(isDrm) { 1.0 } { csz.sqrt.reciprocal }).clip(0.06, 1.0);
 		var busIx = p[\\voiceBuses][vi].index;
 		var modIx = p[\\ctrl][\\vCcMod][vi].index;
 		var cutIx = p[\\ctrl][\\vCcCut][vi].index;
@@ -1600,7 +1563,7 @@ ${masterFxInsertLines.join('\n')}
 		var pbIx  = p[\\ctrl][\\vPb][vi].index;
 		var wantV = if(vel >= 0.70) { 2 } { 1 };
 		var isAcc = if(acc > 0) { 1.0 } { 0.0 };
-		var z, bk, dm, bPick, rateP, panP, hpfP, lpfP, maxDP, scFire, kBod, granB, snapD, airD, dAmp, snSnp, cArgs;
+		var z, bk, dm, bPick, rateP, panP, hpfP, lpfP, maxDP, scFire, cArgs;
 		var customDef = p[\\customDefs][vi];
 		var customBk  = if(p[\\customUsesBank][vi].notNil) { p[\\activeBank][vi] ? p[\\customUsesBank][vi] } { nil };
 		if(p[\\elOwnedVoices].notNil and: { p[\\elOwnedVoices][vi] == true }) {
@@ -1608,12 +1571,13 @@ ${masterFxInsertLines.join('\n')}
 		} {
 			if(customDef.notNil) {
 				cArgs = [
-					\\out, busIx, \\pbBus, pbIx, \\modBus, modIx, \\cutBus, cutIx, \\resBus, resIx,
+					\\out, busIx, \\kickScOut, p[\\kickScBus].index,
+					\\pbBus, pbIx, \\modBus, modIx, \\cutBus, cutIx, \\resBus, resIx,
 					\\macroA, p[\\ctrl][\\vMacroA][vi].index, \\macroB, p[\\ctrl][\\vMacroB][vi].index,
 					\\midinote, midi.clip(21, 108), \\sustain, dur, \\amp, amp, \\isAcc, isAcc, \\isStac, stac.asFloat
 				];
 				if(customBk.notNil) {
-					z = p[\\pickZone].value(customBk, midi.clip(24, 104), wantV) ? p[\\pickZone].value(p[\\customUsesBank][vi], midi.clip(24, 104), wantV);
+					z = if(isDrm) { p[\\pickRand].value(customBk) } { p[\\pickZone].value(customBk, midi.clip(24, 104), wantV) ? p[\\pickZone].value(p[\\customUsesBank][vi], midi.clip(24, 104), wantV) };
 					if(z.notNil) {
 						cArgs = cArgs ++ [\\buf, z[\\buf].bufnum, \\root, z[\\rootMidi], \\gain, z[\\gain], \\startOffsetSec, z[\\onsetSec] ? 0.0];
 					};
@@ -1777,7 +1741,8 @@ ${fxCustomResetLines ? `${fxCustomResetLines}\n` : ''}		p[\\ctrl][\\dynGain].set
 							p[\\ctrl][\\vCcRev][c[\\vi]].set(c[\\rev]);
 							Synth(\\mcElVocalSection, [
 								\\out, p[\\voiceBuses][c[\\vi]].index, \\buf, c[\\buf].bufnum,
-								\\dur, c[\\dur], \\gain, c[\\gain], \\amp, c[\\amp], \\modeIdx, mIdx, \\bpm, ${scNum(parsedData.baseBpm || 120, 2)}
+								\\dur, c[\\dur], \\gain, c[\\gain], \\amp, c[\\amp], \\modeIdx, mIdx,
+								\\bpm, ${scNum(parsedData.baseBpm || 120, 2)}
 							], p[\\srcGrp]);
 						});
 					};

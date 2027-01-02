@@ -376,7 +376,7 @@ async function runScsynthNrt(oscPath, wavPath, defsDir, channels = 2) {
  * Offline NRT audio proof for a bespoke Voice SynthDef:
  * confirms real non-silent, finite, bounded stereo output over a 1.5s test note.
  */
-export async function proveCustomVoiceSynthDef({ defName, scdCode, usesSampleBank = false }) {
+export async function proveCustomVoiceSynthDef({ defName, scdCode, usesSampleBank = false, isDrum = false }) {
   const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'mc-prove-voice-'));
   try {
     await compileSynthDefsToFiles([scdCode], tmpDir);
@@ -401,22 +401,36 @@ export async function proveCustomVoiceSynthDef({ defName, scdCode, usesSampleBan
       initMsgs.push(oscMessage('/b_allocRead', [0, sampleWav, 0, 0]));
     }
 
-    const noteArgs = [
-      defName, 1000, 0, 1,
-      'out', 0, 'pbBus', 1, 'modBus', 2, 'cutBus', 3, 'resBus', 4, 'macroA', 5, 'macroB', 6,
-      'midinote', { type: 'f', v: 60.0 }, 'sustain', { type: 'f', v: 0.9 }, 'amp', { type: 'f', v: 0.7 },
-      'isAcc', { type: 'f', v: 1.0 }, 'isStac', { type: 'f', v: 0.0 },
-    ];
-    if (usesSampleBank) {
-      noteArgs.push('buf', 0, 'root', { type: 'f', v: 60.0 }, 'gain', { type: 'f', v: 1.0 }, 'startOffsetSec', { type: 'f', v: 0.0 });
-    }
+    const makeNoteArgs = (nodeId, midiNote, sustainSec) => {
+      const a = [
+        defName, nodeId, 0, 1,
+        'out', 0, 'kickScOut', 20, 'pbBus', 1, 'modBus', 2, 'cutBus', 3, 'resBus', 4, 'macroA', 5, 'macroB', 6,
+        'midinote', { type: 'f', v: midiNote }, 'sustain', { type: 'f', v: sustainSec }, 'amp', { type: 'f', v: 0.7 },
+        'isAcc', { type: 'f', v: 1.0 }, 'isStac', { type: 'f', v: 0.0 },
+      ];
+      if (usesSampleBank) {
+        a.push('buf', 0, 'root', { type: 'f', v: midiNote }, 'gain', { type: 'f', v: 1.0 }, 'startOffsetSec', { type: 'f', v: 0.0 });
+      }
+      return a;
+    };
 
-    writeOscScore(oscPath, [
-      { time: 0.0, messages: initMsgs },
-      { time: 0.05, messages: [oscMessage('/s_new', noteArgs)] },
-      { time: 0.45, messages: [oscMessage('/c_set', [5, { type: 'f', v: 0.9 }, 6, { type: 'f', v: 0.8 }])] },
-      { time: 1.45, messages: [oscMessage('/c_set', [0, { type: 'f', v: 0.0 }])] },
-    ]);
+    const bundles = [{ time: 0.0, messages: initMsgs }];
+    if (isDrum) {
+      // Test kick (36), snare (38), and hat (42) so GM-dispatched bespoke drum SynthDefs prove cleanly
+      bundles.push(
+        { time: 0.05, messages: [oscMessage('/s_new', makeNoteArgs(1000, 36.0, 0.35))] },
+        { time: 0.45, messages: [oscMessage('/c_set', [5, { type: 'f', v: 0.85 }, 6, { type: 'f', v: 0.75 }]), oscMessage('/s_new', makeNoteArgs(1001, 38.0, 0.3))] },
+        { time: 0.85, messages: [oscMessage('/s_new', makeNoteArgs(1002, 42.0, 0.2))] },
+        { time: 1.45, messages: [oscMessage('/c_set', [0, { type: 'f', v: 0.0 }])] }
+      );
+    } else {
+      bundles.push(
+        { time: 0.05, messages: [oscMessage('/s_new', makeNoteArgs(1000, 60.0, 0.9))] },
+        { time: 0.45, messages: [oscMessage('/c_set', [5, { type: 'f', v: 0.9 }, 6, { type: 'f', v: 0.8 }])] },
+        { time: 1.45, messages: [oscMessage('/c_set', [0, { type: 'f', v: 0.0 }])] }
+      );
+    }
+    writeOscScore(oscPath, bundles);
 
     await runScsynthNrt(oscPath, wavPath, tmpDir, 2);
     const { samples, numCh } = readFloatWav(wavPath);

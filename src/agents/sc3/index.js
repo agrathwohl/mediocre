@@ -44,15 +44,21 @@ const ARCHETYPES = [
   'drums',
 ];
 
+const DRUM_BANK_OVERRIDE_SCHEMA = z.object({
+  midi: z.number().int().min(27).max(87).describe('GM MIDI drum note number (e.g. 36=kick, 38=snare, 39=clap, 37=rim, 42=closed hat, 46=open hat)'),
+  bank: z.string().describe('Verbatim studio WAV bank name from CATALOG.json (NEVER harmonium)'),
+});
+
 const VOICE_OVERRIDE_SCHEMA = z.object({
   vi: z.number().int().min(0).describe('0-based voice index from the compiled MIDI voice inventory'),
   archetype: z.enum(ARCHETYPES).describe('Fallback SC3 core-UGen archetype (used unless overridden by a customVoiceSpec)'),
   bank: z.string().nullable().describe('Primary bank name verbatim from CATALOG.json (or null for pure synth archetypes)'),
-  trim: z.number().min(0.25).max(2.2).describe('Channel strip gain trim'),
-  pan: z.number().min(-0.88).max(0.88).describe('Stereo pan (-0.88 left .. +0.88 right; keep 0.0 for drums/sub)'),
-  fxSend: z.number().min(0.0).max(1.1).describe('Global FX send amount (0.04 for sub, 0.25-0.85 for acoustic/dub)'),
-  hpf: z.number().min(24).max(320).describe('Baseline surgical high-pass filter Hz'),
-  dynEqFreq: z.number().min(1200).max(8000).optional().describe('Center frequency Hz for envelope-following Dynamic EQ'),
+  drumBankMap: z.array(DRUM_BANK_OVERRIDE_SCHEMA).optional().describe('Optional per-GM-note studio WAV bank picks for a drum voice when using clean WAV playback instead of a bespoke drum SynthDef'),
+  trim: z.number().min(0.0).max(3.0).describe('Channel strip gain trim'),
+  pan: z.number().min(-1.0).max(1.0).describe('Stereo pan (-1.0 left .. +1.0 right)'),
+  fxSend: z.number().min(0.0).max(1.2).describe('Global FX send amount (0.0 for dry / custom-FX-only)'),
+  hpf: z.number().min(20).max(4000).describe('Baseline high-pass filter Hz'),
+  dynEqFreq: z.number().min(800).max(10000).optional().describe('Center frequency Hz for envelope-following Dynamic EQ'),
 });
 
 const CUE_SCHEMA = z.object({
@@ -151,29 +157,29 @@ const ELEVENLABS_VOCAL_PROMPT_SCHEMA = z.object({
 
 const SC3_MIX_PLAN_SCHEMA = z.object({
   fxStyle: z.enum(['dub_space', 'bayreuth_hall', 'chamber_room', 'industrial_void']),
-  masterAmp: z.number().min(0.45).max(0.92),
-  mbSubDepth: z.number().min(0.0).max(1.0).describe('LR4 100 Hz mono sub multiband compression depth'),
-  kickDuck: z.number().min(0.0).max(0.8).describe('Kick-to-sub master ducking depth'),
-  subDuck: z.number().min(0.0).max(0.9).describe('Kick-to-sub voice strip sidechain depth'),
-  glueAmt: z.number().min(0.0).max(0.6).describe('Master bus glue compression depth (keep <=0.20 unless score calls for glue)'),
-  fxAmt: z.number().min(0.15).max(1.0).describe('Global FX return level'),
-  fxDecay: z.number().min(0.4).max(0.92).describe('Global FX reverb room/decay'),
+  masterAmp: z.number().min(0.25).max(1.2).describe('Clean linear master headroom gain (external mastering is handled by Crestiable; aim for natural un-limited peaks around -6 to -3 dBFS)'),
+  mbSubDepth: z.number().min(0.0).max(1.0).describe('Unused on linear master bus (set 0.0 — external mastering handled by Crestiable)'),
+  kickDuck: z.number().min(0.0).max(0.8).describe('Unused on linear master bus (set 0.0 — use subDuck on sub voice strip or bespoke sidechain FX instead)'),
+  subDuck: z.number().min(0.0).max(0.9).describe('Optional kick-to-sub voice strip sidechain depth'),
+  glueAmt: z.number().min(0.0).max(0.6).describe('Unused on linear master bus (set 0.0 — external mastering handled by Crestiable)'),
+  fxAmt: z.number().min(0.0).max(1.2).describe('Global FX return level (set 0.0 if handling all space via bespoke customFxChains)'),
+  fxDecay: z.number().min(0.2).max(0.95).describe('Global FX reverb room/decay'),
   voices: z.array(VOICE_OVERRIDE_SCHEMA),
   customVoiceSpecs: z
     .array(CUSTOM_VOICE_SPEC_SCHEMA)
-    .max(6)
-    .describe('Bespoke core-UGen voice SynthDefs (pure synthesis or hybrid sample+DSP) for voices whose sonic identity goes beyond stock archetypes'),
+    .max(16)
+    .describe('Bespoke core-UGen voice SynthDefs (pure synthesis or hybrid sample+DSP) for ANY non-ElevenLabs voice — INCLUDING DRUMS, sub-bass, synths, and hybrid acoustic instruments'),
   customFxChains: z
     .array(CUSTOM_FX_CHAIN_SCHEMA)
-    .max(8)
-    .describe('Bespoke persistent insert FX / cross-voice sidechain SynthDefs for any voice (including post-ElevenLabs vocal processing!) or master bus when the score or production calls for it'),
+    .max(16)
+    .describe('Bespoke persistent insert FX / cross-voice sidechain SynthDefs for any voice (including post-ElevenLabs vocal processing & drum buses!) or scored creative master FX (NEVER mastering limiters!)'),
   automationRamps: z
     .array(AUTOMATION_RAMP_SCHEMA)
-    .max(80)
+    .max(160)
     .describe('Bar-locked smooth control ramps and cues animating customFxChains, voice macros, strips, and global FX across the score'),
   cues: z.array(CUE_SCHEMA).describe('Legacy bar-locked basic EQ/gate cues (supplemented by automationRamps)'),
   elevenLabsVocalPrompt: ELEVENLABS_VOCAL_PROMPT_SCHEMA.nullable().describe('When lyrics/vocalSections are present, author the exact ElevenLabs /v1/music style prompt directly from the score and brief (null if no lyrics)'),
-  vocalStrategy: z.string().describe('Brief note on vocal handling (ElevenLabs stems always played \\dry if lyrics present, else studio vocal samples or bespoke SC3 synth)'),
+  vocalStrategy: z.string().describe('Brief note on vocal handling (ElevenLabs stems always played \\dry if lyrics present, with SC3 customFxChains handling dub/reverb/FX)'),
   mixNotes: z.string().describe('Concise summary of bespoke SynthDefs, FX chains, and realized score directives'),
 });
 
@@ -278,37 +284,42 @@ export async function designSc3MixWithAgent({
           .join('\n')
       : '(No inline score annotations or comments found.)';
 
-    const bankCatalogList = [...validBanks].sort().join(', ');
+    const allBankList = [...validBanks].sort();
+    const bankCatalogList = allBankList.join(', ');
+    const drumPercBankList = allBankList
+      .filter((b) => /(kick|snare|clap|rim|hh_|hat|tom|cymb|ride|crash|china|timbale|perc|taiko|gong|woodblock|clave|cowbell|shaker|vibraslap|tri_|anvil|brake|slit|slapstick)/i.test(b))
+      .join(', ');
     const genreContext = `${companionCtx.genre} (${companionCtx.classicalGenre} × ${companionCtx.modernGenre})${companionCtx.style ? ` | Style: ${companionCtx.style}` : ''}`;
 
     const { output } = await generateText({
       model,
       output: Output.object({ schema: SC3_MIX_PLAN_SCHEMA }),
-      system: `You are an elite SuperCollider 3 sound-design architect & mastering engineer building a bespoke 24-bit / 48 kHz real-time multi-channel SuperCollider patch (ZERO SoundFonts/SF2!).
+      system: `You are an elite SuperCollider 3 sound-design architect & mix engineer building a bespoke 24-bit / 48 kHz real-time multi-channel SuperCollider patch (ZERO SoundFonts/SF2!).
 
-CORE PHILOSOPHY — NEVER LAZILY FALL BACK TO STOCK SYNTHS WHEN THE SCORE DEMANDS BESPOKE SOUND DESIGN:
-1. Map EVERY voice (0..${parsedData.numVoices - 1}) to a safe baseline archetype + verbatim studio WAV bank (never invent bank names, NEVER assign "harmonium" — use "free_reed" or "accordion").
-2. BESPOKE VOICE SYNTHDEFS (\`customVoiceSpecs\`, up to 6 per movement):
-   - Keep pure traditional acoustic instruments (orchestral strings, brass, choir, marimba, kit drums) on clean 48 kHz studio WAV banks UNLESS the score calls for an extended/hybrid transformation (e.g., cello melting into warped tape, contact-miked steel/I-beams, Partch glass carboys, hyperpop metallic chrome leads, glitching granular synths, stochastic noise/feedback masses, screaming formant shredders).
-   - For ANY voice whose sonic identity transcends the 15 stock archetypes (or hybrid sample+DSP morphs), emit a \`customVoiceSpecs\` entry! Set \`usesSampleBank\` to a verbatim studio WAV bank if it should morph real recorded audio through custom DSP, or \`null\` for pure core-UGen synthesis.
+YOU OWN THE CREATIVE SOUND DESIGN AND MIX FOR THIS PIECE — DO NOT RELY ON CANNED TEMPLATES:
+1. Map EVERY voice (0..${parsedData.numVoices - 1}) to a baseline archetype + verbatim studio WAV bank (never invent bank names, NEVER assign "harmonium" — use "free_reed" or "accordion"), and freely set your own musical \`trim\`, \`pan\`, \`fxSend\`, and \`hpf\` values.
+2. BESPOKE VOICE SYNTHDEFS (\`customVoiceSpecs\`, up to 16 per movement — ALL NON-ELEVENLABS VOICES UNLOCKED, INCLUDING DRUMS!):
+   - You have COMPLETE creative freedom to author bespoke SynthDefs for drums, sub-bass, synths, percussion, and extended/hybrid acoustic instruments!
+   - DRUM VOICES ARE FULLY UNLOCKED: Do NOT settle for a generic kit when the genre/score calls for a distinctive drum sound! You may EITHER:
+     (a) emit a \`customVoiceSpecs\` entry on the drum voice to synthesize or hybrid-sculpt a bespoke piece-specific drum kit dispatched by GM \`midinote\` (35/36 kick, 38/40 snare, 39 clap, 37 rim, 42/44/46 hats, 41..50 toms, cymbals) with \`kickScOut\` sidechain output, OR
+     (b) provide a custom \`drumBankMap\` on the drum voice mapping GM notes to your chosen verbatim 48 kHz studio WAV banks from \`CATALOG.json\` (note: avoid quiet/thin banks like \`rust_snare\`, \`perc_snare_orch\`, \`hh_cl_vcsl\`, \`perc_bdrum\` unless deliberately desired) and pair it with a bespoke drum-bus \`customFxChains\` processor!
+   - Keep pure traditional acoustic instruments (orchestral strings, brass, choir, marimba, trumpet) on clean 48 kHz studio WAV banks when natural acoustic realism serves the piece, OR morph them via hybrid \`usesSampleBank\` + custom DSP / \`customFxChains\` whenever the score or production calls for transformation (e.g., Harmon-muted dub trumpet into tape delay, cello melting into warped tape, contact-miked metal, hyperpop chrome leads, glitching granular synths).
    - ELEVENLABS API CALLS ARE ALWAYS DRY; SC3 HANDLES ALL POST-PRODUCTION FX:
-     * NEVER override lyrical solo vocal voices (\`LYRICS\`) with a \`customVoiceSpecs\` SynthDef — ElevenLabs synthesizes the vocal stem.
-     * In \`elevenLabsVocalPrompt\` (\`globalStyles\`, \`negativeGlobalStyles\`, \`sectionStyles\`), ALWAYS ask ElevenLabs for a raw, dry, unaccompanied studio vocal performance (never ask ElevenLabs to bake reverb, delay, or FX into the API audio!) while specifying the exact vocal performance/delivery the score requires (e.g., raw harsh screaming, guttural shrieks, intimate whisper, operatic soprano, etc.).
-     * THEN, once SC3 receives that clean dry vocal stem back onto its voice bus, SC3 CAN AND SHOULD process it with \`customFxChains\` (overdrive/distortion, formant/chrome warping, dub delay throws, megaphone/bandpass, spatialization, sidechain, etc.) whenever the score or proper production calls for it!
-3. BESPOKE INSERT FX & SIDECHAIN CHAINS (\`customFxChains\`, up to 8 per movement — ANY VOICE INCLUDING VOCALS, OR MASTER):
+     * NEVER override lyrical vocal voices (\`LYRICS\`) with a \`customVoiceSpecs\` SynthDef — ElevenLabs synthesizes the vocal stem.
+     * In \`elevenLabsVocalPrompt\` (\`globalStyles\`, \`negativeGlobalStyles\`, \`sectionStyles\`), ALWAYS ask ElevenLabs for a raw, dry, unaccompanied studio vocal performance (never ask ElevenLabs to bake reverb, delay, or FX into the API audio, and never include copyrighted artist names!) while specifying the EXACT vocal delivery, dialect, accent, and timbre the score/genre requires (e.g., South London Jamaican patois slang dub toasting/singing, raw harsh screaming, intimate dub-noir whisper, operatic soprano, etc.).
+     * THEN, once SC3 receives that clean dry vocal stem back onto its voice bus, author \`customFxChains\` on the vocal bus (dub tape echo throws, spring reverb, filtering, overdrive, spatialization, BBCut2 chopping, etc.) whenever the score or genre calls for it!
+3. BESPOKE INSERT FX & SIDECHAIN CHAINS (\`customFxChains\`, up to 16 per movement — ANY VOICE INCLUDING VOCALS & DRUMS):
    - Read EVERY extracted inline score directive (\`% ...\` and \`"^..."\`) AND Section 6 Audio Processing note below!
-   - Turn real sonic instructions from the score (tape sag/wow/flutter, bitcrush/sample-rate reduction, wavefolding/overdrive, dub delay throws, ring-modulation, spectral pitch-shift clouds, resonant filtering, cross-voice sidechain ducking where one voice ducks others via \`sidechainVi\`, stereo width/orbit sweeps) into concrete \`customFxChains\`!
+   - Turn real sonic instructions from the score and production style (dub tape echo throws, spring tanks, tape sag/wow/flutter, bitcrush, wavefolding/overdrive, ring-mod, spectral pitch-shift clouds, resonant filtering, cross-voice sidechain ducking via \`sidechainVi\`, stereo width/orbit sweeps) into concrete \`customFxChains\`!
    - When an FX chain only engages during specific bars/sections, set \`defaultAmt: 0.0\` and animate \`amt\`, \`paramA\`, \`paramB\` with bar-locked \`automationRamps\`.
-   - Every FX chain MUST cite the real score directive(s) or Section 6 line(s) in \`scoreQuotes\`.
+   - Every FX chain MUST cite the real score directive(s), Section 6 line(s), or genre production rationale in \`scoreQuotes\`.
 4. BAR-LOCKED SMOOTH AUTOMATION (\`automationRamps\`):
-   - Schedule smooth ramps (\`startVal !== endVal\`) and exact bar hits for your \`customFxChains\`, \`customVoiceSpecs\` macros (\`macroA\`/\`macroB\`), strip controls (\`hpf\`, \`lpf\`, \`trim\`, \`pan\`, \`fxSend\`, \`dynEq\`), and global controls (\`fxAmt\`, \`fxDecay\`, \`glueAmt\`, \`mbSubDepth\`, \`hardGate\`).
-5. MIX DISCIPLINE (NON-NEGOTIABLE — PREVENT SUB-BASS DROWNING VOCALS & DRUMS):
-   - Keep drums & sub-bass panned dead center (\`pan=0.0\`) and sub-bass \`fxSend <= 0.06\`.
-   - Sub-bass voices (\`isSub\`, 808, Reese, Marimba Eroica sub): keep \`trim <= 0.85\` (typically \`0.68-0.82\`) — NEVER assign \`trim >= 0.95\` to a sub-bass voice!
-   - Lead vocals (ElevenLabs sung/spoken/MC/crowd voices) and main kit drums (kick/snare/clap): keep prominent foreground \`trim\` (\`1.15-1.35\`).
-   - Sharp resonant bells, glass carboys, cloud-chamber bowls, and piercing sirens: keep \`trim <= 0.72\` so they never mask vocals or snare/clap transients.
-   - When the score/Section 6 asks for BBCut2-style vocal chopping, stutter slicing, or glitching on a vocal voice, author a dedicated \`customFxChains\` rhythmic stutter/chopper insert on that vocal bus (and/or use mode \`\\bbcut\`)!
-   - Do NOT invent un-scored master mud/compression; keep \`glueAmt <= 0.18\` unless the score/style calls for heavy bus glue.`,
+   - Schedule smooth ramps (\`startVal !== endVal\`) and exact bar hits for your \`customFxChains\`, \`customVoiceSpecs\` macros (\`macroA\`/\`macroB\`), strip controls (\`hpf\`, \`lpf\`, \`trim\`, \`pan\`, \`fxSend\`, \`dynEq\`, \`detune\`), and global controls (\`fxAmt\`, \`fxDecay\`, \`hardGate\`).
+5. ZERO IN-PATCH MASTERING & BASIC MIX GUIDANCE (CRESTIABLE HANDLES MASTERING EXTERNALLY ON 32-BIT FLOAT OUTPUT):
+   - Audio is captured in 32-bit IEEE float WAV (zero source-level clipping) and mastered/limited externally after capture by Crestiable.
+   - NEVER design mastering limiters, brickwall peak guards, master-bus glue compressors, or multiband sub-governors on \`mainSumBus\` (\`targetVis: [-1]\`)! Reserve \`targetVis: [-1]\` strictly for explicitly scored creative effects (e.g., tape pull-up/stop, dub mute drop, resonant master filter sweep).
+   - Set \`mbSubDepth: 0.0\`, \`kickDuck: 0.0\`, \`glueAmt: 0.0\` (the master bus is a pure linear summer).
+   - Basic mix guidance: for electronic, dub, club, dancehall, grime, breakcore, or footwork-inspired pieces with drums, make the drums and vocals prominent and forward in the mix. Use \`subDuck\` (on sub-bass voice strips) or bespoke voice-bus sidechain FX when kick-to-sub ducking is desired — never duck the master bus!`,
       prompt: `Piece: "${parsedData.title}"
 Genre: ${genreContext}
 Duration: ${parsedData.durationSec}s | Bars: ${parsedData.totalBars} | Base BPM: ${parsedData.baseBpm} | Base Meter: ${parsedData.baseMeter}
@@ -325,44 +336,41 @@ ${directiveSummary}
 
 Available Central Studio WAV Banks (verbatim names from CATALOG.json):
 ${bankCatalogList || '(catalog unavailable — keep baseline banks)'}
-${reusableDefs.length ? `\nReusable Studio SynthDef Vault: ${reusableDefs.join(', ')}\n` : ''}
+${drumPercBankList ? `\nAvailable Drum & Percussion Studio WAV Banks (for drumBankMap or hybrid usesSampleBank — or synthesize your own bespoke drum kit SynthDef freely!):\n${drumPercBankList}\n` : ''}${reusableDefs.length ? `\nReusable Studio SynthDef Vault: ${reusableDefs.join(', ')}\n` : ''}
 THIS Piece's Companion Section 6 Audio Processing Suggestions:
-${companionCtx.section6Text || '(None provided — honor the inline score directives above and keep clean studio balance.)'}${revisionDirective ? `\n\n## ⚠️ ORCHESTRATOR AUDIO-CRITIC REVISION DIRECTIVE (MANDATORY — BASED ON REAL HEARD AUDIO)\nA prior SC3 render of this movement was listened to and reviewed by the Orchestrator. You MUST specifically address this revision directive in your voice trims/banks, bespoke SynthDefs, FX chains, and automation ramps:\n${revisionDirective}${Array.isArray(preserveHighlights) && preserveHighlights.length > 0 ? `\n\nWORKING MOMENTS TO PRESERVE (DO NOT BREAK THESE):\n${preserveHighlights.map((h) => `- ${h}`).join('\n')}` : ''}` : ''}`,
+${companionCtx.section6Text || '(None provided — honor the inline score directives above and keep clean studio balance.)'}${revisionDirective ? `\n\n## REVISION DIRECTIVE:\n${revisionDirective}${Array.isArray(preserveHighlights) && preserveHighlights.length > 0 ? `\n\nWORKING MOMENTS TO PRESERVE:\n${preserveHighlights.map((h) => `- ${h}`).join('\n')}` : ''}` : ''}`,
     });
 
-    // Merge validated voice overrides onto baseline
+    // Merge LLM voice plan onto baseline WITHOUT overriding the LLM's mixing/panning/trim/drum decisions!
     const mergedVoices = baseline.voices.map((bv) => {
       const ov = output.voices.find((x) => x.vi === bv.vi);
       if (!ov) return { ...bv };
       const safeBank =
-        ov.bank && (validBanks.size === 0 || validBanks.has(ov.bank))
+        ov.bank && ov.bank !== 'harmonium' && (validBanks.size === 0 || validBanks.has(ov.bank))
           ? ov.bank
           : bv.bank;
-      const resolvedIsSub =
-        ov.archetype === 'subBass' ||
-        bv.isSub ||
-        /\b(sub\b|sub808|808|reese|sub[\s_-]?bass)/i.test(`${bv.id} ${bv.name}`);
-      const isVoc = bv.hasLyrics || /\b(vocal|vox|voice|voix|mc\b|singer|narrat|gang|choir|chorus|scream)/i.test(`${bv.id} ${bv.name}`);
-      const isBell = /\b(bowl|bell|glass|carboy|chime|glock)/i.test(`${bv.id} ${bv.name}`);
-      const safeTrim = resolvedIsSub
-        ? Math.min(ov.trim, 0.85)
-        : bv.archetype === 'drums'
-          ? Math.max(ov.trim, 1.05)
-          : isVoc
-            ? Math.max(ov.trim, 1.15)
-            : isBell
-              ? Math.min(ov.trim, 0.78)
-              : ov.trim;
+      let drumBankMap = null;
+      if (Array.isArray(ov.drumBankMap) && ov.drumBankMap.length > 0) {
+        const cleanMap = {};
+        for (const entry of ov.drumBankMap) {
+          const bk = sanitizeSym(entry.bank, '');
+          if (bk && bk !== 'harmonium' && (validBanks.size === 0 || validBanks.has(bk))) {
+            cleanMap[Math.round(entry.midi)] = bk;
+          }
+        }
+        if (Object.keys(cleanMap).length > 0) drumBankMap = cleanMap;
+      }
       return {
         ...bv,
-        archetype: bv.archetype === 'drums' ? 'drums' : ov.archetype,
-        bank: bv.archetype === 'drums' ? bv.bank : safeBank,
-        trim: Number(safeTrim.toFixed(3)),
-        pan: resolvedIsSub || bv.archetype === 'drums' ? 0.0 : ov.pan,
-        fxSend: resolvedIsSub ? Math.min(0.06, ov.fxSend) : ov.fxSend,
+        archetype: ov.archetype || bv.archetype,
+        bank: safeBank,
+        drumBankMap,
+        trim: ov.trim,
+        pan: ov.pan,
+        fxSend: ov.fxSend,
         hpf: ov.hpf,
         dynEqFreq: ov.dynEqFreq ?? bv.dynEqFreq,
-        isSub: resolvedIsSub,
+        isSub: ov.archetype === 'subBass' || bv.isSub,
       };
     });
 
@@ -373,12 +381,13 @@ ${companionCtx.section6Text || '(None provided — honor the inline score direct
     const usedDefNames = new Set();
 
     if (designBespoke) {
-      // 1. Bespoke Voice SynthDefs
+      // 1. Bespoke Voice SynthDefs — ALL non-ElevenLabs voices unlocked, INCLUDING DRUMS!
       const validVoiceSpecs = (output.customVoiceSpecs || []).filter((sp) => {
         const v = mergedVoices[sp.vi];
-        if (!v || v.archetype === 'drums') return false;
-        // NEVER override lyrical voices that ElevenLabs (or studio choir) owns!
-        if (v.hasLyrics && parsedData.vocals?.hasLyrics) {
+        if (!v) return false;
+        // Don't replace lyrical vocal voices that ElevenLabs audio stems own (use customFxChains on those buses instead)
+        const pv = parsedData.voices?.[sp.vi];
+        if ((v.hasLyrics || pv?.hasLyrics) && parsedData.vocals?.hasLyrics) {
           return false;
         }
         return true;
@@ -388,8 +397,9 @@ ${companionCtx.section6Text || '(None provided — honor the inline score direct
         console.log(`  🔬 Authoring & NRT-proving ${validVoiceSpecs.length} bespoke voice SynthDef(s)...`);
         const voiceResults = await runPool(validVoiceSpecs, 3, async (sp) => {
           const v = mergedVoices[sp.vi];
+          const isDrumVoice = Boolean(v.archetype === 'drums' || parsedData.voices?.[sp.vi]?.isDrum);
           const safeBank =
-            sp.usesSampleBank && (validBanks.size === 0 || validBanks.has(sp.usesSampleBank))
+            sp.usesSampleBank && sp.usesSampleBank !== 'harmonium' && (validBanks.size === 0 || validBanks.has(sp.usesSampleBank))
               ? sp.usesSampleBank
               : null;
           let defName = sanitizeSym(sp.defName, 'mcCustom_');
@@ -399,10 +409,11 @@ ${companionCtx.section6Text || '(None provided — honor the inline score direct
           let designed = await designCustomSynthDef({
             defName,
             voiceName: v.name,
-            voiceRole: `vi=${v.vi} (abcV=${v.abcV}, MIDI ${v.minMidi}..${v.maxMidi})`,
+            voiceRole: `vi=${v.vi} (abcV=${v.abcV}, ${isDrumVoice ? 'DRUM KIT ch10, ' : ''}MIDI ${v.minMidi ?? parsedData.voices?.[sp.vi]?.minMidi ?? 36}..${v.maxMidi ?? parsedData.voices?.[sp.vi]?.maxMidi ?? 84})`,
             prompt: sp.designBrief,
             genreContext,
             usesSampleBank: safeBank,
+            isDrum: isDrumVoice,
             macroADesc: sp.macroADesc,
             macroBDesc: sp.macroBDesc,
           });
@@ -418,16 +429,18 @@ ${companionCtx.section6Text || '(None provided — honor the inline score direct
               defName: designed.defName,
               scdCode: designed.scdCode,
               usesSampleBank: Boolean(safeBank),
+              isDrum: isDrumVoice,
             });
             if (!proof.ok) {
               // One targeted repair attempt using exact scsynth -N measurement feedback!
               const repaired = await designCustomSynthDef({
                 defName,
                 voiceName: v.name,
-                voiceRole: `vi=${v.vi} (abcV=${v.abcV})`,
-                prompt: `${sp.designBrief}\n\nOFFLINE AUDIO PROOF FAILED: ${proof.reason}. Fix gain staging/envelope/UGen wiring so a 0.9s note produces healthy finite stereo audio (-24 to -4 dBFS peak, 0 NaNs).`,
+                voiceRole: `vi=${v.vi} (abcV=${v.abcV}${isDrumVoice ? ', DRUM KIT ch10' : ''})`,
+                prompt: `${sp.designBrief}\n\nOFFLINE AUDIO PROOF FAILED: ${proof.reason}. Fix gain staging/envelope/UGen wiring so test note(s) produce healthy finite stereo audio (-24 to -4 dBFS peak, 0 NaNs).`,
                 genreContext,
                 usesSampleBank: safeBank,
+                isDrum: isDrumVoice,
                 macroADesc: sp.macroADesc,
                 macroBDesc: sp.macroBDesc,
               });
@@ -436,6 +449,7 @@ ${companionCtx.section6Text || '(None provided — honor the inline score direct
                   defName: repaired.defName,
                   scdCode: repaired.scdCode,
                   usesSampleBank: Boolean(safeBank),
+                  isDrum: isDrumVoice,
                 });
                 if (proof2.ok) {
                   designed = repaired;
@@ -483,10 +497,16 @@ ${companionCtx.section6Text || '(None provided — honor the inline score direct
         }
       }
 
-      // 2. Bespoke Insert FX & Sidechain SynthDefs (any voice including dry ElevenLabs vocal stems, or master bus -1)
+      // 2. Bespoke Insert FX & Sidechain SynthDefs (any voice including dry ElevenLabs vocal stems & drums, or scored creative master FX — NEVER mastering limiters!)
+      const masterLimiterRe = /(limiter|peak_?guard|verdict_?guard|governor|master_?comp|bus_?limit|bus_?comp|brickwall)/i;
       const validFxSpecs = (output.customFxChains || []).filter((fx) => {
         const cleanTargets = (fx.targetVis || []).filter((t) => t === -1 || (t >= 0 && t < mergedVoices.length));
-        return cleanTargets.length > 0;
+        if (cleanTargets.length === 0) return false;
+        if (cleanTargets.includes(-1) && masterLimiterRe.test(`${fx.id || ''} ${fx.defName || ''} ${fx.designBrief || ''}`)) {
+          console.log(`  🛡️ Skipping master-bus mastering/limiter FX "${fx.defName || fx.id}" (external mastering handled by Crestiable).`);
+          return false;
+        }
+        return true;
       });
 
       if (validFxSpecs.length > 0) {
@@ -717,6 +737,11 @@ ${companionCtx.section6Text || '(None provided — honor the inline score direct
     for (const v of mergedVoices) {
       if (v.bank) bankSet.add(v.bank);
       if (v.customUsesBank) bankSet.add(v.customUsesBank);
+      if (v.drumBankMap) {
+        for (const db of Object.values(v.drumBankMap)) {
+          if (db) bankSet.add(db);
+        }
+      }
       for (const ab of v.altBanks || []) {
         if (ab) bankSet.add(ab);
       }

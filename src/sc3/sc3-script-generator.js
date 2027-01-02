@@ -62,8 +62,8 @@ export function generateSc3RunnerScript({
 # Duration:    ${Number(durationSec || 0).toFixed(2)}s (default capture window: ${captureSec}s)
 #
 # Usage:
-#   ./$(basename "$0") --silent                 # 100% silent 24-bit/48kHz stereo + multitrack WAV capture (SPEAKER_LEAKS=0)
-#   ./$(basename "$0") --play                   # Play live on speakers while capturing 24-bit/48kHz WAVs
+#   ./$(basename "$0") --silent                 # 100% silent 32-bit float/48kHz stereo + multitrack WAV capture (SPEAKER_LEAKS=0)
+#   ./$(basename "$0") --play                   # Play live on speakers while capturing 32-bit float/48kHz WAVs
 #   ./$(basename "$0") --live-only              # Audition live on speakers without writing WAV files
 #   ./$(basename "$0") --silent --stereo-only   # Silent stereo WAV only (skip multitrack stem WAV)
 #   ./$(basename "$0") --play --start 30 --end 90  # Audition + capture a 60s slice
@@ -139,8 +139,8 @@ if ! jack_lsp >/dev/null 2>&1; then
 fi
 
 mkdir -p "$OUT_DIR"
-OUT_ST="\${OUT_DIR}/\${STEM}-stereo-24bit-48kHz.wav"
-OUT_MT="\${OUT_DIR}/\${STEM}-multitrack-\${NUM_CH}ch-24bit-48kHz.wav"
+OUT_ST="\${OUT_DIR}/\${STEM}-stereo-32f-48kHz.wav"
+OUT_MT="\${OUT_DIR}/\${STEM}-multitrack-\${NUM_CH}ch-32f-48kHz.wav"
 SCLOG="\${OUT_DIR}/\${STEM}-sc3.log"
 
 # Calculate capture/playback duration for the requested window
@@ -347,20 +347,20 @@ else
 fi
 
 if [[ "$LIVE_ONLY" -eq 0 ]]; then
-  jack_capture -B 32.0 -f wav -b 24 -d "$CAP_DUR" --disable-console \\
+  jack_capture -B 32.0 -f wav -b FLOAT -d "$CAP_DUR" --disable-console \\
     --port "\${CLIENT}:output_1" --port "\${CLIENT}:output_2" "$OUT_ST" >/dev/null 2>&1 &
   JC1=$!
 
   if [[ "$STEREO_ONLY" -eq 0 ]]; then
     MT_FMT="wav"
-    EST_BYTES=$(python3 -c "print(int($NUM_CH) * 3 * 48000 * int($CAP_DUR))")
+    EST_BYTES=$(python3 -c "print(int($NUM_CH) * 4 * 48000 * int($CAP_DUR))")
     if [[ "$EST_BYTES" -gt 3900000000 ]]; then
       MT_FMT="rf64"
       echo "  [RF64 Guard]     Estimated multitrack ~\${EST_BYTES} bytes > 3.9GB: using -f rf64 to prevent 4GB RIFF split."
     fi
     PORT_ARGS=()
     for p in $(seq 1 "$NUM_CH"); do PORT_ARGS+=(--port "\${CLIENT}:output_\${p}"); done
-    jack_capture -B 32.0 -f "$MT_FMT" -b 24 -d "$CAP_DUR" --disable-console \\
+    jack_capture -B 32.0 -f "$MT_FMT" -b FLOAT -d "$CAP_DUR" --disable-console \\
       "\${PORT_ARGS[@]}" "$OUT_MT" >/dev/null 2>&1 &
     JC2=$!
   fi
