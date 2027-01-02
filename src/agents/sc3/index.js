@@ -326,10 +326,7 @@ YOU OWN THE CREATIVE SOUND DESIGN AND MIX FOR THIS PIECE — DO NOT RELY ON CANN
    - Audio is captured in 32-bit IEEE float WAV (zero source-level clipping) and mastered/limited externally after capture by Crestiable.
    - NEVER design mastering limiters, brickwall peak guards, master-bus glue compressors, or multiband sub-governors on \`mainSumBus\` (\`targetVis: [-1]\`)! Reserve \`targetVis: [-1]\` strictly for explicitly scored creative effects (e.g., tape pull-up/stop, dub mute drop, resonant master filter sweep).
    - Set \`mbSubDepth: 0.0\`, \`kickDuck: 0.0\`, \`glueAmt: 0.0\` (the master bus is a pure linear summer).
-    - Basic mix guidance:
-      * For electronic, dub, club, dancehall, grime, breakcore, or footwork-inspired pieces with drums, make the drums and vocals prominent and forward in the mix.
-      * Raw dry ElevenLabs vocal clips/sections (\`ELEVENLABS_VOCAL_STEM\`) arrive around -18 to -23 dBFS RMS (much quieter than raw synthesized sub-bass, fuzz, sirens, or drums). ALWAYS keep \`ELEVENLABS_VOCAL_STEM\` voices unmistakably loud, clear, and upfront over the entire mix (set vocal \`trim\` generously around \`1.8..2.8\` and/or author a clean vocal presence/leveling \`customFxChain\` on the vocal bus, while keeping sub/fuzz/siren/drone trims balanced around \`0.55..0.90\` so nothing ever drowns out the vocals!).
-      * Use \`subDuck\` (on sub-bass voice strips) or bespoke voice-bus sidechain FX when kick-to-sub ducking is desired — never duck the master bus!`,
+    - Basic mix guidance: for electronic, dub, club, dancehall, grime, breakcore, or footwork-inspired pieces with drums, make the drums and vocals prominent and forward in the mix. Raw dry ElevenLabs vocal stems arrive around -18 to -23 dBFS RMS, so balance vocal trims/FX so vocals sit clearly upfront in the mix. Use \`subDuck\` (on sub-bass voice strips) or bespoke voice-bus sidechain FX when kick-to-sub ducking is desired — never duck the master bus!`,
       prompt: `Piece: "${parsedData.title}"
 Genre: ${genreContext}
 Duration: ${parsedData.durationSec}s | Bars: ${parsedData.totalBars} | Base BPM: ${parsedData.baseBpm} | Base Meter: ${parsedData.baseMeter}
