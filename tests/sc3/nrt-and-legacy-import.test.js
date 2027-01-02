@@ -255,4 +255,11 @@ describe('Default NRT (scsynth -N) mode & Non-Destructive Legacy ElevenLabs Impo
     expect(ok.vocalClips[0].vi).toBe(3);
     expect(ok.vocalClips[0].triggers[0].t0).toBe(42.5);
   });
+
+  test('parseSc3AssetsManifestText extracts ownedVoiceIndices from vocalClips with nested triggers parens', () => {
+    const scdText = `(\n~sc3Assets = (\n\tvocalSections: [],\n\tvocalClips: [\n\t\t(slug: "mc_1", vi: 5, muteMidi: true, dur: 2.0, onsets: [0], path: "/tmp/a.wav", triggers: [(t0: 1.0, amp: 1.0, pan: 0.0, rate: 1.0, dspMode: \\megaphone, cutMode: \\full), (t0: 5.0, amp: 1.0, pan: 0.0, rate: 1.0, dspMode: \\dry, cutMode: \\full)]),\n\t\t(slug: "gang_1", vi: 6, muteMidi: true, dur: 1.5, onsets: [0], path: "/tmp/b.wav", triggers: [(t0: 2.0, amp: 1.0, pan: 0.0, rate: 1.0, dspMode: \\dry, cutMode: \\full)])\n\t],\n\tfoleyBanks: (),\n\tfoleyTriggers: []\n);\n)\n`;
+    const parsed = parseSc3AssetsManifestText(scdText);
+    expect(parsed.ownedVoiceIndices).toEqual([5, 6]);
+    expect(parsed.counts.vocalClips).toBe(2);
+  });
 });

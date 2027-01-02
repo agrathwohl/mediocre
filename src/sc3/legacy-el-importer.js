@@ -61,11 +61,14 @@ export function parseSc3AssetsManifestText(scdText, { normalizeDry = true } = {}
 
   const ownedVoiceSet = new Set();
   const extractOwnedVis = (block) => {
-    const entryRe = /\(([^()]*\bvi:\s*(\d+)[^()]*)\)/g;
+    // Match each clip/section entry starting at `slug:` even when nested `triggers: [(t0: ...)]` parens appear inside
+    const entryRe = /\bslug:\s*"[^"]*"([\s\S]*?)(?=\bslug:\s*"|$)/g;
     let em;
     while ((em = entryRe.exec(block)) !== null) {
       const body = em[1];
-      const vi = Number(em[2]);
+      const viMatch = body.match(/\bvi:\s*(\d+)/);
+      if (!viMatch) continue;
+      const vi = Number(viMatch[1]);
       const muteFalse = /\bmuteMidi:\s*false\b/.test(body);
       if (!muteFalse && Number.isFinite(vi)) ownedVoiceSet.add(vi);
     }

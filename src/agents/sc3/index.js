@@ -265,7 +265,7 @@ export async function designSc3MixWithAgent({
     const voiceSummary = parsedData.voices
       .map(
         (v) =>
-          `vi=${v.vi} | id=${v.id} | abcV=${v.abcV} | name="${v.name}" | ch=${v.channel} | prog=${v.program ?? 'drum'} | notes=${v.events} | midi=${v.minMidi}..${v.maxMidi} (avg ${v.avgMidi}) | ccs=${v.ccs} | pbs=${v.pbs} | micro=${v.microtonalNotes || 0}${v.hasLyrics ? ' | LYRICS' : ''}`
+          `vi=${v.vi} | id=${v.id} | abcV=${v.abcV} | name="${v.name}" | ch=${v.channel} | prog=${v.program ?? 'drum'} | notes=${v.events} | midi=${v.minMidi}..${v.maxMidi} (avg ${v.avgMidi}) | ccs=${v.ccs} | pbs=${v.pbs} | micro=${v.microtonalNotes || 0}${v.hasLyrics ? ' | ELEVENLABS_VOCAL_STEM (LYRICS)' : ''}`
       )
       .join('\n');
 
