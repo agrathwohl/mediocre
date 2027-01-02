@@ -350,7 +350,7 @@ ${customCases ? `${customCases}\n` : ''}\t\t\t{ dm == 36 } { bPick = if(0.65.coi
 \t\t\tz = p[\\pickRand].value(bPick);
 \t\t\tif(z.isNil) { z = p[\\pickRand].value(\\snare_elec) ? p[\\pickRand].value(\\kick_elec) };
 \t\t\tif(z.notNil) {
-\t\t\t\ts.makeBundle(0.04, {
+\t\t\t\tp[\\emitBundle].value({
 \t\t\t\t\tSynth(\\mcStudioDrum, [
 \t\t\t\t\t\t\\out, busIx, \\kickScOut, p[\\kickScBus].index, \\buf, z[\\buf].bufnum, \\gain, z[\\gain],
 \t\t\t\t\t\t\\startOffsetSec, z[\\onsetSec] ? 0.0,
@@ -364,7 +364,7 @@ ${customCases ? `${customCases}\n` : ''}\t\t\t{ dm == 36 } { bPick = if(0.65.coi
 
     if (arch === 'subBass') {
       return `\t\t{ vi == ${idx} } { // ${scStr(v.name)} [subBass]
-\t\t\ts.makeBundle(0.04, {
+\t\t\tp[\\emitBundle].value({
 \t\t\t\tSynth(\\mcSubReese, [
 \t\t\t\t\t\\out, busIx, \\pbBus, pbIx, \\cutBus, cutIx, \\midinote, midi.clip(24, 64),
 \t\t\t\t\t\\sustain, dur, \\amp, amp, \\isAcc, isAcc, \\reeseAmt, ${scNum(v.reeseAmt ?? 0.0, 2)}
@@ -374,7 +374,7 @@ ${customCases ? `${customCases}\n` : ''}\t\t\t{ dm == 36 } { bPick = if(0.65.coi
     }
     if (arch === 'acid303') {
       return `\t\t{ vi == ${idx} } { // ${scStr(v.name)} [acid303]
-\t\t\ts.makeBundle(0.04, {
+\t\t\tp[\\emitBundle].value({
 \t\t\t\tSynth(\\mcTB303, [
 \t\t\t\t\t\\out, busIx, \\pbBus, pbIx, \\cutBus, cutIx, \\resBus, resIx,
 \t\t\t\t\t\\midinote, midi.clip(28, 96), \\sustain, dur, \\amp, amp,
@@ -385,7 +385,7 @@ ${customCases ? `${customCases}\n` : ''}\t\t\t{ dm == 36 } { bPick = if(0.65.coi
     }
     if (arch === 'buchlaFm') {
       return `\t\t{ vi == ${idx} } { // ${scStr(v.name)} [buchlaFm]
-\t\t\ts.makeBundle(0.04, {
+\t\t\tp[\\emitBundle].value({
 \t\t\t\tSynth(\\mcBuchlaFM, [
 \t\t\t\t\t\\out, busIx, \\pbBus, pbIx, \\modBus, modIx, \\midinote, midi.clip(36, 108),
 \t\t\t\t\t\\sustain, dur, \\amp, amp, \\isAcc, isAcc
@@ -399,7 +399,7 @@ ${customCases ? `${customCases}\n` : ''}\t\t\t{ dm == 36 } { bPick = if(0.65.coi
 \t\t\tbk = p[\\activeBank][${idx}] ? \\${defBk};
 \t\t\tz = p[\\pickRand].value(bk) ? p[\\pickRand].value(\\${defBk});
 \t\t\tif(z.notNil) {
-\t\t\t\ts.makeBundle(0.04, {
+\t\t\t\tp[\\emitBundle].value({
 \t\t\t\t\tSynth(\\mcPitchSnare, [
 \t\t\t\t\t\t\\out, busIx, \\pbBus, pbIx, \\buf, z[\\buf].bufnum, \\gain, z[\\gain],
 \t\t\t\t\t\t\\midinote, midi.clip(48, 108), \\sustain, dur,
@@ -415,7 +415,7 @@ ${customCases ? `${customCases}\n` : ''}\t\t\t{ dm == 36 } { bPick = if(0.65.coi
 \t\t\tbk = p[\\activeBank][${idx}] ? \\${defBk};
 \t\t\tz = p[\\pickRand].value(bk) ? p[\\pickRand].value(\\${defBk});
 \t\t\tif(z.notNil) {
-\t\t\t\ts.makeBundle(0.04, {
+\t\t\t\tp[\\emitBundle].value({
 \t\t\t\t\tSynth(\\mcTunedKick, [
 \t\t\t\t\t\t\\out, busIx, \\kickScOut, p[\\kickScBus].index, \\pbBus, pbIx,
 \t\t\t\t\t\t\\buf, z[\\buf].bufnum, \\gain, z[\\gain],
@@ -427,7 +427,7 @@ ${customCases ? `${customCases}\n` : ''}\t\t\t{ dm == 36 } { bPick = if(0.65.coi
     }
     if (arch === 'dubSiren') {
       return `\t\t{ vi == ${idx} } { // ${scStr(v.name)} [dubSiren]
-\t\t\ts.makeBundle(0.04, {
+\t\t\tp[\\emitBundle].value({
 \t\t\t\tSynth(\\mcDubSiren, [
 \t\t\t\t\t\\out, busIx, \\pbBus, pbIx, \\modBus, modIx, \\softenBus, p[\\ctrl][\\sirenSoften].index,
 \t\t\t\t\t\\midinote, midi.clip(48, 104), \\sustain, dur, \\amp, amp, \\isAcc, isAcc
@@ -437,7 +437,7 @@ ${customCases ? `${customCases}\n` : ''}\t\t\t{ dm == 36 } { bPick = if(0.65.coi
     }
     if (arch === 'rottingEcho') {
       return `\t\t{ vi == ${idx} } { // ${scStr(v.name)} [rottingEcho]
-\t\t\ts.makeBundle(0.04, {
+\t\t\tp[\\emitBundle].value({
 \t\t\t\tSynth(\\mcRottingEcho, [
 \t\t\t\t\t\\out, busIx, \\pbBus, pbIx, \\modBus, modIx, \\midinote, midi.clip(28, 96),
 \t\t\t\t\t\\sustain, dur, \\amp, amp, \\isAcc, isAcc
@@ -451,7 +451,7 @@ ${customCases ? `${customCases}\n` : ''}\t\t\t{ dm == 36 } { bPick = if(0.65.coi
 \t\t\tbk = if(p[\\activeBank][${idx}].notNil and: { p[\\activeBank][${idx}] != \\${defBk} }) { p[\\activeBank][${idx}] } { if(midi < 44) { \\ebass_pizz } { \\${defBk} } };
 \t\t\tz = p[\\pickZone].value(bk, midi.clip(28, 84), wantV) ? p[\\pickZone].value(\\${defBk}, midi.clip(28, 84), wantV);
 \t\t\tif(z.notNil) {
-\t\t\t\ts.makeBundle(0.04, {
+\t\t\t\tp[\\emitBundle].value({
 \t\t\t\t\tSynth(\\mcGrowlBass, [
 \t\t\t\t\t\t\\out, busIx, \\pbBus, pbIx, \\modBus, modIx, \\buf, z[\\buf].bufnum, \\root, z[\\rootMidi], \\gain, z[\\gain],
 \t\t\t\t\t\t\\midinote, midi.clip(28, 84), \\sustain, dur, \\amp, amp, \\isAcc, isAcc
@@ -466,7 +466,7 @@ ${customCases ? `${customCases}\n` : ''}\t\t\t{ dm == 36 } { bPick = if(0.65.coi
 \t\t\tbk = p[\\activeBank][${idx}] ? \\${defBk};
 \t\t\tz = p[\\pickRand].value(bk) ? p[\\pickRand].value(\\${defBk});
 \t\t\tif(z.notNil) {
-\t\t\t\ts.makeBundle(0.04, {
+\t\t\t\tp[\\emitBundle].value({
 \t\t\t\t\tSynth(\\mcAnvil, [
 \t\t\t\t\t\t\\out, busIx, \\decayBus, p[\\ctrl][\\anvilDecay].index, \\buf, z[\\buf].bufnum, \\gain, z[\\gain],
 \t\t\t\t\t\t\\midinote, midi.clip(48, 96), \\sustain, dur, \\amp, amp, \\isAcc, isAcc
@@ -481,7 +481,7 @@ ${customCases ? `${customCases}\n` : ''}\t\t\t{ dm == 36 } { bPick = if(0.65.coi
 \t\t\tbk = p[\\activeBank][${idx}] ? \\${defBk};
 \t\t\tz = p[\\pickZone].value(bk, midi.clip(32, 72), wantV) ? p[\\pickZone].value(\\${defBk}, midi.clip(32, 72), wantV);
 \t\t\tif(z.notNil) {
-\t\t\t\ts.makeBundle(0.04, {
+\t\t\t\tp[\\emitBundle].value({
 \t\t\t\t\tSynth(\\mcContrabassReed, [
 \t\t\t\t\t\t\\out, busIx, \\pbBus, pbIx, \\modBus, modIx, \\buf, z[\\buf].bufnum, \\root, z[\\rootMidi], \\gain, z[\\gain],
 \t\t\t\t\t\t\\midinote, midi.clip(28, 72), \\sustain, dur, \\amp, amp,
@@ -493,7 +493,7 @@ ${customCases ? `${customCases}\n` : ''}\t\t\t{ dm == 36 } { bPick = if(0.65.coi
     }
     if (arch === 'feedback') {
       return `\t\t{ vi == ${idx} } { // ${scStr(v.name)} [feedback]
-\t\t\ts.makeBundle(0.04, {
+\t\t\tp[\\emitBundle].value({
 \t\t\t\tSynth(\\mcFeedbackChain, [
 \t\t\t\t\t\\out, busIx, \\pbBus, pbIx, \\cutBus, cutIx, \\resBus, resIx,
 \t\t\t\t\t\\midinote, midi.clip(24, 108), \\sustain, dur, \\amp, amp, \\isAcc, isAcc
@@ -503,7 +503,7 @@ ${customCases ? `${customCases}\n` : ''}\t\t\t{ dm == 36 } { bPick = if(0.65.coi
     }
     if (arch === 'pad') {
       return `\t\t{ vi == ${idx} } { // ${scStr(v.name)} [pad]
-\t\t\ts.makeBundle(0.04, {
+\t\t\tp[\\emitBundle].value({
 \t\t\t\tSynth(\\mcLushPad, [
 \t\t\t\t\t\\out, busIx, \\pbBus, pbIx, \\cutBus, cutIx, \\modBus, modIx,
 \t\t\t\t\t\\midinote, midi.clip(28, 96), \\sustain, dur, \\amp, amp,
@@ -524,7 +524,7 @@ ${customCases ? `${customCases}\n` : ''}\t\t\t{ dm == 36 } { bPick = if(0.65.coi
 \t\t\tbk = p[\\activeBank][${idx}] ? \\${defBk};
 \t\t\tz = p[\\pickZone].value(bk, midi.clip(${minM}, ${maxM}), wantV) ? p[\\pickZone].value(\\${defBk}, midi.clip(${minM}, ${maxM}), wantV);
 \t\t\tif(z.notNil) {
-\t\t\t\ts.makeBundle(0.04, {
+\t\t\t\tp[\\emitBundle].value({
 \t\t\t\t\tSynth(\\mcStudioPluck, [
 \t\t\t\t\t\t\\out, busIx, \\pbBus, pbIx, \\buf, z[\\buf].bufnum, \\root, z[\\rootMidi], \\gain, z[\\gain],
 \t\t\t\t\t\t\\startOffsetSec, ${startOffExpr},
@@ -557,7 +557,7 @@ ${customCases ? `${customCases}\n` : ''}\t\t\t{ dm == 36 } { bPick = if(0.65.coi
 ${bankPickCode}
 \t\t\tz = p[\\pickZone].value(bk, midi.clip(24, 104), wantV) ? p[\\pickZone].value(\\${v.bank || 'violin_sus'}, midi.clip(24, 104), wantV);
 \t\t\tif(z.notNil) {
-\t\t\t\ts.makeBundle(0.04, {
+\t\t\t\tp[\\emitBundle].value({
 \t\t\t\t\tSynth(\\mcAcousticSus, [
 \t\t\t\t\t\t\\out, busIx, \\pbBus, pbIx, \\modBus, modIx, \\buf, z[\\buf].bufnum, \\root, z[\\rootMidi], \\gain, z[\\gain],
 \t\t\t\t\t\t\\startOffsetSec, z[\\onsetSec] ? 0.0,
@@ -790,7 +790,7 @@ if(File.exists("${defaultAssetsManifestPath}")) {
 ~patch[\\activeBank]     = ~patch[\\initBanks].copy;
 ~patch[\\curGateScale]   = Array.fill(${nV}, { 1.0 });
 
-if(Server.default.serverRunning.not) {
+if(("SC3_NRT_SCORE_PATH".getenv ? "").size == 0 and: { Server.default.serverRunning.not }) {
 	Server.default.options.numOutputBusChannels  = ${reqOuts};
 	Server.default.options.memSize               = 2.pow(19).asInteger;
 	Server.default.options.numWireBufs           = 512;
@@ -802,10 +802,31 @@ if(Server.default.serverRunning.not) {
 	Server.default.options.threads               = 8;
 };
 
-Server.default.waitForBoot({
-	var s = Server.default;
+~mcInitPatch = { |s, isNrt = false, nrtOutPath = nil, nrtStart = 0.0, nrtEnd = -1.0|
 	var p = ~patch;
 	var nV = ${nV};
+	var nrtMsgs = List.new, nrtSeq = 0, nextBufNum = 0;
+	var preDefs = SynthDescLib.global.synthDescs.keys.copy;
+	var addNrtMsg = { |t, m| nrtMsgs.add([t.asFloat, nrtSeq, m]); nrtSeq = nrtSeq + 1; };
+	var allocBuf = { |pth|
+		if(isNrt) {
+			var b = Buffer(s, nil, nil, nextBufNum);
+			var sf = SoundFile.new;
+			nextBufNum = nextBufNum + 1;
+			if(sf.openRead(pth)) {
+				b.numFrames = sf.numFrames;
+				b.numChannels = sf.numChannels;
+				b.sampleRate = sf.sampleRate;
+				sf.close;
+			} {
+				b.numFrames = 0; b.numChannels = 1; b.sampleRate = 48000;
+			};
+			addNrtMsg.(0.0, [\\b_allocRead, b.bufnum, pth, 0, -1]);
+			b;
+		} {
+			Buffer.read(s, pth);
+		};
+	};
 	var asymSat = { |x, drv = 1.4, bias = 0.04|
 		var d = Clip.kr(drv, 0.5, 10.0);
 		(((x * d) + bias).tanh - bias.tanh) / d.sqrt.max(0.75)
@@ -827,6 +848,7 @@ Server.default.waitForBoot({
 	var neededBanks = [${neededBanksSc}];
 	var pathCache = Dictionary.new;
 	var byV, ccByV, pbByV, maxEnd = 0.0, totEv = 0, totCc = 0, totPb = 0;
+	p[\\emitBundle] = if(isNrt) { { |fn| fn.value } } { { |fn| s.makeBundle(0.04, fn) } };
 
 	// ========================================================================
 	// 1. FALLBACK STUDIO CORE-UGEN SYNTHDEFS (ONLY THOSE USED BY THIS PIECE)
@@ -1238,11 +1260,19 @@ ${globalFxDef}
 		Out.kr(out, (In.kr(pbRawBus) + In.kr(detuneBus)).clip(-36.0, 36.0));
 	}).add;
 ${customSynthDefSection ? `\n\t// U. BESPOKE PER-PIECE VERIFIED SYNTHDEFS (${customVoiceDefs.length} voice, ${customFxDefs.length} FX/sidechain)\n${customSynthDefSection}\n` : ''}
-	s.sync;
+	if(isNrt.not) { s.sync; };
 
 	// ========================================================================
 	// 2. LOAD CENTRAL STUDIO WAV BANKS + PER-ZONE ONSETS (ZERO SF2, NO \\harmonium!)
 	// ========================================================================
+	if(isNrt) {
+		SynthDescLib.global.synthDescs.keysValuesDo { |k, desc|
+			if(desc.notNil and: { desc.def.notNil } and: { preDefs.includes(k).not or: { k.asString.beginsWith("mc") } }) {
+				addNrtMsg.(0.0, [\\d_recv, desc.def.asBytes]);
+			};
+		};
+	};
+
 	p[\\banks] = IdentityDictionary.new;
 	neededBanks.do { |bk|
 		var effBk = if(bk == \\harmonium) {
@@ -1255,14 +1285,14 @@ ${customSynthDefSection ? `\n\t// U. BESPOKE PER-PIECE VERIFIED SYNTHDEFS (${cus
 				var pth = sp[\\path];
 				var buf = pathCache[pth];
 				var off = if(~studioZoneOnsets.notNil) { (~studioZoneOnsets[pth] ? 0.0).asFloat } { 0.0 };
-				if(buf.isNil) { buf = Buffer.read(s, pth); pathCache[pth] = buf };
+				if(buf.isNil) { buf = allocBuf.(pth); pathCache[pth] = buf };
 				(buf: buf, rootMidi: sp[\\rootMidi].asFloat, vel: sp[\\vel], gain: sp[\\gain].asFloat, onsetSec: off)
 			};
 		} {
 			(">>> [MEDIOCRE SC3 WARNING] Missing central studio bank: " ++ effBk).postln;
 		};
 	};
-	s.sync;
+	if(isNrt.not) { s.sync; };
 	(">>> [MEDIOCRE SC3] Loaded % central studio WAVs across % banks (ZERO SF2!).").format(
 		pathCache.size, p[\\banks].size
 	).postln;
@@ -1278,7 +1308,7 @@ ${customSynthDefSection ? `\n\t// U. BESPOKE PER-PIECE VERIFIED SYNTHDEFS (${cus
 				var loaded = List.new;
 				specs.do { |sp|
 					if(File.exists(sp[\\path])) {
-						var b = Buffer.read(s, sp[\\path]);
+						var b = allocBuf.(sp[\\path]);
 						loaded.add((buf: b, rootMidi: (sp[\\rootMidi] ? 60).asFloat, vel: sp[\\vel] ? 2, gain: (sp[\\gain] ? 0.95).asFloat, onsetSec: (sp[\\onsetSec] ? 0.0).asFloat));
 					};
 				};
@@ -1288,7 +1318,7 @@ ${customSynthDefSection ? `\n\t// U. BESPOKE PER-PIECE VERIFIED SYNTHDEFS (${cus
 		if(~sc3Assets[\\vocalSections].notNil) {
 			~sc3Assets[\\vocalSections].do { |c|
 				if(File.exists(c[\\path])) {
-					var b = Buffer.read(s, c[\\path]);
+					var b = allocBuf.(c[\\path]);
 					p[\\elVocalSections].add((
 						slug: c[\\slug], vi: (c[\\vi] ? 0).asInteger.clip(0, nV - 1),
 						muteMidi: (c[\\muteMidi] ? true),
@@ -1302,8 +1332,8 @@ ${customSynthDefSection ? `\n\t// U. BESPOKE PER-PIECE VERIFIED SYNTHDEFS (${cus
 		if(~sc3Assets[\\vocalClips].notNil) {
 			~sc3Assets[\\vocalClips].do { |c|
 				if(File.exists(c[\\path])) {
-					var b = Buffer.read(s, c[\\path]);
-					var rb = if(c[\\revPath].notNil and: { File.exists(c[\\revPath]) }) { Buffer.read(s, c[\\revPath]) } { nil };
+					var b = allocBuf.(c[\\path]);
+					var rb = if(c[\\revPath].notNil and: { File.exists(c[\\revPath]) }) { allocBuf.(c[\\revPath]) } { nil };
 					p[\\elVocalClips].add((
 						slug: c[\\slug], vi: (c[\\vi] ? 0).asInteger.clip(0, nV - 1),
 						muteMidi: (c[\\muteMidi] ? true),
@@ -1316,7 +1346,7 @@ ${customSynthDefSection ? `\n\t// U. BESPOKE PER-PIECE VERIFIED SYNTHDEFS (${cus
 		if(~sc3Assets[\\foleyTriggers].notNil) {
 			~sc3Assets[\\foleyTriggers].do { |tr| p[\\elFoleyTriggers].add(tr) };
 		};
-		s.sync;
+		if(isNrt.not) { s.sync; };
 		// Only mute scored MIDI notes for voices with valid non-empty buffers AND muteMidi != false!
 		p[\\elVocalSections].do { |c| if((c[\\muteMidi] ? true) and: { c[\\buf].notNil } and: { (c[\\buf].numFrames ? 0) > 0 }) { p[\\elOwnedVoices][c[\\vi]] = true } };
 		p[\\elVocalClips].do { |c| if((c[\\muteMidi] ? true) and: { c[\\buf].notNil } and: { (c[\\buf].numFrames ? 0) > 0 }) { p[\\elOwnedVoices][c[\\vi]] = true } };
@@ -1402,42 +1432,50 @@ ${customDefInitLines ? `${customDefInitLines}\n` : ''}	p[\\reloadEvents] = { |ev
 	p[\\fxInBus]     = Bus.audio(s, 2);
 
 	// Allocate throwaway sink control bus FIRST (control bus 0) so no default bus=0 Out.kr can EVER clobber a voice bus!
-	p[\\sinkCtrlBus] = Bus.control(s, 1).set(0.0);
-	p[\\ctrl] = (
-		dynGain:     Bus.control(s, 1).set(0.0), // Silent boot! Raised to 1.0 on \\play
-		directMode:  Bus.control(s, 1).set(0.0),
-		directGain:  Bus.control(s, 1).set(0.92),
-		masterAmp:   Bus.control(s, 1).set(${scNum(gp.masterAmp, 3)}),
-		masterMon:   Bus.control(s, 1).set(1.0),
-		mbSubDepth:  Bus.control(s, 1).set(${scNum(gp.mbSubDepth, 3)}),
-		kickDuck:    Bus.control(s, 1).set(${scNum(gp.kickDuck, 3)}),
-		subDuck:     Bus.control(s, 1).set(${scNum(gp.subDuck, 3)}),
-		glueAmt:     Bus.control(s, 1).set(${scNum(gp.glueAmt, 3)}),
-		fxAmt:       Bus.control(s, 1).set(${scNum(gp.fxAmt, 3)}),
-		fxDecay:     Bus.control(s, 1).set(${scNum(gp.fxDecay, 3)}),
-		masterGate:  Bus.control(s, 1).set(1.0),
-		fxGate:      Bus.control(s, 1).set(1.0),
-		sirenSoften: Bus.control(s, 1).set(0.0),
-		anvilDecay:  Bus.control(s, 1).set(1.0),
-		vHpf:        Array.fill(nV, { |i| Bus.control(s, 1).set(p[\\initHpf][i]) }),
-		vTrim:       Array.fill(nV, { |i| Bus.control(s, 1).set(p[\\voiceTrims][i]) }),
-		vSecLpf:     Array.fill(nV, { Bus.control(s, 1).set(18500.0) }),
-		vDynEq:      Array.fill(nV, { Bus.control(s, 1).set(0.0) }),
-		vCcMod:      Array.fill(nV, { Bus.control(s, 1).set(0.05) }),
-		vCcVol:      Array.fill(nV, { Bus.control(s, 1).set(1.0) }),
-		vCcExp:      Array.fill(nV, { Bus.control(s, 1).set(1.0) }),
-		vCcPan:      Array.fill(nV, { |i| Bus.control(s, 1).set(p[\\voicePans][i]) }),
-		vCcRev:      Array.fill(nV, { Bus.control(s, 1).set(0.45) }),
-		vCcCut:      Array.fill(nV, { Bus.control(s, 1).set(0.65) }),
-		vCcRes:      Array.fill(nV, { Bus.control(s, 1).set(0.35) }),
-		vPbRaw:      Array.fill(nV, { Bus.control(s, 1).set(0.0) }),
-		vDetune:     Array.fill(nV, { Bus.control(s, 1).set(0.0) }),
-		vPb:         Array.fill(nV, { Bus.control(s, 1).set(0.0) }),
-		vMacroA:     Array.fill(nV, { |i| Bus.control(s, 1).set(p[\\initMacroA][i]) }),
-		vMacroB:     Array.fill(nV, { |i| Bus.control(s, 1).set(p[\\initMacroB][i]) }),
-		fxCustom:    IdentityDictionary.new
-	);
-${fxCustomBusInitLines ? `${fxCustomBusInitLines}\n` : ''}
+	{
+		var initCtrl = {
+			p[\\sinkCtrlBus] = Bus.control(s, 1).set(0.0);
+			p[\\ctrl] = (
+				dynGain:     Bus.control(s, 1).set(0.0), // Silent boot! Raised to 1.0 on \\play
+				directMode:  Bus.control(s, 1).set(0.0),
+				directGain:  Bus.control(s, 1).set(0.92),
+				masterAmp:   Bus.control(s, 1).set(${scNum(gp.masterAmp, 3)}),
+				masterMon:   Bus.control(s, 1).set(1.0),
+				mbSubDepth:  Bus.control(s, 1).set(${scNum(gp.mbSubDepth, 3)}),
+				kickDuck:    Bus.control(s, 1).set(${scNum(gp.kickDuck, 3)}),
+				subDuck:     Bus.control(s, 1).set(${scNum(gp.subDuck, 3)}),
+				glueAmt:     Bus.control(s, 1).set(${scNum(gp.glueAmt, 3)}),
+				fxAmt:       Bus.control(s, 1).set(${scNum(gp.fxAmt, 3)}),
+				fxDecay:     Bus.control(s, 1).set(${scNum(gp.fxDecay, 3)}),
+				masterGate:  Bus.control(s, 1).set(1.0),
+				fxGate:      Bus.control(s, 1).set(1.0),
+				sirenSoften: Bus.control(s, 1).set(0.0),
+				anvilDecay:  Bus.control(s, 1).set(1.0),
+				vHpf:        Array.fill(nV, { |i| Bus.control(s, 1).set(p[\\initHpf][i]) }),
+				vTrim:       Array.fill(nV, { |i| Bus.control(s, 1).set(p[\\voiceTrims][i]) }),
+				vSecLpf:     Array.fill(nV, { Bus.control(s, 1).set(18500.0) }),
+				vDynEq:      Array.fill(nV, { Bus.control(s, 1).set(0.0) }),
+				vCcMod:      Array.fill(nV, { Bus.control(s, 1).set(0.05) }),
+				vCcVol:      Array.fill(nV, { Bus.control(s, 1).set(1.0) }),
+				vCcExp:      Array.fill(nV, { Bus.control(s, 1).set(1.0) }),
+				vCcPan:      Array.fill(nV, { |i| Bus.control(s, 1).set(p[\\voicePans][i]) }),
+				vCcRev:      Array.fill(nV, { Bus.control(s, 1).set(0.45) }),
+				vCcCut:      Array.fill(nV, { Bus.control(s, 1).set(0.65) }),
+				vCcRes:      Array.fill(nV, { Bus.control(s, 1).set(0.35) }),
+				vPbRaw:      Array.fill(nV, { Bus.control(s, 1).set(0.0) }),
+				vDetune:     Array.fill(nV, { Bus.control(s, 1).set(0.0) }),
+				vPb:         Array.fill(nV, { Bus.control(s, 1).set(0.0) }),
+				vMacroA:     Array.fill(nV, { |i| Bus.control(s, 1).set(p[\\initMacroA][i]) }),
+				vMacroB:     Array.fill(nV, { |i| Bus.control(s, 1).set(p[\\initMacroB][i]) }),
+				fxCustom:    IdentityDictionary.new
+			);
+${fxCustomBusInitLines ? `${fxCustomBusInitLines}\n` : ''}		};
+		if(isNrt) {
+			s.makeBundle(false, initCtrl).do { |m| addNrtMsg.(0.001, m) };
+		} {
+			initCtrl.value;
+		};
+	}.value;
 
 ${timeCuesInitSc}
 
@@ -1464,7 +1502,7 @@ ${timeCuesInitSc}
 		p[\\pbSumGrp]          = Group.head(s);
 		p[\\srcGrp]            = Group.after(p[\\pbSumGrp]);
 		p[\\customFxGrp]       = Group.after(p[\\srcGrp]);
-		p[\\voiceFxGrp]        = ParGroup.after(p[\\customFxGrp]);
+		p[\\voiceFxGrp]        = if(isNrt) { Group.after(p[\\customFxGrp]) } { ParGroup.after(p[\\customFxGrp]) };
 		p[\\globalFxGrp]       = Group.after(p[\\voiceFxGrp]);
 		p[\\masterCustomFxGrp] = Group.after(p[\\globalFxGrp]);
 		p[\\masterGrp]         = Group.after(p[\\masterCustomFxGrp]);
@@ -1582,7 +1620,7 @@ ${masterFxInsertLines.join('\n')}
 						cArgs = cArgs ++ [\\buf, z[\\buf].bufnum, \\root, z[\\rootMidi], \\gain, z[\\gain], \\startOffsetSec, z[\\onsetSec] ? 0.0];
 					};
 				};
-				s.makeBundle(0.04, {
+				p[\\emitBundle].value({
 					Synth(customDef, cArgs, p[\\srcGrp]);
 				});
 			} {
@@ -1737,7 +1775,7 @@ ${fxCustomResetLines ? `${fxCustomResetLines}\n` : ''}		p[\\ctrl][\\dynGain].set
 						if(dt > 0.0005) { dt.wait };
 						curT = ct;
 						(">>> [EL-MUSIC t=%s | % | mode=% | dur=%s]".format(ct.round(0.01), c[\\slug], c[\\mode], c[\\dur].round(0.01))).postln;
-						s.makeBundle(0.04, {
+						p[\\emitBundle].value({
 							p[\\ctrl][\\vCcRev][c[\\vi]].set(c[\\rev]);
 							Synth(\\mcElVocalSection, [
 								\\out, p[\\voiceBuses][c[\\vi]].index, \\buf, c[\\buf].bufnum,
@@ -1769,7 +1807,7 @@ ${fxCustomResetLines ? `${fxCustomResetLines}\n` : ''}		p[\\ctrl][\\dynGain].set
 							var startF = if((tr[\\cutMode] == \\stutter) and: { (c[\\onsets] ? []).size > 1 }) { c[\\onsets].choose.asFloat } { 0.0 };
 							if(dt > 0.0005) { dt.wait };
 							curT = ct;
-							s.makeBundle(0.04, {
+							p[\\emitBundle].value({
 								Synth(defNm, [
 									\\out, p[\\voiceBuses][c[\\vi]].index, \\buf, useBuf.bufnum,
 									\\startFr, startF, \\dur, c[\\dur], \\rate, (tr[\\rate] ? 1.0).asFloat,
@@ -1795,7 +1833,7 @@ ${fxCustomResetLines ? `${fxCustomResetLines}\n` : ''}		p[\\ctrl][\\dynGain].set
 						var vIdx = (tr[\\vi] ? (nV - 1)).asInteger.clip(0, nV - 1);
 						if(dt > 0.0005) { dt.wait };
 						curT = ct;
-						s.makeBundle(0.04, {
+						p[\\emitBundle].value({
 							Synth(\\mcStudioDrum, [
 								\\out, p[\\voiceBuses][vIdx].index, \\kickScOut, p[\\kickScBus].index,
 								\\buf, z[\\buf].bufnum, \\gain, z[\\gain], \\startOffsetSec, z[\\onsetSec] ? 0.0,
@@ -1846,11 +1884,179 @@ ${fxCustomResetLines ? `${fxCustomResetLines}\n` : ''}		p[\\ctrl][\\dynGain].set
 		p[\\graphArmed] = false;
 	};
 
-	p[\\cmdPeriodHook] = { p[\\graphArmed] = false; p[\\isPlaying] = false };
-	CmdPeriod.add(p[\\cmdPeriodHook]);
-	p[\\armGraph].value;
-	(">>> [" ++ p[\\name] ++ "] READY! ${reqOuts} JACK outputs armed (abc2midi-llm MIDI + central studio WAVs, ZERO SF2!).").postln;
-});
+	if(isNrt) {
+		{
+			var tStart = (nrtStart ? 0.0).asFloat.max(0.0);
+			var tEnd = if((nrtEnd ? -1.0).asFloat <= 0.0) { p[\\durationSec] + 4.0 } { nrtEnd.asFloat.min(p[\\durationSec] + 4.0) };
+			var actions = List.new;
+			var actSeq = 0;
+			var addAct = { |t, prio, fn| actions.add([t.asFloat, prio, actSeq, fn]); actSeq = actSeq + 1; };
+
+			s.makeBundle(false, { p[\\armGraph].value }).do { |m| addNrtMsg.(0.002, m) };
+			s.makeBundle(false, {
+				nV.do { |vi|
+					p[\\curGateScale][vi] = 1.0;
+					p[\\activeBank][vi] = p[\\initBanks][vi];
+				};
+				p[\\ctrl][\\dynGain].set(1.0);
+				p[\\ctrl][\\masterGate].set(1.0);
+				p[\\ctrl][\\fxGate].set(1.0);
+				p[\\ctrl][\\sirenSoften].set(0.0);
+				p[\\ctrl][\\anvilDecay].set(1.0);
+			}).do { |m| addNrtMsg.(0.003, m) };
+
+			p[\\timeCues].do { |cue|
+				var ct = cue[0].asFloat;
+				if(ct <= tStart) {
+					s.makeBundle(false, { cue[1].value(p) }).do { |m| addNrtMsg.(0.004, m) };
+				} {
+					if(ct < tEnd) { addAct.(ct, 0, { cue[1].value(p) }) };
+				};
+			};
+
+			nV.do { |vi|
+				(p[\\ccByVoice][vi] ? []).do { |cc|
+					var ct = cc[0].asFloat;
+					if(ct <= tStart) {
+						s.makeBundle(false, { p[\\applyCC].value(vi, cc[1], cc[2]) }).do { |m| addNrtMsg.(0.004, m) };
+					} {
+						if(ct < tEnd) { addAct.(ct, 1, { p[\\applyCC].value(vi, cc[1], cc[2]) }) };
+					};
+				};
+				(p[\\pbByVoice][vi] ? []).do { |pb|
+					var ct = pb[0].asFloat;
+					if(ct <= tStart) {
+						s.makeBundle(false, { p[\\ctrl][\\vPbRaw][vi].set(pb[1]) }).do { |m| addNrtMsg.(0.004, m) };
+					} {
+						if(ct < tEnd) { addAct.(ct, 1, { p[\\ctrl][\\vPbRaw][vi].set(pb[1]) }) };
+					};
+				};
+				(p[\\eventsByVoice][vi] ? []).do { |ev|
+					var ct = ev[0].asFloat;
+					if((ct >= tStart) and: { ct < tEnd }) {
+						addAct.(ct, 2, { p[\\triggerEvent].value(vi, ev) });
+					};
+				};
+			};
+
+			(p[\\elVocalSections] ? []).do { |c|
+				var ct = c[\\t0].asFloat;
+				if((ct >= tStart) and: { ct < tEnd } and: { (c[\\buf].numFrames ? 0) > 0 }) {
+					var mIdx = switch(c[\\mode], \\dry, { 0 }, \\whisper, { 1 }, \\megaphone, { 2 }, \\distort, { 3 }, \\phoneme, { 4 }, \\stacked, { 5 }, \\ethereal, { 6 }, \\bbcut, { 7 }, \\chop, { 7 }, { 0 });
+					addAct.(ct, 2, {
+						p[\\ctrl][\\vCcRev][c[\\vi]].set(c[\\rev]);
+						Synth(\\mcElVocalSection, [
+							\\out, p[\\voiceBuses][c[\\vi]].index, \\buf, c[\\buf].bufnum,
+							\\dur, c[\\dur], \\gain, c[\\gain], \\amp, c[\\amp], \\modeIdx, mIdx,
+							\\bpm, ${scNum(parsedData.baseBpm || 120, 2)}
+						], p[\\srcGrp]);
+					});
+				};
+			};
+
+			(p[\\elVocalClips] ? []).do { |c|
+				(c[\\triggers] ? []).do { |tr|
+					var ct = tr[\\t0].asFloat;
+					var useBuf = if((tr[\\cutMode] == \\reverse) and: { c[\\revBuf].notNil }) { c[\\revBuf] } { c[\\buf] };
+					if((ct >= tStart) and: { ct < tEnd } and: { useBuf.notNil } and: { (useBuf.numFrames ? 0) > 0 }) {
+						var defNm = if((useBuf.numChannels ? 1) == 1) { \\mcElVocalClip1 } { \\mcElVocalClip2 };
+						var mIdx = switch(tr[\\dspMode], \\dry, { 0 }, \\whisper, { 1 }, \\megaphone, { 2 }, \\distort, { 3 }, \\stacked, { 4 }, { 0 });
+						var startF = if((tr[\\cutMode] == \\stutter) and: { (c[\\onsets] ? []).size > 1 }) { c[\\onsets].choose.asFloat } { 0.0 };
+						addAct.(ct, 2, {
+							Synth(defNm, [
+								\\out, p[\\voiceBuses][c[\\vi]].index, \\buf, useBuf.bufnum,
+								\\startFr, startF, \\dur, c[\\dur], \\rate, (tr[\\rate] ? 1.0).asFloat,
+								\\amp, (tr[\\amp] ? 1.0).asFloat, \\pan, (tr[\\pan] ? 0.0).asFloat, \\modeIdx, mIdx
+							], p[\\srcGrp]);
+						});
+					};
+				};
+			};
+
+			(p[\\elFoleyTriggers] ? []).do { |tr|
+				var ct = tr[\\t0].asFloat;
+				var zones = p[\\banks][tr[\\bank]];
+				if((ct >= tStart) and: { ct < tEnd } and: { zones.notNil } and: { zones.size > 0 }) {
+					var z = zones[(tr[\\variantIdx] ? 0).asInteger.wrap(0, zones.size - 1)];
+					var vIdx = (tr[\\vi] ? (nV - 1)).asInteger.clip(0, nV - 1);
+					addAct.(ct, 2, {
+						Synth(\\mcStudioDrum, [
+							\\out, p[\\voiceBuses][vIdx].index, \\kickScOut, p[\\kickScBus].index,
+							\\buf, z[\\buf].bufnum, \\gain, z[\\gain], \\startOffsetSec, z[\\onsetSec] ? 0.0,
+							\\amp, (tr[\\amp] ? 0.82).asFloat, \\pan, (tr[\\pan] ? 0.0).asFloat,
+							\\rate, (tr[\\rate] ? 1.0).asFloat, \\hpf, (tr[\\hpf] ? 80).asFloat,
+							\\lpf, (tr[\\lpf] ? 14500).asFloat, \\maxDur, 4.0, \\firesKickSc, 0.0
+						], p[\\srcGrp]);
+					});
+				};
+			};
+
+			actions = actions.asArray.sort({ |a, b|
+				if(a[0] != b[0]) { a[0] < b[0] } {
+					if(a[1] != b[1]) { a[1] < b[1] } { a[2] < b[2] }
+				}
+			});
+			actions.do { |act|
+				var relT = (act[0] - tStart).max(0.005);
+				s.makeBundle(false, act[3]).do { |m| addNrtMsg.(relT, m) };
+			};
+			{
+				var endSentinel = ((tEnd - tStart).max(1.0) + 3.0);
+				addNrtMsg.((endSentinel - 0.05).max(0.1), [\\g_freeAll, 0]);
+				addNrtMsg.(endSentinel, [\\c_set, 0, 0]);
+			}.value;
+
+			{
+				var sortedMsgs = nrtMsgs.asArray.sort({ |a, b|
+					if(a[0] != b[0]) { a[0] < b[0] } { a[1] < b[1] }
+				});
+				var scoreList = sortedMsgs.collect({ |it| [it[0], it[2]] });
+				Score(scoreList).write(nrtOutPath);
+				(">>> [MEDIOCRE NRT] Wrote % OSC messages (%s) -> %").format(
+					scoreList.size, ((tEnd - tStart).max(1.0) + 3.0).round(0.1), nrtOutPath
+				).postln;
+				(">>> [" ++ p[\\name] ++ "] PLAYBACK COMPLETE.").postln;
+				0.exit;
+			}.value;
+		}.value;
+	} {
+		p[\\cmdPeriodHook] = { p[\\graphArmed] = false; p[\\isPlaying] = false };
+		CmdPeriod.add(p[\\cmdPeriodHook]);
+		p[\\armGraph].value;
+		(">>> [" ++ p[\\name] ++ "] READY! ${reqOuts} JACK outputs armed (abc2midi-llm MIDI + central studio WAVs, ZERO SF2!).").postln;
+	};
+};
+
+if(("SC3_NRT_SCORE_PATH".getenv ? "").size > 0) {
+	try {
+		var nrtOpts = ServerOptions.new
+			.numOutputBusChannels_(${reqOuts})
+			.numInputBusChannels_(0)
+			.numAudioBusChannels_(256)
+			.numControlBusChannels_(4096)
+			.numBuffers_(2048)
+			.maxNodes_(8192)
+			.memSize_(2.pow(19).asInteger)
+			.numWireBufs_(512)
+			.blockSize_(128)
+			.sampleRate_(48000);
+		var nrtS = Server(\\nrtOffline, NetAddr("127.0.0.1", 57110), nrtOpts);
+		Server.default = nrtS;
+		~mcInitPatch.value(
+			nrtS, true,
+			"SC3_NRT_SCORE_PATH".getenv,
+			("SC3_NRT_START".getenv ? "0").asFloat,
+			("SC3_NRT_END".getenv ? "-1").asFloat
+		);
+	} { |err|
+		err.reportError;
+		1.exit;
+	};
+} {
+	Server.default.waitForBoot({
+		~mcInitPatch.value(Server.default, false, nil, 0.0, -1.0);
+	});
+};
 )
 `;
 }

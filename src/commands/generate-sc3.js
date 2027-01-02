@@ -31,6 +31,7 @@ import {
   generateElevenLabsAssets,
   loadVoiceCastRegistry,
 } from '../sc3/elevenlabs-assets.js';
+import { loadImportedElevenLabsAssets } from '../sc3/legacy-el-importer.js';
 import { verifySc3RenderWavs, formatVerificationSummary } from '../sc3/wav-verifier.js';
 
 /**
@@ -77,7 +78,14 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
   const outDir = path.resolve(options.output || path.dirname(absAbc));
   const stem = path.basename(absAbc, '.abc');
   const manifestPath = options.manifest || DEFAULT_STUDIO_MANIFEST;
-  const defaultMode = options.mode === 'play' ? 'play' : 'silent';
+  const isWebMode = Boolean(options.web || options.gateController);
+  const useNrt =
+    !isWebMode &&
+    !options.liveOnly &&
+    options.mode !== 'play' &&
+    options.realtime !== true &&
+    options.nrt !== false;
+  const defaultMode = options.mode === 'play' ? 'play' : useNrt ? 'nrt' : 'silent';
 
   await fs.promises.mkdir(outDir, { recursive: true });
   const studioRunPath = path.join(outDir, `${stem}_studio_run.json`);
@@ -132,6 +140,22 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
   // 2. Locate companion .md / _description.json & extract THIS piece's Section 6 notes
   const companionCtx = await findCompanionContext(absAbc);
 
+  // 2.5 Check read-only imported legacy ElevenLabs bundle (never modifies or overwrites!)
+  const elMode = String(options.elevenLabsMode ?? process.env.SC3_ELEVENLABS ?? 'auto').toLowerCase();
+  const preImportedEl = elMode !== 'off' ? loadImportedElevenLabsAssets({ outDir, stem }) : null;
+  if (elMode === 'import' && !preImportedEl) {
+    throw new Error(
+      `--elevenlabs import requested, but no imported_assets.json found at ${path.join(outDir, 'assets_el', stem, 'imported_assets.json')}`
+    );
+  }
+  if (preImportedEl?.ownedVoiceIndices?.length) {
+    for (const vi of preImportedEl.ownedVoiceIndices) {
+      if (parsedData.voices?.[vi]) {
+        parsedData.voices[vi].hasLyrics = true;
+      }
+    }
+  }
+
   // 3. Build SC3 studio mix plan (AI SC3 designer agent BY DEFAULT unless --deterministic is set; auto-falls back to deterministic on any LLM error)
   const shouldUseAgent = !options.deterministic && (options.useAgent ?? true);
   let mixPlan = shouldUseAgent
@@ -165,10 +189,9 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
     fxStyle: mixPlan.globalProfile?.fxStyle || null,
   });
 
-  // 4.5 Unified 3-endpoint ElevenLabs Studio Assets (default: auto — runs whenever API key is present & lyrics/foley exist; non-fatal fallback ladder!)
-  const elMode = String(options.elevenLabsMode ?? process.env.SC3_ELEVENLABS ?? 'auto').toLowerCase();
-  let elevenLabsAssets = null;
-  if (elMode !== 'off') {
+  // 4.5 Unified 3-endpoint ElevenLabs Studio Assets (uses read-only imported bundle if present; otherwise auto API)
+  let elevenLabsAssets = preImportedEl;
+  if (!elevenLabsAssets && elMode !== 'off') {
     const registry = loadVoiceCastRegistry(options.voiceCastPath);
     const assetPlan =
       mixPlan.assetPlan ||
@@ -285,7 +308,8 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
   } else if (parsedData.vocals?.hasLyrics) {
     console.log(`     🎤 Lyrics detected (${parsedData.vocals.lyricLineCount} line(s)) — using local studio vocal banks (pass ELEVEN_LABS_API_KEY + --sc3-elevenlabs auto for real vocals).`);
   }
-  console.log(`     ▶ Silent WAV render:  "${scriptPath}" --silent`);
+  console.log(`     ⚡ Fast NRT render:   "${scriptPath}" --nrt`);
+  console.log(`     ▶ Silent RT render:   "${scriptPath}" --silent`);
   console.log(`     🔊 Audible WAV render: "${scriptPath}" --play`);
 
   // 7. Optional immediate execution when --render / --sc3-render is explicitly requested
@@ -295,7 +319,7 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
     if (options.stereoOnly) shArgs.push('--stereo-only');
     if (options.start !== undefined && options.start !== null) shArgs.push('--start', String(options.start));
     if (options.end !== undefined && options.end !== null) shArgs.push('--end', String(options.end));
-    console.log(`\n🎬 Running SC3 capture script: ${path.basename(scriptPath)} ${shArgs.join(' ')}`);
+    console.log(`\n🎬 Running SC3 ${useNrt ? 'NRT offline' : 'real-time'} render: ${path.basename(scriptPath)} ${shArgs.join(' ')}`);
     await execa(scriptPath, shArgs, { stdio: 'inherit' });
 
     if (!options.liveOnly) {
