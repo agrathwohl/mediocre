@@ -80,6 +80,9 @@ describe('Default NRT (scsynth -N) mode & Non-Destructive Legacy ElevenLabs Impo
     const shNrt = fs.readFileSync(resNrt.scriptPath, 'utf8');
     expect(shNrt).toContain('MODE="nrt"');
     expect(shNrt).toContain('scsynth -N');
+    expect(shNrt).toContain('48000 "$NRT_HDR" float');
+    expect(shNrt).toContain('[24-bit Guard]');
+    expect(shNrt).toContain('-c:a pcm_s24le');
     expect((await execa('bash', ['-n', resNrt.scriptPath])).exitCode).toBe(0);
 
     const webDir = path.join(tmpRoot, 'out_web_rt');
