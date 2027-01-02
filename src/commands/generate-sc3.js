@@ -166,6 +166,7 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
         revisionDirective: options.revisionDirective || '',
         preserveHighlights: options.preserveHighlights || [],
         previousMixPlan: options.previousMixPlan || null,
+        assetLoudnessProfile: preImportedEl?.loudnessProfile || null,
       })
     : buildDeterministicMixPlan(parsedData, companionCtx, manifestPath);
 

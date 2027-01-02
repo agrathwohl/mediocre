@@ -21,6 +21,12 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { execa } from 'execa';
+import {
+  DEFAULT_TARGET_TRUE_PEAK_DBFS,
+  buildAssetLoudnessProfile,
+  measureWavLoudness,
+  normalizeWavTruePeakLinear,
+} from './wav-loudness-calibration.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_VOICE_CAST_PATH = path.join(__dirname, 'voice-cast-registry.json');
@@ -625,7 +631,7 @@ async function probeAudioStats(wavPath, execImpl = execa) {
   };
 }
 
-async function trimAndNormalizeWav(rawPath, outPath, { stereo = false, hpfHz = 75, targetPeakDb = -1.5, execImpl = execa }) {
+async function trimAndNormalizeWav(rawPath, outPath, { stereo = false, hpfHz = 75, targetPeakDb = DEFAULT_TARGET_TRUE_PEAK_DBFS, execImpl = execa }) {
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   const tmpPath = `${rawPath}.trim.wav`;
   const chArgs = stereo ? ['-ac', '2'] : ['-ac', '1'];
@@ -640,10 +646,26 @@ async function trimAndNormalizeWav(rawPath, outPath, { stereo = false, hpfHz = 7
 
   await execImpl('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-i', rawPath, '-af', afTrim, ...chArgs, '-ar', '48000', '-c:a', 'pcm_s24le', tmpPath]);
   const stats = await probeAudioStats(tmpPath, execImpl);
-  const gainDb = stats.peakDb > -80 ? Math.max(-18, Math.min(18, targetPeakDb - stats.peakDb)) : 0;
   const fadeSt = Math.max(0, stats.durationSec - 0.012);
-  const afNorm = `volume=${gainDb.toFixed(2)}dB,alimiter=limit=0.90:attack=3:release=30,afade=t=out:st=${fadeSt.toFixed(4)}:d=0.012`;
-
+  if (execImpl === execa && fs.existsSync(tmpPath)) {
+    // Pure linear True-Peak normalization to -1.0 dBTP (ZERO compression/limiting) + clean tail fade
+    const tpMeas = measureWavLoudness(tmpPath);
+    const refPeak = Number.isFinite(tpMeas.truePeakDbfs) ? tpMeas.truePeakDbfs : stats.peakDb;
+    const gainDb = refPeak > -70 ? Math.max(-24, Math.min(24, targetPeakDb - refPeak)) : 0;
+    const afNorm = `volume=${gainDb.toFixed(2)}dB,afade=t=out:st=${fadeSt.toFixed(4)}:d=0.012`;
+    await execImpl('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-i', tmpPath, '-af', afNorm, ...chArgs, '-ar', '48000', '-c:a', 'pcm_s24le', outPath]);
+    try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
+    const after = measureWavLoudness(outPath);
+    return {
+      ...stats,
+      peakDb: after.truePeakDbfs ?? stats.peakDb,
+      truePeakDbfs: after.truePeakDbfs,
+      integratedLufs: after.integratedLufs,
+      meanDb: after.meanDb ?? stats.meanDb,
+    };
+  }
+  const gainDb = stats.peakDb > -80 ? Math.max(-24, Math.min(24, targetPeakDb - stats.peakDb)) : 0;
+  const afNorm = `volume=${gainDb.toFixed(2)}dB,afade=t=out:st=${fadeSt.toFixed(4)}:d=0.012`;
   await execImpl('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-i', tmpPath, '-af', afNorm, ...chArgs, '-ar', '48000', '-c:a', 'pcm_s24le', outPath]);
   try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
   return stats;
@@ -1111,7 +1133,23 @@ export async function generateElevenLabsAssets({
             continue;
           }
 
-          const gain = st.peakDb > -60 ? Number(Math.min(2.6, Math.max(0.45, 10 ** ((-2.5 - st.peakDb) / 20))).toFixed(3)) : 1.0;
+          let gain = 1.0;
+          if (execImpl === execa && fs.existsSync(outWav)) {
+            // Pure linear True-Peak normalize every /v1/music slice to -1.0 dBTP (zero compression/limiting)
+            const norm = normalizeWavTruePeakLinear(outWav, outWav, {
+              targetTruePeakDbfs: DEFAULT_TARGET_TRUE_PEAK_DBFS,
+              allowOverwrite: true,
+            });
+            st = {
+              ...st,
+              peakDb: norm.after?.truePeakDbfs ?? st.peakDb,
+              truePeakDbfs: norm.after?.truePeakDbfs ?? null,
+              integratedLufs: norm.after?.integratedLufs ?? null,
+              meanDb: norm.after?.meanDb ?? st.meanDb,
+            };
+          } else {
+            gain = st.peakDb > -60 ? Number(Math.min(2.6, Math.max(0.45, 10 ** ((-2.5 - st.peakDb) / 20))).toFixed(3)) : 1.0;
+          }
           vocalSections.push({
             slug: s.slug,
             vi: s.vi,
@@ -1343,6 +1381,44 @@ export async function generateElevenLabsAssets({
   scLines.push(')');
   fs.writeFileSync(manifestPath, `${scLines.join('\n')}\n`, 'utf8');
 
+  let loudnessProfile = null;
+  if (execImpl === execa) {
+    const lEvents = [];
+    for (const s of vocalSections) {
+      const st = s.audit?.integratedLufs !== undefined ? s.audit : (fs.existsSync(s.path) ? measureWavLoudness(s.path) : null);
+      if (st && Number.isFinite(st.integratedLufs)) {
+        lEvents.push({
+          slug: s.slug,
+          vi: s.vi,
+          t0: s.t0,
+          dur: s.dur,
+          lufs: st.integratedLufs,
+          truePeakDbfs: st.truePeakDbfs ?? DEFAULT_TARGET_TRUE_PEAK_DBFS,
+          linearScale: Math.max(0.05, (s.gain || 1) * (s.dynAmp || 1)),
+        });
+      }
+    }
+    for (const c of vocalClips) {
+      const st = fs.existsSync(c.path) ? measureWavLoudness(c.path) : null;
+      if (st && Number.isFinite(st.integratedLufs)) {
+        for (const tr of c.triggers || [{ t0: 0, amp: 1.0 }]) {
+          lEvents.push({
+            slug: c.slug,
+            vi: c.vi,
+            t0: tr.t0 || 0,
+            dur: c.dur || st.durationSec || 1,
+            lufs: st.integratedLufs,
+            truePeakDbfs: st.truePeakDbfs ?? DEFAULT_TARGET_TRUE_PEAK_DBFS,
+            linearScale: Math.max(0.05, tr.amp ?? 1.0),
+          });
+        }
+      }
+    }
+    if (lEvents.length > 0) {
+      loudnessProfile = buildAssetLoudnessProfile({ events: lEvents });
+    }
+  }
+
   return {
     enabled: true,
     manifestPath,
@@ -1353,5 +1429,6 @@ export async function generateElevenLabsAssets({
     ownedVoiceIndices: [...ownedSet],
     warnings,
     stats,
+    loudnessProfile,
   };
 }

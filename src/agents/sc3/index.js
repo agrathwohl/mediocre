@@ -22,6 +22,7 @@ import {
   loadStudioCatalog,
 } from '../../sc3/voice-mapper.js';
 import { loadSynthDefCatalog } from '../../sc3/synthdef-catalog.js';
+import { formatAssetLoudnessTelemetryForPrompt } from '../../sc3/wav-loudness-calibration.js';
 import { designCustomSynthDef, designCustomFxSynthDef } from './synthdef-designer.js';
 import { proveCustomVoiceSynthDef, proveCustomFxSynthDef } from '../../sc3/directive-verifier.js';
 import { conductScoreDirectivesWithAgent, mergeConductorIntoMixPlan } from './conductor.js';
@@ -252,6 +253,7 @@ export async function designSc3MixWithAgent({
   revisionDirective = '',
   preserveHighlights = [],
   previousMixPlan = null,
+  assetLoudnessProfile = null,
 }) {
   const baseline = buildDeterministicMixPlan(parsedData, companionCtx, manifestPath);
   const catalog = loadStudioCatalog(manifestPath);
@@ -298,6 +300,10 @@ export async function designSc3MixWithAgent({
       .filter((b) => /(kick|snare|clap|rim|hh_|hat|tom|cymb|ride|crash|china|timbale|perc|taiko|gong|woodblock|clave|cowbell|shaker|vibraslap|tri_|anvil|brake|slit|slapstick)/i.test(b))
       .join(', ');
     const genreContext = `${companionCtx.genre} (${companionCtx.classicalGenre} × ${companionCtx.modernGenre})${companionCtx.style ? ` | Style: ${companionCtx.style}` : ''}`;
+    const hasVocals = Boolean(parsedData.vocals?.hasLyrics || assetLoudnessProfile?.totalEventsMeasured > 0);
+    const assetTelemetryBlock = hasVocals
+      ? `\n\n${formatAssetLoudnessTelemetryForPrompt(assetLoudnessProfile, parsedData.voices)}\n`
+      : '';
 
     const { output } = await generateText({
       model,
@@ -346,7 +352,7 @@ Available Central Studio WAV Banks (use ONLY the bare bank name before \`[MIDI .
 ${bankCatalogList || '(catalog unavailable — keep baseline banks)'}
 ${drumPercBankList ? `\nAvailable Drum & Percussion Studio WAV Banks (for drumBankMap or hybrid usesSampleBank — or synthesize your own bespoke drum kit SynthDef freely!):\n${drumPercBankList}\n` : ''}${reusableDefs.length ? `\nReusable Studio SynthDef Vault: ${reusableDefs.join(', ')}\n` : ''}
 THIS Piece's Companion Section 6 Audio Processing Suggestions:
-${companionCtx.section6Text || '(None provided — honor the inline score directives above and keep clean studio balance.)'}${previousMixPlan && revisionDirective ? `\n\n## PREVIOUS PASS MIX PLAN (KEEP UNTOUCHED VOICES & SYNTHDEFS BY REUSING THEIR EXACT defName — ONLY MODIFY WHAT THE REVISION DIRECTIVE TARGETS):\nVoices: ${(previousMixPlan.voices || []).map((v) => `vi=${v.vi}(${v.name}): bank=${v.bank} trim=${v.trim} pan=${v.pan} fxSend=${v.fxSend}${v.customDef ? ` customDef=${v.customDef}` : ''}`).join(' | ')}\nFX Chains: ${(previousMixPlan.customFxChains || []).map((f) => `${f.id}(defName=${f.defName} targets=[${(f.targetVis || []).join(',')}] amt=${f.defaultAmt})`).join(' | ') || '(none)'}` : ''}${revisionDirective ? `\n\n## REVISION DIRECTIVE:\n${revisionDirective}${Array.isArray(preserveHighlights) && preserveHighlights.length > 0 ? `\n\nWORKING MOMENTS TO PRESERVE:\n${preserveHighlights.map((h) => `- ${h}`).join('\n')}` : ''}` : ''}`,
+${companionCtx.section6Text || '(None provided — honor the inline score directives above and keep clean studio balance.)'}${assetTelemetryBlock}${previousMixPlan && revisionDirective ? `\n\n## PREVIOUS PASS MIX PLAN (KEEP UNTOUCHED VOICES & SYNTHDEFS BY REUSING THEIR EXACT defName — ONLY MODIFY WHAT THE REVISION DIRECTIVE TARGETS):\nVoices: ${(previousMixPlan.voices || []).map((v) => `vi=${v.vi}(${v.name}): bank=${v.bank} trim=${v.trim} pan=${v.pan} fxSend=${v.fxSend}${v.customDef ? ` customDef=${v.customDef}` : ''}`).join(' | ')}\nFX Chains: ${(previousMixPlan.customFxChains || []).map((f) => `${f.id}(defName=${f.defName} targets=[${(f.targetVis || []).join(',')}] amt=${f.defaultAmt})`).join(' | ') || '(none)'}` : ''}${revisionDirective ? `\n\n## REVISION DIRECTIVE:\n${revisionDirective}${Array.isArray(preserveHighlights) && preserveHighlights.length > 0 ? `\n\nWORKING MOMENTS TO PRESERVE:\n${preserveHighlights.map((h) => `- ${h}`).join('\n')}` : ''}` : ''}`,
     });
 
     // Merge LLM voice plan onto baseline WITHOUT overriding the LLM's mixing/panning/trim/drum decisions!
@@ -764,6 +770,7 @@ ${companionCtx.section6Text || '(None provided — honor the inline score direct
           customFxChains: verifiedFxChains,
           validBanks,
           catalogBanks: catalog?.banks || {},
+          assetLoudnessProfile,
         });
         const merged = mergeConductorIntoMixPlan({
           existingCues: finalTimeCues,
