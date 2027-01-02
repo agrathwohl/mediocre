@@ -6,6 +6,7 @@ import { generateSc3ForFile } from '../../src/commands/generate-sc3.js';
 import {
   importLegacyElevenLabsAssets,
   loadImportedElevenLabsAssets,
+  parseLegacyDictManifestText,
   parseSc3AssetsManifestText,
 } from '../../src/sc3/legacy-el-importer.js';
 import { verifySc3RenderWavs } from '../../src/sc3/wav-verifier.js';
@@ -241,4 +242,17 @@ describe('Default NRT (scsynth -N) mode & Non-Destructive Legacy ElevenLabs Impo
     expect(v.stereo.bitDepth).toBe(32);
     expect(v.stereo.rmsDb).toBeGreaterThan(-45);
   }, 60000);
+
+  test('raw IdentityDictionary legacy manifests refuse implicit vi=0 or synthetic cue timestamps', () => {
+    const dictText = `~veni[\\vc_veni] = "/tmp/fake.wav";`;
+    // Must refuse when defaultVi is omitted (never silently mute vi=0)
+    expect(() => parseLegacyDictManifestText(dictText, '')).toThrow(/REFUSED/i);
+    // Must refuse when no real cue timestamps exist in legacyScdText
+    expect(() => parseLegacyDictManifestText(dictText, '', 3)).toThrow(/REFUSED/i);
+    // Must succeed cleanly when both explicit vi and real cue timestamps exist
+    const ok = parseLegacyDictManifestText(dictText, '[42.5, \\vc_veni, 1.0]', 3);
+    expect(ok.ownedVoiceIndices).toEqual([3]);
+    expect(ok.vocalClips[0].vi).toBe(3);
+    expect(ok.vocalClips[0].triggers[0].t0).toBe(42.5);
+  });
 });

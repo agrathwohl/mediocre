@@ -189,7 +189,8 @@ export function validateAndCompileConductorOutput({
           : BANK_SWITCH_CAPABLE_ARCHETYPES.has(vObj.archetype);
       if (!supportsBank) continue;
 
-      const bk = sanitizeSym(c.bank);
+      const rawBk = typeof c.bank === 'string' ? c.bank.replace(/\s*\[MIDI[^\]]*\]\s*$/i, '').trim() : '';
+      const bk = sanitizeSym(rawBk);
       if (!bk || bk === 'harmonium') continue;
       if (validBanks.size > 0 && !validBanks.has(bk)) continue;
 
@@ -487,6 +488,7 @@ export async function conductScoreDirectivesWithAgent({
   customVoiceDefs = [],
   customFxChains = [],
   validBanks = new Set(),
+  catalogBanks = {},
   chunkSize = 140,
 }) {
   const allDirectives = parsedData?.allDirectives || parsedData?.performanceDirectives || [];
@@ -533,8 +535,18 @@ export async function conductScoreDirectivesWithAgent({
     .map((s) => `Seg ${s.seg}: bars ${s.barStart}-${s.barEnd} (${s.t0}s..${s.t1}s, ${s.bpm} BPM) — ${s.title}`)
     .join('\n');
 
-  // Highlight articulation-relevant banks clearly alongside the full catalog
-  const bankList = [...validBanks].filter((b) => b !== 'harmonium').sort().join(', ');
+  // Highlight articulation-relevant banks clearly alongside the full catalog with real MIDI ranges
+  const bankList = [...validBanks]
+    .filter((b) => b !== 'harmonium')
+    .sort()
+    .map((b) => {
+      const info = catalogBanks?.[b];
+      if (info && Number.isFinite(info.min_midi) && Number.isFinite(info.max_midi) && info.max_midi > info.min_midi) {
+        return `${b} [MIDI ${Math.round(info.min_midi)}..${Math.round(info.max_midi)}]`;
+      }
+      return b;
+    })
+    .join(', ');
   const genreContext = `${companionCtx?.genre || 'Hybrid'} (${companionCtx?.classicalGenre || ''} × ${companionCtx?.modernGenre || ''})`;
 
   const systemPrompt = `You are an elite orchestral & electronic studio CONDUCTOR translating freeform score markings into exact bar-locked SuperCollider 3 performance automation.
