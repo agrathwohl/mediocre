@@ -62,9 +62,9 @@ export function generateSc3RunnerScript({
 # Duration:    ${Number(durationSec || 0).toFixed(2)}s (default capture window: ${captureSec}s)
 #
 # Usage:
-#   ./$(basename "$0") --nrt                    # Offline scsynth -N 32-bit float/48kHz render (DEFAULT: fast, zero JACK2, parallel-safe)
-#   ./$(basename "$0") --silent                 # Real-time silent JACK2 32-bit float/48kHz capture (SPEAKER_LEAKS=0)
-#   ./$(basename "$0") --play                   # Play live on speakers while capturing 32-bit float/48kHz WAVs
+#   ./$(basename "$0") --nrt                    # Offline scsynth -N 24-bit/48kHz render (DEFAULT: fast, zero JACK2, parallel-safe)
+#   ./$(basename "$0") --silent                 # Real-time silent JACK2 24-bit/48kHz capture (SPEAKER_LEAKS=0)
+#   ./$(basename "$0") --play                   # Play live on speakers while capturing 24-bit/48kHz WAVs
 #   ./$(basename "$0") --live-only              # Audition live on speakers without writing WAV files
 #   ./$(basename "$0") --nrt --stereo-only      # Offline NRT stereo WAV only (discard multitrack stem WAV)
 #   ./$(basename "$0") --play --start 30 --end 90  # Audition + capture a 60s slice
@@ -90,14 +90,14 @@ usage() {
   cat << 'USAGE'
 
 Playback / Capture Modes:
-  --nrt                Offline Non-Real-Time scsynth -N render to 32-bit float/48kHz WAVs (zero JACK2, parallel-safe)
-  --silent, --realtime Real-time JACK2 capture to 32-bit float/48kHz WAVs with speakers disconnected (SPEAKER_LEAKS=0)
+  --nrt                Offline Non-Real-Time scsynth -N render to 24-bit/48kHz WAVs (zero JACK2, parallel-safe)
+  --silent, --realtime Real-time JACK2 capture to 24-bit/48kHz WAVs with speakers disconnected (SPEAKER_LEAKS=0)
   --play, --audible, --monitor
                        Connect Stereo Master (output_1..2) to system:playback_1..2 while recording WAVs
   --live-only          Play live through speakers without writing WAV files
 
 Options:
-  --stereo-only        Capture only the 32-bit float/48kHz stereo master WAV (skip multitrack WAV)
+  --stereo-only        Capture only the 24-bit/48kHz stereo master WAV (skip multitrack WAV)
   --start <sec>        Start playback at offset in seconds (default: 0)
   --end <sec>          Stop playback at offset in seconds (default: -1 = full piece)
   --out-dir <dir>      Output directory for WAVs and logs (default: script directory)
@@ -128,8 +128,8 @@ if [[ ! -f "$PATCH" ]]; then
 fi
 
 mkdir -p "$OUT_DIR"
-OUT_ST="\${OUT_DIR}/\${STEM}-stereo-32f-48kHz.wav"
-OUT_MT="\${OUT_DIR}/\${STEM}-multitrack-\${NUM_CH}ch-32f-48kHz.wav"
+OUT_ST="\${OUT_DIR}/\${STEM}-stereo-24bit-48kHz.wav"
+OUT_MT="\${OUT_DIR}/\${STEM}-multitrack-\${NUM_CH}ch-24bit-48kHz.wav"
 SCLOG="\${OUT_DIR}/\${STEM}-sc3.log"
 
 # Calculate capture/playback duration for the requested window
@@ -179,7 +179,7 @@ if [[ "$MODE" == "nrt" && "$LIVE_ONLY" -eq 0 ]]; then
     exit 1
   fi
 
-  EST_BYTES=$(python3 -c "print(int($NUM_CH) * 4 * 48000 * int($CAP_DUR))")
+  EST_BYTES=$(python3 -c "print(int($NUM_CH) * 3 * 48000 * int($CAP_DUR))")
   USE_CAF=0
   if [[ "$EST_BYTES" -gt 3800000000 ]]; then
     USE_CAF=1
@@ -194,7 +194,7 @@ if [[ "$MODE" == "nrt" && "$LIVE_ONLY" -eq 0 ]]; then
     NRT_HDR="WAV"
   fi
 
-  scsynth -N "$NRT_OSC" _ "$MT_RAW" 48000 "$NRT_HDR" float \\
+  scsynth -N "$NRT_OSC" _ "$MT_RAW" 48000 "$NRT_HDR" int24 \\
     -o "$NUM_CH" -i 0 -a 256 -c 4096 -b 2048 -n 8192 -m 524288 -w 512 -z 128 >> "$SCLOG" 2>&1
 
   if [[ ! -s "$MT_RAW" ]]; then
@@ -204,11 +204,11 @@ if [[ "$MODE" == "nrt" && "$LIVE_ONLY" -eq 0 ]]; then
   fi
 
   ffmpeg -y -hide_banner -loglevel error -i "$MT_RAW" \\
-    -af "pan=stereo|c0=c0|c1=c1" -ar 48000 -c:a pcm_f32le "$OUT_ST"
+    -af "pan=stereo|c0=c0|c1=c1" -ar 48000 -c:a pcm_s24le "$OUT_ST"
 
   if [[ "$USE_CAF" -eq 1 && "$STEREO_ONLY" -eq 0 ]]; then
     ffmpeg -y -hide_banner -loglevel error -i "$MT_RAW" \\
-      -c:a pcm_f32le -rf64 auto "$OUT_MT"
+      -c:a pcm_s24le -rf64 auto "$OUT_MT"
   fi
 
   ERRS=$(grep -ciE "ERROR:|FAILURE|channel mismatch|node not found" "$SCLOG" 2>/dev/null || true)
@@ -434,20 +434,20 @@ else
 fi
 
 if [[ "$LIVE_ONLY" -eq 0 ]]; then
-  jack_capture -B 32.0 -f wav -b FLOAT -d "$CAP_DUR" --disable-console \\
+  jack_capture -B 32.0 -f wav -b 24 -d "$CAP_DUR" --disable-console \\
     --port "\${CLIENT}:output_1" --port "\${CLIENT}:output_2" "$OUT_ST" >/dev/null 2>&1 &
   JC1=$!
 
   if [[ "$STEREO_ONLY" -eq 0 ]]; then
     MT_FMT="wav"
-    EST_BYTES=$(python3 -c "print(int($NUM_CH) * 4 * 48000 * int($CAP_DUR))")
+    EST_BYTES=$(python3 -c "print(int($NUM_CH) * 3 * 48000 * int($CAP_DUR))")
     if [[ "$EST_BYTES" -gt 3900000000 ]]; then
       MT_FMT="rf64"
       echo "  [RF64 Guard]     Estimated multitrack ~\${EST_BYTES} bytes > 3.9GB: using -f rf64 to prevent 4GB RIFF split."
     fi
     PORT_ARGS=()
     for p in $(seq 1 "$NUM_CH"); do PORT_ARGS+=(--port "\${CLIENT}:output_\${p}"); done
-    jack_capture -B 32.0 -f "$MT_FMT" -b FLOAT -d "$CAP_DUR" --disable-console \\
+    jack_capture -B 32.0 -f "$MT_FMT" -b 24 -d "$CAP_DUR" --disable-console \\
       "\${PORT_ARGS[@]}" "$OUT_MT" >/dev/null 2>&1 &
     JC2=$!
   fi

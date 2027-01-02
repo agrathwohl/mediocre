@@ -16,6 +16,66 @@
 
 import fs from 'fs';
 import path from 'path';
+import { execFileSync, spawnSync } from 'child_process';
+
+/**
+ * Measure mean_volume (dB) of a WAV file via ffmpeg volumedetect (read-only).
+ * Returns null if ffmpeg fails or the file is pure silence.
+ */
+export function measureWavMeanDb(wavPath) {
+  try {
+    const res = spawnSync(
+      'ffmpeg',
+      ['-hide_banner', '-i', wavPath, '-af', 'volumedetect', '-f', 'null', '-'],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
+    );
+    const combined = `${res.stdout || ''}\n${res.stderr || ''}`;
+    const m = combined.match(/mean_volume:\s*([-\d.]+)\s*dB/i);
+    return m ? parseFloat(m[1]) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Non-destructively copy `srcWav` into brand-new `destWav`, raising quiet legacy vocal/foley WAVs
+ * up toward `targetMeanDb` (default -14.0 dB, matching fresh /v1/music vocal stems) with a
+ * transparent -1.0 dBFS peak limiter so transient spikes never clip.
+ * NEVER modifies `srcWav` and refuses to overwrite an existing `destWav`.
+ */
+export function copyAndNormalizeLegacyWav(
+  srcWav,
+  destWav,
+  { normalizeGain = true, targetMeanDb = -14.0, maxBoostDb = 10.0 } = {}
+) {
+  if (fs.existsSync(destWav)) {
+    throw new Error(`REFUSED: target WAV already exists and will NEVER be overwritten: ${destWav}`);
+  }
+  if (!normalizeGain) {
+    fs.copyFileSync(srcWav, destWav, fs.constants.COPYFILE_EXCL);
+    return { boostedDb: 0, beforeMeanDb: null, afterMeanDb: null };
+  }
+  const beforeMeanDb = measureWavMeanDb(srcWav);
+  if (beforeMeanDb === null || !Number.isFinite(beforeMeanDb) || beforeMeanDb <= -70) {
+    fs.copyFileSync(srcWav, destWav, fs.constants.COPYFILE_EXCL);
+    return { boostedDb: 0, beforeMeanDb, afterMeanDb: beforeMeanDb };
+  }
+  const needed = targetMeanDb - beforeMeanDb;
+  const boostDb = Math.max(0, Math.min(maxBoostDb, Number(needed.toFixed(2))));
+  if (boostDb < 0.75) {
+    fs.copyFileSync(srcWav, destWav, fs.constants.COPYFILE_EXCL);
+    return { boostedDb: 0, beforeMeanDb, afterMeanDb: beforeMeanDb };
+  }
+  // Transparent linear gain + -1.0 dBFS peak ceiling on the NEW copy only (source untouched)
+  const filter = `volume=${boostDb.toFixed(2)}dB,alimiter=limit=0.891:attack=2:release=40:level=false`;
+  execFileSync(
+    'ffmpeg',
+    ['-hide_banner', '-loglevel', 'error', '-n', '-i', srcWav, '-af', filter, '-c:a', 'pcm_s24le', destWav],
+    { stdio: ['ignore', 'pipe', 'pipe'] }
+  );
+  const afterMeanDb = measureWavMeanDb(destWav);
+  return { boostedDb: boostDb, beforeMeanDb, afterMeanDb };
+}
 
 function scStr(str) {
   return String(str ?? '')
@@ -183,6 +243,9 @@ export function importLegacyElevenLabsAssets({
   defaultVi = null,
   normalizeDry = true,
   copyWavs = true,
+  normalizeGain = true,
+  targetMeanDb = -14.0,
+  maxBoostDb = 10.0,
 }) {
   if (!sourceManifestPath || !outDir || !stem) {
     throw new Error('importLegacyElevenLabsAssets requires sourceManifestPath, outDir, and stem');
@@ -277,6 +340,7 @@ export function importLegacyElevenLabsAssets({
   const wavDestDir = path.join(assetRoot, 'wavs');
   const pathRemap = new Map();
 
+  const gainStats = { boostedCount: 0, maxBoostDbApplied: 0, targetMeanDb };
   if (copyWavs && wavPaths.length > 0) {
     fs.mkdirSync(wavDestDir, { recursive: true });
     const usedNames = new Set();
@@ -290,8 +354,12 @@ export function importLegacyElevenLabsAssets({
       }
       usedNames.add(destName);
       const destWav = path.join(wavDestDir, destName);
-      // Exclusive copy — throws EEXIST if destination already exists; NEVER modifies srcWav
-      fs.copyFileSync(srcWav, destWav, fs.constants.COPYFILE_EXCL);
+      // Exclusive copy + non-destructive gain raise on the NEW copy only — NEVER modifies srcWav
+      const g = copyAndNormalizeLegacyWav(srcWav, destWav, { normalizeGain, targetMeanDb, maxBoostDb });
+      if (g.boostedDb > 0) {
+        gainStats.boostedCount++;
+        if (g.boostedDb > gainStats.maxBoostDbApplied) gainStats.maxBoostDbApplied = g.boostedDb;
+      }
       pathRemap.set(srcWav, destWav);
     }
   }
@@ -316,6 +384,8 @@ export function importLegacyElevenLabsAssets({
     wavCount: wavPaths.length,
     copiedWavs: copyWavs,
     normalizeDry,
+    normalizeGain,
+    gainStats,
   };
   fs.writeFileSync(targetMetaPath, JSON.stringify(importedMeta, null, 2) + '\n', {
     encoding: 'utf8',

@@ -251,6 +251,7 @@ export async function designSc3MixWithAgent({
   runConductor = true,
   revisionDirective = '',
   preserveHighlights = [],
+  previousMixPlan = null,
 }) {
   const baseline = buildDeterministicMixPlan(parsedData, companionCtx, manifestPath);
   const catalog = loadStudioCatalog(manifestPath);
@@ -301,7 +302,7 @@ export async function designSc3MixWithAgent({
     const { output } = await generateText({
       model,
       output: Output.object({ schema: SC3_MIX_PLAN_SCHEMA }),
-      system: `You are an elite SuperCollider 3 sound-design architect & mix engineer building a bespoke 32-bit float / 48 kHz multi-channel SuperCollider patch (ZERO SoundFonts/SF2!).
+      system: `You are an elite SuperCollider 3 sound-design architect & mix engineer building a bespoke 24-bit / 48 kHz multi-channel SuperCollider patch (ZERO SoundFonts/SF2!).
 
 YOU OWN THE CREATIVE SOUND DESIGN AND MIX FOR THIS PIECE — DO NOT RELY ON CANNED TEMPLATES:
 1. Map EVERY voice (0..${parsedData.numVoices - 1}) to a baseline archetype + verbatim studio WAV bank (output ONLY the bare bank name before any \`[MIDI ...]\` tag; never invent bank names; NEVER assign "harmonium" — use "free_reed" or "accordion"), and freely set your own musical \`trim\`, \`pan\`, \`fxSend\`, and \`hpf\` values. Match pitched sample banks whose \`[MIDI min..max]\` range covers the voice's note range so acoustic/vocal samples are not pitch-shifted more than an octave into chipmunk or sluggish territory (e.g. use \`choir_female\` / \`choir_satb\` for soprano-range MIDI 64+ vocal lines rather than \`solo_vocal\` which tops out at MIDI 58!).
@@ -322,11 +323,11 @@ YOU OWN THE CREATIVE SOUND DESIGN AND MIX FOR THIS PIECE — DO NOT RELY ON CANN
    - Every FX chain MUST cite the real score directive(s), Section 6 line(s), or genre production rationale in \`scoreQuotes\`.
 4. BAR-LOCKED SMOOTH AUTOMATION (\`automationRamps\`):
    - Schedule smooth ramps (\`startVal !== endVal\`) and exact bar hits for your \`customFxChains\`, \`customVoiceSpecs\` macros (\`macroA\`/\`macroB\`), strip controls (\`hpf\`, \`lpf\`, \`trim\`, \`pan\`, \`fxSend\`, \`dynEq\`, \`detune\`), and global controls (\`fxAmt\`, \`fxDecay\`, \`hardGate\`).
-5. ZERO IN-PATCH MASTERING & BASIC MIX GUIDANCE (CRESTIABLE HANDLES MASTERING EXTERNALLY ON 32-BIT FLOAT OUTPUT):
-   - Audio is captured in 32-bit IEEE float WAV (zero source-level clipping) and mastered/limited externally after capture by Crestiable.
+5. ZERO IN-PATCH MASTERING & BASIC MIX GUIDANCE (CRESTIABLE HANDLES MASTERING EXTERNALLY):
+   - Audio is captured in 24-bit / 48 kHz WAV with healthy unclipped headroom and mastered/limited externally after capture by Crestiable.
    - NEVER design mastering limiters, brickwall peak guards, master-bus glue compressors, or multiband sub-governors on \`mainSumBus\` (\`targetVis: [-1]\`)! Reserve \`targetVis: [-1]\` strictly for explicitly scored creative effects (e.g., tape pull-up/stop, dub mute drop, resonant master filter sweep).
    - Set \`mbSubDepth: 0.0\`, \`kickDuck: 0.0\`, \`glueAmt: 0.0\` (the master bus is a pure linear summer).
-    - Basic mix guidance: for electronic, dub, club, dancehall, grime, breakcore, or footwork-inspired pieces with drums, make the drums and vocals prominent and forward in the mix. Raw dry ElevenLabs vocal stems arrive around -18 to -23 dBFS RMS, so balance vocal trims/FX so vocals sit clearly upfront in the mix. Use \`subDuck\` (on sub-bass voice strips) or bespoke voice-bus sidechain FX when kick-to-sub ducking is desired — never duck the master bus!`,
+   - Basic mix guidance: for electronic, dub, club, dancehall, grime, breakcore, or footwork-inspired pieces with drums, make the drums and vocals prominent and forward in the mix. Use \`subDuck\` (on sub-bass voice strips) or bespoke voice-bus sidechain FX when kick-to-sub ducking is desired — never duck the master bus!`,
       prompt: `Piece: "${parsedData.title}"
 Genre: ${genreContext}
 Duration: ${parsedData.durationSec}s | Bars: ${parsedData.totalBars} | Base BPM: ${parsedData.baseBpm} | Base Meter: ${parsedData.baseMeter}
@@ -345,7 +346,7 @@ Available Central Studio WAV Banks (use ONLY the bare bank name before \`[MIDI .
 ${bankCatalogList || '(catalog unavailable — keep baseline banks)'}
 ${drumPercBankList ? `\nAvailable Drum & Percussion Studio WAV Banks (for drumBankMap or hybrid usesSampleBank — or synthesize your own bespoke drum kit SynthDef freely!):\n${drumPercBankList}\n` : ''}${reusableDefs.length ? `\nReusable Studio SynthDef Vault: ${reusableDefs.join(', ')}\n` : ''}
 THIS Piece's Companion Section 6 Audio Processing Suggestions:
-${companionCtx.section6Text || '(None provided — honor the inline score directives above and keep clean studio balance.)'}${revisionDirective ? `\n\n## REVISION DIRECTIVE:\n${revisionDirective}${Array.isArray(preserveHighlights) && preserveHighlights.length > 0 ? `\n\nWORKING MOMENTS TO PRESERVE:\n${preserveHighlights.map((h) => `- ${h}`).join('\n')}` : ''}` : ''}`,
+${companionCtx.section6Text || '(None provided — honor the inline score directives above and keep clean studio balance.)'}${previousMixPlan && revisionDirective ? `\n\n## PREVIOUS PASS MIX PLAN (KEEP UNTOUCHED VOICES & SYNTHDEFS BY REUSING THEIR EXACT defName — ONLY MODIFY WHAT THE REVISION DIRECTIVE TARGETS):\nVoices: ${(previousMixPlan.voices || []).map((v) => `vi=${v.vi}(${v.name}): bank=${v.bank} trim=${v.trim} pan=${v.pan} fxSend=${v.fxSend}${v.customDef ? ` customDef=${v.customDef}` : ''}`).join(' | ')}\nFX Chains: ${(previousMixPlan.customFxChains || []).map((f) => `${f.id}(defName=${f.defName} targets=[${(f.targetVis || []).join(',')}] amt=${f.defaultAmt})`).join(' | ') || '(none)'}` : ''}${revisionDirective ? `\n\n## REVISION DIRECTIVE:\n${revisionDirective}${Array.isArray(preserveHighlights) && preserveHighlights.length > 0 ? `\n\nWORKING MOMENTS TO PRESERVE:\n${preserveHighlights.map((h) => `- ${h}`).join('\n')}` : ''}` : ''}`,
     });
 
     // Merge LLM voice plan onto baseline WITHOUT overriding the LLM's mixing/panning/trim/drum decisions!
@@ -383,6 +384,13 @@ ${companionCtx.section6Text || '(None provided — honor the inline score direct
     });
 
     // Author, sclang-compile, and offline scsynth -N prove bespoke Voice SynthDefs & FX Chains!
+    // On revision passes, reuse verified SynthDefs verbatim when defName is kept unchanged (no destructive full re-rolls!).
+    const prevVoiceDefByName = new Map(
+      (previousMixPlan?.customVoiceDefs || []).filter((d) => d?.defName && d?.scdCode).map((d) => [d.defName, d])
+    );
+    const prevFxDefByName = new Map(
+      (previousMixPlan?.customFxDefs || []).filter((d) => d?.defName && d?.scdCode).map((d) => [d.defName, d])
+    );
     const customVoiceDefs = [];
     const customFxDefs = [];
     const verifiedFxChains = [];
@@ -413,6 +421,23 @@ ${companionCtx.section6Text || '(None provided — honor the inline score direct
           let defName = sanitizeSym(sp.defName, 'mcCustom_');
           if (usedDefNames.has(defName)) defName = `${defName}_v${sp.vi}`;
           usedDefNames.add(defName);
+
+          // Reuse previously verified SynthDef verbatim if revision kept the same defName on the same voice
+          const prevDef = prevVoiceDefByName.get(defName);
+          if (prevDef && prevDef.vi === sp.vi && !/redesign|rebuild|replace/i.test(sp.designBrief || '')) {
+            return {
+              spec: sp,
+              designed: {
+                defName: prevDef.defName,
+                scdCode: prevDef.scdCode,
+                description: prevDef.description,
+                tags: prevDef.tags || [],
+                verified: true,
+              },
+              safeBank: prevDef.usesSampleBank ?? safeBank,
+              proof: prevDef.proof || { ok: true, skipped: true },
+            };
+          }
 
           let designed = await designCustomSynthDef({
             defName,
@@ -528,6 +553,29 @@ ${companionCtx.section6Text || '(None provided — honor the inline score direct
           let defName = sanitizeSym(fx.defName, 'mcFx_');
           if (usedDefNames.has(defName)) defName = `${defName}_${fx.id}`;
           usedDefNames.add(defName);
+
+          const prevFxDef = prevFxDefByName.get(defName);
+          if (prevFxDef && !/redesign|rebuild|replace/i.test(fx.designBrief || '')) {
+            return {
+              fx: {
+                ...fx,
+                id: sanitizeSym(fx.id, 'fx_'),
+                defName: prevFxDef.defName,
+                targetVis: cleanTargets,
+                sidechainVi,
+                description: prevFxDef.description,
+                tags: prevFxDef.tags || [],
+                proof: prevFxDef.proof || { ok: true, skipped: true, diffDb: null },
+              },
+              designed: {
+                defName: prevFxDef.defName,
+                scdCode: prevFxDef.scdCode,
+                description: prevFxDef.description,
+                tags: prevFxDef.tags || [],
+                verified: true,
+              },
+            };
+          }
 
           const targetDesc = cleanTargets
             .map((t) => (t === -1 ? 'Master mainSumBus (full mix)' : `vi=${t} "${mergedVoices[t].name}"`))

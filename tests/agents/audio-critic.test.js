@@ -175,6 +175,9 @@ process.stdout.write(JSON.stringify(ev) + '\\n');
     expect(deriveBaseStem('/tmp/Xenakis_x_Painkiller-score1_mvt2-stereo-24bit-48kHz.wav')).toBe(
       'Xenakis_x_Painkiller-score1_mvt2'
     );
+    expect(deriveBaseStem('/tmp/Xenakis_x_Painkiller-score1_mvt2-stereo-32f-48kHz.wav')).toBe(
+      'Xenakis_x_Painkiller-score1_mvt2'
+    );
     expect(formatMmSs(480)).toBe('08:00');
     const s = summarizeAbcContext(`X:1\nT:NO FLOOR\nC:Xenakis x Painkiller\nM:4/4\nQ:1/4=180\nK:C\nV:1 name="Sub Bass"\nV:2 name="Alto Sax"\n"^shriek" C4 |\nw: NO FLOOR`);
     expect(s.title).toBe('NO FLOOR');
@@ -777,6 +780,70 @@ process.stdout.write(JSON.stringify(ev) + '\\n');
       expect(fs.existsSync(res.historyPath)).toBe(true);
       const saved = JSON.parse(fs.readFileSync(res.historyPath, 'utf8'));
       expect(saved.criticSkipped).toBe(true);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('runPerMovementAudioCriticLoop restores higher-scoring pass when a later revision regresses and forwards previousMixPlan', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mediocre-ac-bestpass-'));
+    try {
+      const abcPath = path.join(tmpDir, 'BestPass_mvt1.abc');
+      const wavPath = path.join(tmpDir, 'BestPass_mvt1-stereo-24bit-48kHz.wav');
+      fs.writeFileSync(abcPath, 'X:1\nT:BestPass\nM:4/4\nL:1/8\nK:C\nV:1\nCDEF |\n');
+
+      const scores = [5.5, 8.1, 4.9];
+      let call = 0;
+      const seenPrevPlans = [];
+      const mkCrit = (s) => ({
+        verdict: 'needs_revision',
+        scores: {
+          overallImpact: s, mixClarity: s, timbralAuthenticity: s,
+          dynamicContour: s, pacingAndForm: s, vocalAndEnsembleFit: s, scoreToAudioFidelity: s,
+        },
+        chronologicalListeningLog: [],
+        sonicIssues: [],
+        highlights: [],
+        recommendations: [],
+        summary: `Score ${s}`,
+      });
+
+      const res = await runPerMovementAudioCriticLoop({
+        abcPath,
+        sc3Enabled: true,
+        maxAudioRevisions: 2,
+        _generateSc3: async (p, opts) => {
+          seenPrevPlans.push(opts.previousMixPlan || null);
+          const tag = `PASS_${seenPrevPlans.length - 1}_AUDIO`;
+          fs.writeFileSync(wavPath, tag);
+          return {
+            abcPath: p,
+            stereoWavPath: wavPath,
+            mixPlan: { id: tag, voices: [], customVoiceDefs: [], customFxDefs: [] },
+          };
+        },
+        _critiqueAudio: async () => {
+          const s = scores[call++];
+          return {
+            critique: mkCrit(s),
+            meta: { audioPath: wavPath, sourceKind: 'sc3-render', dspMetrics: { durationSec: 60, durationFormatted: '01:00' } },
+          };
+        },
+        _decide: async () => ({
+          action: 'revise_sc3',
+          reasoning: 'Keep refining.',
+          directive: 'Adjust vocal balance.',
+          preserveHighlights: [],
+          segments: [],
+          expectedAudibleFix: 'Better vocals.',
+        }),
+      });
+
+      expect(seenPrevPlans[0]).toBeNull();
+      expect(seenPrevPlans[1]?.id).toBe('PASS_0_AUDIO');
+      expect(seenPrevPlans[2]?.id).toBe('PASS_1_AUDIO');
+      expect(res.restoredFromPass).toBe(1);
+      expect(fs.readFileSync(wavPath, 'utf8')).toBe('PASS_1_AUDIO');
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

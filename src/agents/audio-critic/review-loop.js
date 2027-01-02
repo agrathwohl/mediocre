@@ -87,6 +87,47 @@ function saveCritiqueArtifacts(outDir, stem, critique, meta) {
 }
 
 /**
+ * Snapshot key rendered SC3 artifacts for a pass so a regressed revision can NEVER
+ * overwrite a higher-scoring pass on disk.
+ */
+function snapshotPassArtifacts(outDir, stem, roundNum, sc3Result) {
+  const snapDir = path.join(outDir, '.critic_passes', `pass_${roundNum}`);
+  try {
+    fs.mkdirSync(snapDir, { recursive: true });
+    const candidates = [
+      sc3Result?.stereoWavPath,
+      sc3Result?.scdPath,
+      sc3Result?.bespokeManifestPath,
+      path.join(outDir, `${stem}_critic.json`),
+      path.join(outDir, `${stem}_critic.md`),
+      path.join(outDir, `${stem}-sc3.log`),
+    ].filter((p) => p && fs.existsSync(p));
+    const copied = [];
+    for (const src of candidates) {
+      const dst = path.join(snapDir, path.basename(src));
+      fs.copyFileSync(src, dst);
+      copied.push({ src, dst });
+    }
+    return { snapDir, copied };
+  } catch {
+    return null;
+  }
+}
+
+function restorePassSnapshot(snapshot) {
+  if (!snapshot?.copied?.length) return false;
+  let ok = true;
+  for (const { src, dst } of snapshot.copied) {
+    try {
+      if (fs.existsSync(dst)) fs.copyFileSync(dst, src);
+    } catch {
+      ok = false;
+    }
+  }
+  return ok;
+}
+
+/**
  * Compute the exact `generateSc3ForFile` options for an Audio-Critic-backed SC3 render:
  * - Always renders a real SC3 stereo WAV (`render: true`, `liveOnly: false`).
  * - If caller did NOT pass `--sc3-render`, forces fast silent stereo-only capture.
@@ -99,6 +140,7 @@ export function buildAudioCriticSc3Options({
   stem,
   revisionDirective = '',
   preserveHighlights = [],
+  previousMixPlan = null,
   isRevision = false,
   reuseExistingMidi = true,
 }) {
@@ -113,6 +155,7 @@ export function buildAudioCriticSc3Options({
     reuseExistingMidi,
     revisionDirective,
     preserveHighlights,
+    ...(previousMixPlan ? { previousMixPlan } : {}),
   };
 
   if (isRevision) {
@@ -318,11 +361,24 @@ export async function runPerMovementAudioCriticLoop(options = {}) {
 
   let savedReports = saveCritiqueArtifacts(resolvedOutDir, initialStem, currentCritique, currentMeta);
 
+  // Track the highest-scoring pass so a regressed revision can NEVER overwrite a winner
+  let bestPass = {
+    round: 0,
+    avgScore: Number(averageAudioCriticScore(currentCritique).toFixed(2)),
+    abcPath: currentAbcPath,
+    sc3Result,
+    critique: currentCritique,
+    meta: currentMeta,
+    savedReports,
+    snapshot: sc3Enabled ? snapshotPassArtifacts(resolvedOutDir, initialStem, 0, sc3Result) : null,
+  };
+
   // ── Closed Loop: Orchestrator decides accept | revise_sc3 | revise_composition ──
   let acceptedEarly = false;
   for (let round = 0; round < maxRevs; round++) {
+    const currentAvg = Number(averageAudioCriticScore(currentCritique).toFixed(2));
     const currentAbc = fs.readFileSync(currentAbcPath, 'utf8');
-    const decision = await _decide({
+    let decision = await _decide({
       audioCriticResult: currentCritique,
       audioCriticMeta: currentMeta,
       currentAbc,
@@ -334,11 +390,19 @@ export async function runPerMovementAudioCriticLoop(options = {}) {
       audioReviewHistory: history,
     });
 
+    if (currentCritique?.verdict === 'pass' && decision?.action !== 'accept') {
+      decision = {
+        ...decision,
+        action: 'accept',
+        reasoning: `Audio Critic verdict=pass (${currentAvg.toFixed(1)}/10) — stopping immediately without risking regression.`,
+      };
+    }
+
     history.push({
       round,
       abcPath: currentAbcPath,
       audioPath: currentMeta?.audioPath || sc3Result?.stereoWavPath || null,
-      avgScore: Number(averageAudioCriticScore(currentCritique).toFixed(2)),
+      avgScore: currentAvg,
       verdict: currentCritique?.verdict || null,
       critique: currentCritique,
       decision,
@@ -346,7 +410,7 @@ export async function runPerMovementAudioCriticLoop(options = {}) {
     });
 
     if (decision.action === 'accept') {
-      console.log(`✅ Orchestrator accepted movement "${path.basename(currentAbcPath)}" (round ${round}, avg ${averageAudioCriticScore(currentCritique).toFixed(1)}/10).`);
+      console.log(`✅ Orchestrator accepted movement "${path.basename(currentAbcPath)}" (round ${round}, avg ${currentAvg.toFixed(1)}/10).`);
       acceptedEarly = true;
       break;
     }
@@ -363,6 +427,7 @@ export async function runPerMovementAudioCriticLoop(options = {}) {
           stem,
           revisionDirective: decision.directive,
           preserveHighlights: decision.preserveHighlights || [],
+          previousMixPlan: bestPass.sc3Result?.mixPlan || sc3Result?.mixPlan || null,
           isRevision: true,
           reuseExistingMidi: true,
         });
@@ -388,6 +453,23 @@ export async function runPerMovementAudioCriticLoop(options = {}) {
         currentCritique = verifyRes.critique;
         currentMeta = verifyRes.meta;
         savedReports = saveCritiqueArtifacts(resolvedOutDir, stem, currentCritique, currentMeta);
+        const nextAvg = Number(averageAudioCriticScore(currentCritique).toFixed(2));
+        if (nextAvg >= bestPass.avgScore) {
+          bestPass = {
+            round: round + 1,
+            avgScore: nextAvg,
+            abcPath: currentAbcPath,
+            sc3Result,
+            critique: currentCritique,
+            meta: currentMeta,
+            savedReports,
+            snapshot: snapshotPassArtifacts(resolvedOutDir, stem, round + 1, sc3Result),
+          };
+        } else {
+          console.warn(
+            `   ⚠️ SC3 revision ${round + 1} regressed (${nextAvg.toFixed(2)} < best ${bestPass.avgScore.toFixed(2)} from pass ${bestPass.round}) — preserving pass ${bestPass.round} snapshot.`
+          );
+        }
       } catch (revErr) {
         console.warn(`⚠️  SC3 audio revision ${round + 1} failed (${revErr.message}) — keeping prior render.`);
         history[history.length - 1].revisionError = revErr.message;
@@ -471,6 +553,19 @@ export async function runPerMovementAudioCriticLoop(options = {}) {
           currentCritique = verifyRes.critique;
           currentMeta = verifyRes.meta;
           savedReports = saveCritiqueArtifacts(resolvedOutDir, nextStem, currentCritique, currentMeta);
+          const nextAvg = Number(averageAudioCriticScore(currentCritique).toFixed(2));
+          if (nextAvg >= bestPass.avgScore) {
+            bestPass = {
+              round: round + 1,
+              avgScore: nextAvg,
+              abcPath: currentAbcPath,
+              sc3Result,
+              critique: currentCritique,
+              meta: currentMeta,
+              savedReports,
+              snapshot: snapshotPassArtifacts(resolvedOutDir, nextStem, round + 1, sc3Result),
+            };
+          }
         } else {
           try {
             await _convertMidi({ input: nextAbcPath, output: resolvedOutDir });
@@ -528,6 +623,23 @@ export async function runPerMovementAudioCriticLoop(options = {}) {
     });
   }
 
+  // Restore highest-scoring pass if final pass regressed so winners are NEVER overwritten
+  const finalAvgNow = Number(averageAudioCriticScore(currentCritique).toFixed(2));
+  let restoredFromPass = null;
+  if (sc3Enabled && bestPass && bestPass.avgScore > finalAvgNow && bestPass.snapshot) {
+    if (restorePassSnapshot(bestPass.snapshot)) {
+      console.log(
+        `♻️  Restored higher-scoring pass ${bestPass.round} (${bestPass.avgScore.toFixed(2)}/10 > final ${finalAvgNow.toFixed(2)}/10) so regression did not overwrite the winner.`
+      );
+      currentAbcPath = bestPass.abcPath;
+      sc3Result = bestPass.sc3Result;
+      currentCritique = bestPass.critique;
+      currentMeta = bestPass.meta;
+      savedReports = bestPass.savedReports;
+      restoredFromPass = bestPass.round;
+    }
+  }
+
   const finalStem = path.basename(currentAbcPath, '.abc');
   const historyPath = path.join(resolvedOutDir, `${finalStem}_audio_review_history.json`);
   fs.writeFileSync(
@@ -540,6 +652,7 @@ export async function runPerMovementAudioCriticLoop(options = {}) {
         sc3Enabled,
         maxAudioRevisions: maxRevs,
         revisionRoundsPerformed,
+        restoredFromPass,
         finalAvgScore: Number(averageAudioCriticScore(currentCritique).toFixed(2)),
         finalVerdict: currentCritique?.verdict || null,
         history,
@@ -562,5 +675,6 @@ export async function runPerMovementAudioCriticLoop(options = {}) {
     criticJsonPath: savedReports.jsonPath,
     criticMdPath: savedReports.mdPath,
     revisionRoundsPerformed,
+    restoredFromPass,
   };
 }

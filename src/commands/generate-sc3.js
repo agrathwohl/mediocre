@@ -165,6 +165,7 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
         manifestPath,
         revisionDirective: options.revisionDirective || '',
         preserveHighlights: options.preserveHighlights || [],
+        previousMixPlan: options.previousMixPlan || null,
       })
     : buildDeterministicMixPlan(parsedData, companionCtx, manifestPath);
 
@@ -323,12 +324,12 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
     await execa(scriptPath, shArgs, { stdio: 'inherit' });
 
     if (!options.liveOnly) {
-      const st32 = path.join(outDir, `${stem}-stereo-32f-48kHz.wav`);
       const st24 = path.join(outDir, `${stem}-stereo-24bit-48kHz.wav`);
-      const stWav = fs.existsSync(st32) ? st32 : st24;
-      const mt32 = path.join(outDir, `${stem}-multitrack-${parsedData.numChannels}ch-32f-48kHz.wav`);
+      const st32 = path.join(outDir, `${stem}-stereo-32f-48kHz.wav`);
+      const stWav = fs.existsSync(st24) ? st24 : st32;
       const mt24 = path.join(outDir, `${stem}-multitrack-${parsedData.numChannels}ch-24bit-48kHz.wav`);
-      const mtWav = options.stereoOnly ? null : (fs.existsSync(mt32) ? mt32 : mt24);
+      const mt32 = path.join(outDir, `${stem}-multitrack-${parsedData.numChannels}ch-32f-48kHz.wav`);
+      const mtWav = options.stereoOnly ? null : (fs.existsSync(mt24) ? mt24 : mt32);
       if (fs.existsSync(stWav)) {
         verification = verifySc3RenderWavs(stWav, mtWav);
         console.log('\n' + formatVerificationSummary(verification));
