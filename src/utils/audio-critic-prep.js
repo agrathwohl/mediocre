@@ -47,8 +47,8 @@ export function deriveBaseStem(filePath) {
   const raw = path.basename(filePath, ext);
   return raw
     .replace(/-master-.*$/i, '')
-    .replace(/-stereo-\d+bit-[\d.]+kHz$/i, '')
-    .replace(/-multitrack-\d+ch-\d+bit-[\d.]+kHz$/i, '')
+    .replace(/-stereo-(?:\d+bit|32f)-[\d.]+kHz$/i, '')
+    .replace(/-multitrack-\d+ch-(?:\d+bit|32f)-[\d.]+kHz$/i, '')
     .replace(/-sc3$/i, '');
 }
 
@@ -60,6 +60,7 @@ export function findExistingAudioForAbc(abcPath) {
   const stem = path.basename(abcPath, '.abc');
   const candidates = [
     path.join(dir, `${stem}-stereo-24bit-48kHz.wav`),
+    path.join(dir, `${stem}-stereo-32f-48kHz.wav`),
     path.join(dir, `${stem}.wav`),
     path.join(dir, `${stem}.mp3`),
   ];
@@ -356,17 +357,24 @@ export async function prepareAudioChunksForAgy({
   durationSec,
   workDir,
   chunkSec = DEFAULT_CHUNK_SECONDS,
+  maxDb = null,
 }) {
   const abs = path.resolve(audioPath);
   const total = Math.max(1, Number(durationSec) || 0);
   const step = Math.max(30, Number(chunkSec) || DEFAULT_CHUNK_SECONDS);
   const chunks = [];
+  // Prevent ffmpeg MP3 hard-clipping if given an unmastered >0 dBFS float WAV
+  const scaleArgs =
+    Number.isFinite(maxDb) && maxDb > -0.2
+      ? ['-af', `volume=-${(maxDb + 1.0).toFixed(2)}dB`]
+      : [];
 
   if (total <= step + 20) {
     const outPath = path.join(workDir, `chunk_01_00m00s_to_${formatFileStamp(total)}.mp3`);
     await execa('ffmpeg', [
       '-y', '-v', 'error',
       '-i', abs,
+      ...scaleArgs,
       '-ar', '44100', '-ac', '2',
       '-c:a', 'libmp3lame', '-b:a', '112k',
       outPath,
@@ -396,6 +404,7 @@ export async function prepareAudioChunksForAgy({
       '-ss', String(start),
       '-t', String(dur),
       '-i', abs,
+      ...scaleArgs,
       '-ar', '44100', '-ac', '2',
       '-c:a', 'libmp3lame', '-b:a', '112k',
       outPath,
@@ -436,7 +445,7 @@ export async function prepareAudioCriticInput(inputPath, options = {}) {
 
     if (AUDIO_EXTENSIONS.has(ext)) {
       audioPath = absInput;
-      sourceKind = /stereo-24bit-48kHz|master/i.test(absInput) ? 'sc3-render' : 'audio-file';
+      sourceKind = /stereo-(?:\d+bit|32f)-48kHz|master/i.test(absInput) ? 'sc3-render' : 'audio-file';
     } else if (ext === '.abc') {
       const existing = options.forceMidiRender ? null : findExistingAudioForAbc(absInput);
       if (existing) {
@@ -463,6 +472,7 @@ export async function prepareAudioCriticInput(inputPath, options = {}) {
       durationSec: dspMetrics.durationSec,
       workDir,
       chunkSec: options.chunkSec || DEFAULT_CHUNK_SECONDS,
+      maxDb: dspMetrics.maxDb,
     });
 
     return {

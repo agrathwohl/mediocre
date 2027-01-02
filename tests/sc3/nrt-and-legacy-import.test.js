@@ -6,6 +6,7 @@ import { generateSc3ForFile } from '../../src/commands/generate-sc3.js';
 import {
   importLegacyElevenLabsAssets,
   loadImportedElevenLabsAssets,
+  measureWavMeanDb,
   parseLegacyDictManifestText,
   parseSc3AssetsManifestText,
 } from '../../src/sc3/legacy-el-importer.js';
@@ -236,12 +237,64 @@ describe('Default NRT (scsynth -N) mode & Non-Destructive Legacy ElevenLabs Impo
 
     expect(result.elevenLabsAssets?.mode).toBe('import');
     expect(result.stereoWavPath).toBeTruthy();
+    expect(result.stereoWavPath).toContain('-stereo-24bit-48kHz.wav');
     expect(fs.existsSync(result.stereoWavPath)).toBe(true);
     const v = verifySc3RenderWavs(result.stereoWavPath);
-    expect(v.stereo.isFloat).toBe(true); // 32-bit IEEE float
-    expect(v.stereo.bitDepth).toBe(32);
+    expect(v.stereo.isFloat).toBe(false); // 24-bit PCM
+    expect(v.stereo.bitDepth).toBe(24);
     expect(v.stereo.rmsDb).toBeGreaterThan(-45);
   }, 60000);
+
+  test('legacy importer raises quiet vocal WAV copies toward -14 dB without modifying source WAVs', () => {
+    const srcDir = path.join(tmpRoot, 'quiet_vox_src');
+    fs.mkdirSync(srcDir, { recursive: true });
+    const quietWav = path.join(srcDir, 'quiet_mc.wav');
+    // Write a -24 dB quiet sine wave (amplitude 0.08)
+    const sr = 48000;
+    const n = Math.floor(sr * 0.25);
+    const buf = Buffer.alloc(44 + n * 2);
+    buf.write('RIFF', 0);
+    buf.writeUInt32LE(36 + n * 2, 4);
+    buf.write('WAVE', 8);
+    buf.write('fmt ', 12);
+    buf.writeUInt32LE(16, 16);
+    buf.writeUInt16LE(1, 20);
+    buf.writeUInt16LE(1, 22);
+    buf.writeUInt32LE(sr, 24);
+    buf.writeUInt32LE(sr * 2, 28);
+    buf.writeUInt16LE(2, 32);
+    buf.writeUInt16LE(16, 34);
+    buf.write('data', 36);
+    buf.writeUInt32LE(n * 2, 40);
+    for (let i = 0; i < n; i++) {
+      buf.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 440 * i) / sr) * 0.08 * 32767), 44 + i * 2);
+    }
+    fs.writeFileSync(quietWav, buf);
+    const beforeBytes = fs.readFileSync(quietWav);
+    const beforeDb = measureWavMeanDb(quietWav);
+    expect(beforeDb).toBeLessThan(-20);
+
+    const mf = path.join(srcDir, 'assets_manifest.scd');
+    fs.writeFileSync(
+      mf,
+      `(\n~sc3Assets = (\n\tvocalSections: [],\n\tvocalClips: [\n\t\t(slug: "mc", vi: 0, muteMidi: true, dur: 0.25, onsets: [0], path: "${quietWav}", triggers: [(t0: 0.1, amp: 1.0, pan: 0.0, rate: 1.0, dspMode: \\dry, cutMode: \\full)])\n\t],\n\tfoleyBanks: (),\n\tfoleyTriggers: []\n);\n)\n`,
+      'utf8'
+    );
+
+    const outDir = path.join(tmpRoot, 'quiet_vox_out');
+    const res = importLegacyElevenLabsAssets({
+      sourceManifestPath: mf,
+      outDir,
+      stem: 'quiet_piece',
+    });
+    expect(res.gainStats.boostedCount).toBe(1);
+    expect(res.gainStats.maxBoostDbApplied).toBeGreaterThan(5);
+    const copiedWav = path.join(outDir, 'assets_el', 'quiet_piece', 'wavs', 'quiet_mc.wav');
+    const afterDb = measureWavMeanDb(copiedWav);
+    expect(afterDb).toBeGreaterThan(beforeDb + 5);
+    // Original source WAV is 100% byte-for-byte untouched
+    expect(fs.readFileSync(quietWav).equals(beforeBytes)).toBe(true);
+  });
 
   test('raw IdentityDictionary legacy manifests refuse implicit vi=0 or synthetic cue timestamps', () => {
     const dictText = `~veni[\\vc_veni] = "/tmp/fake.wav";`;

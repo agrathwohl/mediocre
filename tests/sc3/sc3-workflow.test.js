@@ -188,8 +188,8 @@ describe('SC3 workflow backed by abc2midi-llm fork', () => {
     });
     expect(sh).toContain('MODE="play"');
     expect(sh).toContain('MT_FMT="rf64"');
-    expect(sh).toContain('-b FLOAT');
-    expect(sh).toContain('-stereo-32f-48kHz.wav');
+    expect(sh).toContain('-b 24');
+    expect(sh).toContain('-stereo-24bit-48kHz.wav');
     expect(sh).toContain('node not found');
     expect(scd).toContain('zone_onsets.scd');
     expect(scd).toContain('p[\\sinkCtrlBus]');
