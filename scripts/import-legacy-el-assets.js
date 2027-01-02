@@ -17,14 +17,14 @@
 import { importLegacyElevenLabsAssets } from '../src/sc3/legacy-el-importer.js';
 
 const args = process.argv.slice(2);
-const opts = { normalizeDry: true, defaultVi: 0 };
+const opts = { normalizeDry: true, defaultVi: null };
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
   if (a === '--source' && args[i + 1]) opts.sourceManifestPath = args[++i];
   else if ((a === '--out-dir' || a === '-o') && args[i + 1]) opts.outDir = args[++i];
   else if (a === '--stem' && args[i + 1]) opts.stem = args[++i];
   else if (a === '--legacy-scd' && args[i + 1]) opts.legacyScdPath = args[++i];
-  else if (a === '--default-vi' && args[i + 1]) opts.defaultVi = parseInt(args[++i], 10);
+  else if ((a === '--default-vi' || a === '--vi') && args[i + 1]) opts.defaultVi = parseInt(args[++i], 10);
   else if (a === '--keep-legacy-dsp-modes') opts.normalizeDry = false;
   else if (a === '--no-copy') opts.copyWavs = false;
 }

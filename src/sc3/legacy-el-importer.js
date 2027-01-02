@@ -104,7 +104,13 @@ export function parseSc3AssetsManifestText(scdText, { normalizeDry = true } = {}
  * `~var[\slug] = "/abs/path.wav";` entries map slugs to WAVs, optionally pairing triggers
  * from a legacy `.scd` file.
  */
-export function parseLegacyDictManifestText(dictText, legacyScdText = '', defaultVi = 0) {
+export function parseLegacyDictManifestText(dictText, legacyScdText = '', defaultVi = null) {
+  if (!Number.isInteger(defaultVi) || defaultVi < 0) {
+    throw new Error(
+      'REFUSED: raw IdentityDictionary legacy manifests do not encode voice index (vi) — ' +
+        'pass an explicit --vi <index> to avoid silently muting vi=0.'
+    );
+  }
   const entries = [];
   const dictRe = /\[\\([a-zA-Z0-9_]+)\]\s*=\s*"([^"]+\.wav)"/g;
   let m;
@@ -112,10 +118,9 @@ export function parseLegacyDictManifestText(dictText, legacyScdText = '', defaul
     entries.push({ slug: m[1], path: m[2] });
   }
 
-  // Try to harvest trigger times `(t0, slug)` from legacyScdText if provided
+  // Harvest real trigger times `(t0, slug)` from legacyScdText — never invent synthetic timestamps
   const triggersBySlug = new Map();
   if (legacyScdText) {
-    // Pattern 1: [t0, \slug, ...] or (t0: ..., key: \slug, ...)
     const arrRe = /\[\s*([0-9]+(?:\.[0-9]+)?)\s*,\s*\\([a-zA-Z0-9_]+)/g;
     let am;
     while ((am = arrRe.exec(legacyScdText)) !== null) {
@@ -126,19 +131,28 @@ export function parseLegacyDictManifestText(dictText, legacyScdText = '', defaul
     }
   }
 
-  const vocalClips = entries.map((e, idx) => ({
-    slug: e.slug,
-    vi: defaultVi,
-    muteMidi: true,
-    dur: 8.0,
-    onsets: [0],
-    path: e.path,
-    triggers: triggersBySlug.get(e.slug) || [{ t0: idx * 12.0, amp: 1.0, pan: 0.0, rate: 1.0, dspMode: 'dry', cutMode: 'full' }],
-  }));
+  if (entries.length > 0 && triggersBySlug.size === 0) {
+    throw new Error(
+      'REFUSED: raw IdentityDictionary legacy manifest has no cue timestamps (and no matching triggers in legacyScdPath). ' +
+        'Provide a legacy .scd containing cue times so clips are never dumped at fake timestamps.'
+    );
+  }
+
+  const vocalClips = entries
+    .filter((e) => triggersBySlug.has(e.slug))
+    .map((e) => ({
+      slug: e.slug,
+      vi: defaultVi,
+      muteMidi: true,
+      dur: 8.0,
+      onsets: [0],
+      path: e.path,
+      triggers: triggersBySlug.get(e.slug),
+    }));
 
   return {
-    wavPaths: entries.map((e) => e.path),
-    ownedVoiceIndices: entries.length > 0 ? [defaultVi] : [],
+    wavPaths: vocalClips.map((c) => c.path),
+    ownedVoiceIndices: vocalClips.length > 0 ? [defaultVi] : [],
     vocalClips,
   };
 }
@@ -163,7 +177,7 @@ export function importLegacyElevenLabsAssets({
   outDir,
   stem,
   legacyScdPath = null,
-  defaultVi = 0,
+  defaultVi = null,
   normalizeDry = true,
   copyWavs = true,
 }) {

@@ -285,7 +285,14 @@ export async function designSc3MixWithAgent({
       : '(No inline score annotations or comments found.)';
 
     const allBankList = [...validBanks].sort();
-    const bankCatalogList = allBankList.join(', ');
+    const formatBankWithRange = (b) => {
+      const info = catalog?.banks?.[b];
+      if (info && Number.isFinite(info.min_midi) && Number.isFinite(info.max_midi) && info.max_midi > info.min_midi) {
+        return `${b} [MIDI ${Math.round(info.min_midi)}..${Math.round(info.max_midi)}]`;
+      }
+      return b;
+    };
+    const bankCatalogList = allBankList.map(formatBankWithRange).join(', ');
     const drumPercBankList = allBankList
       .filter((b) => /(kick|snare|clap|rim|hh_|hat|tom|cymb|ride|crash|china|timbale|perc|taiko|gong|woodblock|clave|cowbell|shaker|vibraslap|tri_|anvil|brake|slit|slapstick)/i.test(b))
       .join(', ');
@@ -294,10 +301,10 @@ export async function designSc3MixWithAgent({
     const { output } = await generateText({
       model,
       output: Output.object({ schema: SC3_MIX_PLAN_SCHEMA }),
-      system: `You are an elite SuperCollider 3 sound-design architect & mix engineer building a bespoke 24-bit / 48 kHz real-time multi-channel SuperCollider patch (ZERO SoundFonts/SF2!).
+      system: `You are an elite SuperCollider 3 sound-design architect & mix engineer building a bespoke 32-bit float / 48 kHz multi-channel SuperCollider patch (ZERO SoundFonts/SF2!).
 
 YOU OWN THE CREATIVE SOUND DESIGN AND MIX FOR THIS PIECE — DO NOT RELY ON CANNED TEMPLATES:
-1. Map EVERY voice (0..${parsedData.numVoices - 1}) to a baseline archetype + verbatim studio WAV bank (never invent bank names, NEVER assign "harmonium" — use "free_reed" or "accordion"), and freely set your own musical \`trim\`, \`pan\`, \`fxSend\`, and \`hpf\` values.
+1. Map EVERY voice (0..${parsedData.numVoices - 1}) to a baseline archetype + verbatim studio WAV bank (output ONLY the bare bank name before any \`[MIDI ...]\` tag; never invent bank names; NEVER assign "harmonium" — use "free_reed" or "accordion"), and freely set your own musical \`trim\`, \`pan\`, \`fxSend\`, and \`hpf\` values. Match pitched sample banks whose \`[MIDI min..max]\` range covers the voice's note range so acoustic/vocal samples are not pitch-shifted more than an octave into chipmunk or sluggish territory (e.g. use \`choir_female\` / \`choir_satb\` for soprano-range MIDI 64+ vocal lines rather than \`solo_vocal\` which tops out at MIDI 58!).
 2. BESPOKE VOICE SYNTHDEFS (\`customVoiceSpecs\`, up to 16 per movement — ALL NON-ELEVENLABS VOICES UNLOCKED, INCLUDING DRUMS!):
    - You have COMPLETE creative freedom to author bespoke SynthDefs for drums, sub-bass, synths, percussion, and extended/hybrid acoustic instruments!
    - DRUM VOICES ARE FULLY UNLOCKED: Do NOT settle for a generic kit when the genre/score calls for a distinctive drum sound! You may EITHER:
@@ -334,7 +341,7 @@ ${segSummary || 'Single continuous movement'}
 Extracted Inline Score Directives & Comments (${(parsedData.allDirectives || []).length} total, showing ${actionable.length} highest-signal):
 ${directiveSummary}
 
-Available Central Studio WAV Banks (verbatim names from CATALOG.json):
+Available Central Studio WAV Banks (use ONLY the bare bank name before \`[MIDI ...]\` in JSON):
 ${bankCatalogList || '(catalog unavailable — keep baseline banks)'}
 ${drumPercBankList ? `\nAvailable Drum & Percussion Studio WAV Banks (for drumBankMap or hybrid usesSampleBank — or synthesize your own bespoke drum kit SynthDef freely!):\n${drumPercBankList}\n` : ''}${reusableDefs.length ? `\nReusable Studio SynthDef Vault: ${reusableDefs.join(', ')}\n` : ''}
 THIS Piece's Companion Section 6 Audio Processing Suggestions:
@@ -345,9 +352,10 @@ ${companionCtx.section6Text || '(None provided — honor the inline score direct
     const mergedVoices = baseline.voices.map((bv) => {
       const ov = output.voices.find((x) => x.vi === bv.vi);
       if (!ov) return { ...bv };
+      const rawBank = typeof ov.bank === 'string' ? ov.bank.replace(/\s*\[MIDI[^\]]*\]\s*$/i, '').trim() : null;
       const safeBank =
-        ov.bank && ov.bank !== 'harmonium' && (validBanks.size === 0 || validBanks.has(ov.bank))
-          ? ov.bank
+        rawBank && rawBank !== 'harmonium' && (validBanks.size === 0 || validBanks.has(rawBank))
+          ? rawBank
           : bv.bank;
       let drumBankMap = null;
       if (Array.isArray(ov.drumBankMap) && ov.drumBankMap.length > 0) {
@@ -707,6 +715,7 @@ ${companionCtx.section6Text || '(None provided — honor the inline score direct
           customVoiceDefs,
           customFxChains: verifiedFxChains,
           validBanks,
+          catalogBanks: catalog?.banks || {},
         });
         const merged = mergeConductorIntoMixPlan({
           existingCues: finalTimeCues,
