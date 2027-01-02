@@ -16,6 +16,7 @@
 import { generateText, Output } from 'ai';
 import { z } from 'zod';
 import { getAnthropic, getModel } from '../../utils/llm-client.js';
+import { formatAssetLoudnessTelemetryForPrompt } from '../../sc3/wav-loudness-calibration.js';
 
 const CONDUCTOR_CUE_SCHEMA = z.object({
   vi: z.number().int().min(-1).describe('0-based voice index, or -1 ONLY for global hardGate'),
@@ -490,6 +491,7 @@ export async function conductScoreDirectivesWithAgent({
   validBanks = new Set(),
   catalogBanks = {},
   chunkSize = 140,
+  assetLoudnessProfile = null,
 }) {
   const allDirectives = parsedData?.allDirectives || parsedData?.performanceDirectives || [];
   const chunks = chunkScoreDirectives(allDirectives, chunkSize);
@@ -548,6 +550,9 @@ export async function conductScoreDirectivesWithAgent({
     })
     .join(', ');
   const genreContext = `${companionCtx?.genre || 'Hybrid'} (${companionCtx?.classicalGenre || ''} × ${companionCtx?.modernGenre || ''})`;
+  const telemetryNote = assetLoudnessProfile?.totalEventsMeasured > 0
+    ? `\n\n${formatAssetLoudnessTelemetryForPrompt(assetLoudnessProfile, voices)}`
+    : '';
 
   const systemPrompt = `You are an elite orchestral & electronic studio CONDUCTOR translating freeform score markings into exact bar-locked SuperCollider 3 performance automation.
 
@@ -610,7 +615,7 @@ Movement's Verified Bespoke FX Chains:
 ${fxInventory}
 
 Segments:
-${segSummary || 'Single continuous movement'}
+${segSummary || 'Single continuous movement'}${telemetryNote}
 
 Available Studio WAV Banks (for bankSwitch ONLY, verbatim names):
 ${bankList}

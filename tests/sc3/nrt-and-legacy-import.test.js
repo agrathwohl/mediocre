@@ -10,6 +10,10 @@ import {
   parseLegacyDictManifestText,
   parseSc3AssetsManifestText,
 } from '../../src/sc3/legacy-el-importer.js';
+import {
+  measureWavLoudness,
+  formatAssetLoudnessTelemetryForPrompt,
+} from '../../src/sc3/wav-loudness-calibration.js';
 import { verifySc3RenderWavs } from '../../src/sc3/wav-verifier.js';
 
 function writeTinyWav48k(filePath, durSec = 0.2, freq = 440) {
@@ -245,13 +249,13 @@ describe('Default NRT (scsynth -N) mode & Non-Destructive Legacy ElevenLabs Impo
     expect(v.stereo.rmsDb).toBeGreaterThan(-45);
   }, 60000);
 
-  test('legacy importer raises quiet vocal WAV copies toward -14 dB without modifying source WAVs', () => {
+  test('legacy importer linearly True-Peak normalizes copies to -1.0 dBTP & emits 30s LUFS telemetry without modifying source WAVs', () => {
     const srcDir = path.join(tmpRoot, 'quiet_vox_src');
     fs.mkdirSync(srcDir, { recursive: true });
     const quietWav = path.join(srcDir, 'quiet_mc.wav');
-    // Write a -24 dB quiet sine wave (amplitude 0.08)
+    // Write a -22 dB quiet sine wave (amplitude 0.08 -> peak ~ -22 dBFS)
     const sr = 48000;
-    const n = Math.floor(sr * 0.25);
+    const n = Math.floor(sr * 0.5);
     const buf = Buffer.alloc(44 + n * 2);
     buf.write('RIFF', 0);
     buf.writeUInt32LE(36 + n * 2, 4);
@@ -271,13 +275,13 @@ describe('Default NRT (scsynth -N) mode & Non-Destructive Legacy ElevenLabs Impo
     }
     fs.writeFileSync(quietWav, buf);
     const beforeBytes = fs.readFileSync(quietWav);
-    const beforeDb = measureWavMeanDb(quietWav);
-    expect(beforeDb).toBeLessThan(-20);
+    const beforeMeas = measureWavLoudness(quietWav);
+    expect(beforeMeas.truePeakDbfs).toBeLessThan(-18);
 
     const mf = path.join(srcDir, 'assets_manifest.scd');
     fs.writeFileSync(
       mf,
-      `(\n~sc3Assets = (\n\tvocalSections: [],\n\tvocalClips: [\n\t\t(slug: "mc", vi: 0, muteMidi: true, dur: 0.25, onsets: [0], path: "${quietWav}", triggers: [(t0: 0.1, amp: 1.0, pan: 0.0, rate: 1.0, dspMode: \\dry, cutMode: \\full)])\n\t],\n\tfoleyBanks: (),\n\tfoleyTriggers: []\n);\n)\n`,
+      `(\n~sc3Assets = (\n\tvocalSections: [],\n\tvocalClips: [\n\t\t(slug: "mc", vi: 0, muteMidi: true, dur: 0.5, onsets: [0], path: "${quietWav}", triggers: [(t0: 5.0, amp: 1.0, pan: 0.0, rate: 1.0, dspMode: \\dry, cutMode: \\full), (t0: 42.0, amp: 0.8, pan: 0.0, rate: 1.0, dspMode: \\dry, cutMode: \\full)])\n\t],\n\tfoleyBanks: (),\n\tfoleyTriggers: []\n);\n)\n`,
       'utf8'
     );
 
@@ -287,11 +291,20 @@ describe('Default NRT (scsynth -N) mode & Non-Destructive Legacy ElevenLabs Impo
       outDir,
       stem: 'quiet_piece',
     });
-    expect(res.gainStats.boostedCount).toBe(1);
-    expect(res.gainStats.maxBoostDbApplied).toBeGreaterThan(5);
+    expect(res.gainStats.adjustedCount).toBe(1);
+    expect(res.gainStats.maxAbsGainDb).toBeGreaterThan(15);
     const copiedWav = path.join(outDir, 'assets_el', 'quiet_piece', 'wavs', 'quiet_mc.wav');
-    const afterDb = measureWavMeanDb(copiedWav);
-    expect(afterDb).toBeGreaterThan(beforeDb + 5);
+    const afterMeas = measureWavLoudness(copiedWav);
+    expect(afterMeas.truePeakDbfs).toBeGreaterThan(-1.5);
+    expect(afterMeas.truePeakDbfs).toBeLessThan(-0.5);
+    // 30-second windowed LUFS telemetry captures both 00:00–00:30 (t=5s) and 00:30–01:00 (t=42s)
+    expect(res.loudnessProfile.byVoice[0].triggerCount).toBe(2);
+    expect(res.loudnessProfile.windows30s.length).toBe(2);
+    expect(res.loudnessProfile.windows30s[0].label).toBe('00:00–00:30');
+    expect(res.loudnessProfile.windows30s[1].label).toBe('00:30–01:00');
+    const promptTxt = formatAssetLoudnessTelemetryForPrompt(res.loudnessProfile, [{ vi: 0, name: 'MC Lead' }]);
+    expect(promptTxt).toContain('-1.0 dBTP');
+    expect(promptTxt).toContain('00:30–01:00');
     // Original source WAV is 100% byte-for-byte untouched
     expect(fs.readFileSync(quietWav).equals(beforeBytes)).toBe(true);
   });

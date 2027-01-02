@@ -16,65 +16,131 @@
 
 import fs from 'fs';
 import path from 'path';
-import { execFileSync, spawnSync } from 'child_process';
+import {
+  DEFAULT_LUFS_WINDOW_SEC,
+  DEFAULT_TARGET_TRUE_PEAK_DBFS,
+  buildAssetLoudnessProfile,
+  measureWavLoudness,
+  measureWavWindowedLufs,
+  normalizeWavTruePeakLinear,
+} from './wav-loudness-calibration.js';
 
 /**
- * Measure mean_volume (dB) of a WAV file via ffmpeg volumedetect (read-only).
- * Returns null if ffmpeg fails or the file is pure silence.
+ * Measure mean_volume (dB) of a WAV file (read-only wrapper around measureWavLoudness).
  */
 export function measureWavMeanDb(wavPath) {
-  try {
-    const res = spawnSync(
-      'ffmpeg',
-      ['-hide_banner', '-i', wavPath, '-af', 'volumedetect', '-f', 'null', '-'],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
-    );
-    const combined = `${res.stdout || ''}\n${res.stderr || ''}`;
-    const m = combined.match(/mean_volume:\s*([-\d.]+)\s*dB/i);
-    return m ? parseFloat(m[1]) : null;
-  } catch {
-    return null;
-  }
+  return measureWavLoudness(wavPath).meanDb;
 }
 
 /**
- * Non-destructively copy `srcWav` into brand-new `destWav`, raising quiet legacy vocal/foley WAVs
- * up toward `targetMeanDb` (default -14.0 dB, matching fresh /v1/music vocal stems) with a
- * transparent -1.0 dBFS peak limiter so transient spikes never clip.
- * NEVER modifies `srcWav` and refuses to overwrite an existing `destWav`.
+ * Extract structured cue events (`vi`, `t0`, `dur`, `linearScale`, `path`, `slug`) from
+ * a `~sc3Assets` manifest text so we can compute exact per-voice & 30-second windowed LUFS
+ * telemetry for the SC3 Mix Architect and Conductor.
  */
-export function copyAndNormalizeLegacyWav(
-  srcWav,
-  destWav,
-  { normalizeGain = true, targetMeanDb = -14.0, maxBoostDb = 10.0 } = {}
-) {
-  if (fs.existsSync(destWav)) {
-    throw new Error(`REFUSED: target WAV already exists and will NEVER be overwritten: ${destWav}`);
+function extractBracketBlock(text, fieldName) {
+  const re = new RegExp(`\\b${fieldName}:\\s*\\[([\\s\\S]*?)\\n\\t\\]`);
+  const m = String(text || '').match(re);
+  if (!m) return '';
+  // Guard against empty `vocalSections: [\n\n\t]` or `vocalSections: []` matching across into a later field
+  const body = m[1];
+  if (/\bvocalClips:\s*\[|\bfoleyBanks:\s*\(|\bfoleyTriggers:\s*\[/.test(body)) {
+    return '';
   }
-  if (!normalizeGain) {
-    fs.copyFileSync(srcWav, destWav, fs.constants.COPYFILE_EXCL);
-    return { boostedDb: 0, beforeMeanDb: null, afterMeanDb: null };
+  return body;
+}
+
+export function extractManifestLoudnessEvents(manifestText, wavStatsByPath) {
+  const text = String(manifestText || '');
+  const events = [];
+
+  const vocalSectionsBlock = extractBracketBlock(text, 'vocalSections');
+  const vocalClipsBlock = extractBracketBlock(text, 'vocalClips');
+
+  const secRe = /\bslug:\s*"([^"]*)"([\s\S]*?)(?=\bslug:\s*"|$)/g;
+  let m;
+  while ((m = secRe.exec(vocalSectionsBlock)) !== null) {
+    const slug = m[1];
+    const body = m[2];
+    const vi = Number((body.match(/\bvi:\s*(\d+)/) || [])[1]);
+    const t0 = Number((body.match(/\bt0:\s*([0-9.]+)/) || [])[1] || 0);
+    const dur = Number((body.match(/\bdur:\s*([0-9.]+)/) || [])[1] || 1);
+    const gain = Number((body.match(/\bgain:\s*([0-9.]+)/) || [])[1] || 1);
+    const amp = Number((body.match(/\bamp:\s*([0-9.]+)/) || [])[1] || 1);
+    const pMatch = body.match(/\bpath:\s*"([^"]+\.wav)"/);
+    if (!Number.isInteger(vi) || !pMatch) continue;
+    const wavPath = pMatch[1];
+    const st = wavStatsByPath.get(wavPath);
+    if (!st) continue;
+    const linearScale = Math.max(0.05, gain * amp);
+    if (Array.isArray(st.windows) && st.windows.length > 1) {
+      for (const w of st.windows) {
+        events.push({
+          slug,
+          vi,
+          t0: t0 + w.offsetSec,
+          dur: w.durSec,
+          lufs: w.lufs,
+          truePeakDbfs: w.truePeakDbfs ?? st.truePeakDbfs,
+          linearScale,
+        });
+      }
+    } else {
+      events.push({
+        slug,
+        vi,
+        t0,
+        dur: dur || st.durationSec || 1,
+        lufs: st.integratedLufs,
+        truePeakDbfs: st.truePeakDbfs,
+        linearScale,
+      });
+    }
   }
-  const beforeMeanDb = measureWavMeanDb(srcWav);
-  if (beforeMeanDb === null || !Number.isFinite(beforeMeanDb) || beforeMeanDb <= -70) {
-    fs.copyFileSync(srcWav, destWav, fs.constants.COPYFILE_EXCL);
-    return { boostedDb: 0, beforeMeanDb, afterMeanDb: beforeMeanDb };
+
+  const clipRe = /\bslug:\s*"([^"]*)"([\s\S]*?)(?=\bslug:\s*"|$)/g;
+  while ((m = clipRe.exec(vocalClipsBlock)) !== null) {
+    const slug = m[1];
+    const body = m[2];
+    const vi = Number((body.match(/\bvi:\s*(\d+)/) || [])[1]);
+    const dur = Number((body.match(/\bdur:\s*([0-9.]+)/) || [])[1] || 1);
+    const pMatch = body.match(/\bpath:\s*"([^"]+\.wav)"/);
+    if (!Number.isInteger(vi) || !pMatch) continue;
+    const wavPath = pMatch[1];
+    const st = wavStatsByPath.get(wavPath);
+    if (!st) continue;
+    const trigBlock = (body.match(/\btriggers:\s*\[([\s\S]*?)\]/) || [])[1] || '';
+    const trigRe = /\(\s*t0:\s*([0-9.]+)([^)]*)\)/g;
+    let tm;
+    let foundTrig = false;
+    while ((tm = trigRe.exec(trigBlock)) !== null) {
+      foundTrig = true;
+      const t0 = Number(tm[1]);
+      const tBody = tm[2];
+      const amp = Number((tBody.match(/\bamp:\s*([0-9.]+)/) || [])[1] || 1.0);
+      events.push({
+        slug,
+        vi,
+        t0,
+        dur: dur || st.durationSec || 1,
+        lufs: st.integratedLufs,
+        truePeakDbfs: st.truePeakDbfs,
+        linearScale: Math.max(0.05, amp),
+      });
+    }
+    if (!foundTrig) {
+      events.push({
+        slug,
+        vi,
+        t0: 0,
+        dur: dur || st.durationSec || 1,
+        lufs: st.integratedLufs,
+        truePeakDbfs: st.truePeakDbfs,
+        linearScale: 1.0,
+      });
+    }
   }
-  const needed = targetMeanDb - beforeMeanDb;
-  const boostDb = Math.max(0, Math.min(maxBoostDb, Number(needed.toFixed(2))));
-  if (boostDb < 0.75) {
-    fs.copyFileSync(srcWav, destWav, fs.constants.COPYFILE_EXCL);
-    return { boostedDb: 0, beforeMeanDb, afterMeanDb: beforeMeanDb };
-  }
-  // Transparent linear gain + -1.0 dBFS peak ceiling on the NEW copy only (source untouched)
-  const filter = `volume=${boostDb.toFixed(2)}dB,alimiter=limit=0.891:attack=2:release=40:level=false`;
-  execFileSync(
-    'ffmpeg',
-    ['-hide_banner', '-loglevel', 'error', '-n', '-i', srcWav, '-af', filter, '-c:a', 'pcm_s24le', destWav],
-    { stdio: ['ignore', 'pipe', 'pipe'] }
-  );
-  const afterMeanDb = measureWavMeanDb(destWav);
-  return { boostedDb: boostDb, beforeMeanDb, afterMeanDb };
+
+  return events;
 }
 
 function scStr(str) {
@@ -114,8 +180,8 @@ export function parseSc3AssetsManifestText(scdText, { normalizeDry = true } = {}
   }
 
   // Extract section/clip entries to determine ownedVoiceIndices & counts
-  const vocalSectionsBlock = (text.match(/vocalSections:\s*\[([\s\S]*?)\n\t\]/) || [])[1] || '';
-  const vocalClipsBlock = (text.match(/vocalClips:\s*\[([\s\S]*?)\n\t\]/) || [])[1] || '';
+  const vocalSectionsBlock = extractBracketBlock(text, 'vocalSections');
+  const vocalClipsBlock = extractBracketBlock(text, 'vocalClips');
   const foleyBanksBlock = (text.match(/foleyBanks:\s*\(([\s\S]*?)\n\t\)/) || [])[1] || '';
   const foleyTriggersBlock = (text.match(/foleyTriggers:\s*\[([\s\S]*?)\n\t\]/) || [])[1] || '';
 
@@ -243,9 +309,9 @@ export function importLegacyElevenLabsAssets({
   defaultVi = null,
   normalizeDry = true,
   copyWavs = true,
-  normalizeGain = true,
-  targetMeanDb = -14.0,
-  maxBoostDb = 10.0,
+  normalizeTruePeak = true,
+  targetTruePeakDbfs = DEFAULT_TARGET_TRUE_PEAK_DBFS,
+  lufsWindowSec = DEFAULT_LUFS_WINDOW_SEC,
 }) {
   if (!sourceManifestPath || !outDir || !stem) {
     throw new Error('importLegacyElevenLabsAssets requires sourceManifestPath, outDir, and stem');
@@ -340,7 +406,13 @@ export function importLegacyElevenLabsAssets({
   const wavDestDir = path.join(assetRoot, 'wavs');
   const pathRemap = new Map();
 
-  const gainStats = { boostedCount: 0, maxBoostDbApplied: 0, targetMeanDb };
+  const gainStats = {
+    adjustedCount: 0,
+    maxAbsGainDb: 0,
+    targetTruePeakDbfs,
+  };
+  const wavStatsByPath = new Map();
+
   if (copyWavs && wavPaths.length > 0) {
     fs.mkdirSync(wavDestDir, { recursive: true });
     const usedNames = new Set();
@@ -354,13 +426,34 @@ export function importLegacyElevenLabsAssets({
       }
       usedNames.add(destName);
       const destWav = path.join(wavDestDir, destName);
-      // Exclusive copy + non-destructive gain raise on the NEW copy only — NEVER modifies srcWav
-      const g = copyAndNormalizeLegacyWav(srcWav, destWav, { normalizeGain, targetMeanDb, maxBoostDb });
-      if (g.boostedDb > 0) {
-        gainStats.boostedCount++;
-        if (g.boostedDb > gainStats.maxBoostDbApplied) gainStats.maxBoostDbApplied = g.boostedDb;
+      if (normalizeTruePeak) {
+        // Pure linear True-Peak normalization to -1.0 dBTP (ZERO compression/limiting) on the NEW copy only!
+        const norm = normalizeWavTruePeakLinear(srcWav, destWav, {
+          targetTruePeakDbfs,
+          allowOverwrite: false,
+        });
+        if (Math.abs(norm.appliedGainDb) >= 0.15) {
+          gainStats.adjustedCount++;
+          if (Math.abs(norm.appliedGainDb) > gainStats.maxAbsGainDb) {
+            gainStats.maxAbsGainDb = Math.abs(norm.appliedGainDb);
+          }
+        }
+        const st = norm.after || measureWavLoudness(destWav);
+        const windows = st.durationSec > lufsWindowSec + 2 ? measureWavWindowedLufs(destWav, lufsWindowSec) : null;
+        wavStatsByPath.set(destWav, { ...st, windows });
+      } else {
+        fs.copyFileSync(srcWav, destWav, fs.constants.COPYFILE_EXCL);
+        const st = measureWavLoudness(destWav);
+        const windows = st.durationSec > lufsWindowSec + 2 ? measureWavWindowedLufs(destWav, lufsWindowSec) : null;
+        wavStatsByPath.set(destWav, { ...st, windows });
       }
       pathRemap.set(srcWav, destWav);
+    }
+  } else {
+    for (const srcWav of wavPaths) {
+      const st = measureWavLoudness(srcWav);
+      const windows = st.durationSec > lufsWindowSec + 2 ? measureWavWindowedLufs(srcWav, lufsWindowSec) : null;
+      wavStatsByPath.set(srcWav, { ...st, windows });
     }
   }
 
@@ -370,11 +463,18 @@ export function importLegacyElevenLabsAssets({
     finalManifest = finalManifest.split(`"${oldPath}"`).join(`"${scStr(newPath)}"`);
   }
 
+  const loudnessEvents = extractManifestLoudnessEvents(finalManifest, wavStatsByPath);
+  const loudnessProfile = buildAssetLoudnessProfile({
+    events: loudnessEvents,
+    windowSec: lufsWindowSec,
+    targetTruePeakDbfs,
+  });
+
   // Exclusive write (`wx`) so we can NEVER overwrite an existing file
   fs.writeFileSync(targetManifestPath, finalManifest, { encoding: 'utf8', flag: 'wx' });
 
   const importedMeta = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     importedAt: new Date().toISOString(),
     stem,
     sourceManifestPath: absSourceManifest,
@@ -384,8 +484,10 @@ export function importLegacyElevenLabsAssets({
     wavCount: wavPaths.length,
     copiedWavs: copyWavs,
     normalizeDry,
-    normalizeGain,
+    normalizeTruePeak,
+    targetTruePeakDbfs,
     gainStats,
+    loudnessProfile,
   };
   fs.writeFileSync(targetMetaPath, JSON.stringify(importedMeta, null, 2) + '\n', {
     encoding: 'utf8',
@@ -456,6 +558,7 @@ export function loadImportedElevenLabsAssets({ outDir, stem }) {
       sfxGenerated: 0,
       sfxCached: parsed.foleyBankNames.length,
     },
+    loudnessProfile: meta.loudnessProfile || null,
     importedFrom: meta.sourceManifestPath || null,
   };
 }
