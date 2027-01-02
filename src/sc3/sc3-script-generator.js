@@ -45,27 +45,28 @@ export function generateSc3RunnerScript({
   numChannels,
   numVoices,
   durationSec,
-  defaultMode = 'silent',
+  defaultMode = 'nrt',
   manifestPath,
 }) {
-  const safeMode = defaultMode === 'play' ? 'play' : 'silent';
+  const safeMode = defaultMode === 'play' ? 'play' : defaultMode === 'silent' ? 'silent' : 'nrt';
   const clientTag = shortClientTag(stem);
   const captureSec = Math.max(10, Math.ceil(Number(durationSec || 60) + 10));
   const scdName = path.basename(scdPath);
 
   return `#!/usr/bin/env bash
 # ==============================================================================
-# MEDIOCRE SuperCollider Real-Time Capture & Playback Script
+# MEDIOCRE SuperCollider Capture & Live-Playback Script (NRT + Real-Time JACK2)
 # Piece:       ${stem}
 # Patch:       ${scdName}
-# Layout:      ${numChannels} JACK2 outputs (1..2 Stereo Master, 3..${numVoices + 2} Mono Stems, ${numVoices + 3}..${numChannels} Global FX)
+# Layout:      ${numChannels} outputs (1..2 Stereo Master, 3..${numVoices + 2} Mono Stems, ${numVoices + 3}..${numChannels} Global FX)
 # Duration:    ${Number(durationSec || 0).toFixed(2)}s (default capture window: ${captureSec}s)
 #
 # Usage:
-#   ./$(basename "$0") --silent                 # 100% silent 32-bit float/48kHz stereo + multitrack WAV capture (SPEAKER_LEAKS=0)
+#   ./$(basename "$0") --nrt                    # Offline scsynth -N 32-bit float/48kHz render (DEFAULT: fast, zero JACK2, parallel-safe)
+#   ./$(basename "$0") --silent                 # Real-time silent JACK2 32-bit float/48kHz capture (SPEAKER_LEAKS=0)
 #   ./$(basename "$0") --play                   # Play live on speakers while capturing 32-bit float/48kHz WAVs
 #   ./$(basename "$0") --live-only              # Audition live on speakers without writing WAV files
-#   ./$(basename "$0") --silent --stereo-only   # Silent stereo WAV only (skip multitrack stem WAV)
+#   ./$(basename "$0") --nrt --stereo-only      # Offline NRT stereo WAV only (discard multitrack stem WAV)
 #   ./$(basename "$0") --play --start 30 --end 90  # Audition + capture a 60s slice
 # ==============================================================================
 set -euo pipefail
@@ -89,13 +90,14 @@ usage() {
   cat << 'USAGE'
 
 Playback / Capture Modes:
-  --silent             Record 24-bit/48kHz WAVs with speakers 100% disconnected (SPEAKER_LEAKS=0 abort guard)
+  --nrt                Offline Non-Real-Time scsynth -N render to 32-bit float/48kHz WAVs (zero JACK2, parallel-safe)
+  --silent, --realtime Real-time JACK2 capture to 32-bit float/48kHz WAVs with speakers disconnected (SPEAKER_LEAKS=0)
   --play, --audible, --monitor
                        Connect Stereo Master (output_1..2) to system:playback_1..2 while recording WAVs
   --live-only          Play live through speakers without writing WAV files
 
 Options:
-  --stereo-only        Capture only the 24-bit/48kHz stereo master WAV (skip multitrack WAV)
+  --stereo-only        Capture only the 32-bit float/48kHz stereo master WAV (skip multitrack WAV)
   --start <sec>        Start playback at offset in seconds (default: 0)
   --end <sec>          Stop playback at offset in seconds (default: -1 = full piece)
   --out-dir <dir>      Output directory for WAVs and logs (default: script directory)
@@ -106,7 +108,8 @@ USAGE
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --silent) MODE="silent"; shift ;;
+    --nrt) MODE="nrt"; shift ;;
+    --silent|--realtime) MODE="silent"; shift ;;
     --play|--audible|--monitor) MODE="play"; shift ;;
     --live-only) MODE="play"; LIVE_ONLY=1; shift ;;
     --stereo-only) STEREO_ONLY=1; shift ;;
@@ -119,22 +122,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-for cmd in sclang supernova jack_lsp jack_connect jack_disconnect python3; do
-  if ! command -v "$cmd" >/dev/null 2>&1; then
-    echo "ABORT: required binary '$cmd' not found on PATH." >&2
-    exit 1
-  fi
-done
-if [[ "$LIVE_ONLY" -eq 0 ]] && ! command -v jack_capture >/dev/null 2>&1; then
-  echo "ABORT: 'jack_capture' not found on PATH (required for WAV recording; pass --live-only to audition)." >&2
-  exit 1
-fi
 if [[ ! -f "$PATCH" ]]; then
   echo "ABORT: patch not found: $PATCH" >&2
-  exit 1
-fi
-if ! jack_lsp >/dev/null 2>&1; then
-  echo "ABORT: JACK2 server is not running. Start JACK2 (e.g. jackd / PipeWire-JACK) first." >&2
   exit 1
 fi
 
@@ -155,6 +144,104 @@ else:
     print(def_cap)
 PY
 )
+
+# ==============================================================================
+# FAST OFFLINE NON-REAL-TIME (NRT) RENDER PATH (scsynth -N — ZERO JACK2!)
+# ==============================================================================
+if [[ "$MODE" == "nrt" && "$LIVE_ONLY" -eq 0 ]]; then
+  for cmd in sclang scsynth ffmpeg python3; do
+    if ! command -v "$cmd" >/dev/null 2>&1; then
+      echo "ABORT: required binary '$cmd' not found on PATH for --nrt mode." >&2
+      exit 1
+    fi
+  done
+
+  NRT_TMP="$(mktemp -d "\${TMPDIR:-/tmp}/sc3_nrt_\${$}_XXXXXX")"
+  trap 'rm -rf "$NRT_TMP" 2>/dev/null || true' EXIT INT TERM
+  mkdir -p "$NRT_TMP/xdg"
+  NRT_OSC="$NRT_TMP/\${STEM}_nrt.osc"
+
+  echo "================================================================================"
+  echo "[$(date '+%F %T')] MEDIOCRE SC3 NRT: $STEM"
+  echo "  mode=nrt (stereo_only=\${STEREO_ONLY}) | channels=\${NUM_CH} | window=\${START_SEC}s..\${END_SEC}s (\${CAP_DUR}s)"
+  echo "================================================================================"
+
+  XDG_CONFIG_HOME="$NRT_TMP/xdg" QT_QPA_PLATFORM=offscreen \\
+    SC3_SAMPLE_MANIFEST="$MANIFEST" \\
+    SC3_NRT_SCORE_PATH="$NRT_OSC" \\
+    SC3_NRT_START="$START_SEC" \\
+    SC3_NRT_END="$END_SEC" \\
+    sclang "$PATCH" > "$SCLOG" 2>&1
+
+  if [[ ! -s "$NRT_OSC" ]]; then
+    echo "ABORT: NRT score compilation failed for $STEM" >&2
+    tail -n 40 "$SCLOG" >&2
+    exit 1
+  fi
+
+  EST_BYTES=$(python3 -c "print(int($NUM_CH) * 4 * 48000 * int($CAP_DUR))")
+  USE_CAF=0
+  if [[ "$EST_BYTES" -gt 3800000000 ]]; then
+    USE_CAF=1
+    MT_RAW="$NRT_TMP/\${STEM}_mt.caf"
+    NRT_HDR="CAF"
+    echo "  [RF64 Guard]     Estimated multitrack ~\${EST_BYTES} bytes > 3.8GB: rendering via CAF -> RF64 WAV."
+  else
+    MT_RAW="$OUT_MT"
+    if [[ "$STEREO_ONLY" -eq 1 ]]; then
+      MT_RAW="$NRT_TMP/\${STEM}_mt.wav"
+    fi
+    NRT_HDR="WAV"
+  fi
+
+  scsynth -N "$NRT_OSC" _ "$MT_RAW" 48000 "$NRT_HDR" float \\
+    -o "$NUM_CH" -i 0 -a 256 -c 4096 -b 2048 -n 8192 -m 524288 -w 512 -z 128 >> "$SCLOG" 2>&1
+
+  if [[ ! -s "$MT_RAW" ]]; then
+    echo "ABORT: scsynth -N produced no audio for $STEM" >&2
+    tail -n 40 "$SCLOG" >&2
+    exit 1
+  fi
+
+  ffmpeg -y -hide_banner -loglevel error -i "$MT_RAW" \\
+    -af "pan=stereo|c0=c0|c1=c1" -ar 48000 -c:a pcm_f32le "$OUT_ST"
+
+  if [[ "$USE_CAF" -eq 1 && "$STEREO_ONLY" -eq 0 ]]; then
+    ffmpeg -y -hide_banner -loglevel error -i "$MT_RAW" \\
+      -c:a pcm_f32le -rf64 auto "$OUT_MT"
+  fi
+
+  ERRS=$(grep -ciE "ERROR:|FAILURE|channel mismatch|node not found" "$SCLOG" 2>/dev/null || true)
+  COMP=$(grep -ciE "PLAYBACK COMPLETE|MEDIOCRE NRT" "$SCLOG" 2>/dev/null || true)
+  ST_SIZE=$(du -h "$OUT_ST" 2>/dev/null | awk '{print $1}')
+  MT_INFO="skipped"
+  if [[ "$STEREO_ONLY" -eq 0 && -f "$OUT_MT" ]]; then
+    MT_INFO=$(du -h "$OUT_MT" | awk '{print $1}')
+  fi
+  EBU=$(ffmpeg -hide_banner -nostats -i "$OUT_ST" -filter_complex ebur128=peak=true -f null - 2>&1 | awk '/I:/{i=$2" "$3} /Peak:/{p=$2" "$3} END{if(i!="") printf "LUFS=%s TP=%s", i, p}')
+  echo "[$(date '+%F %T')] DONE $STEM | mode=nrt | ST=$ST_SIZE MT=$MT_INFO | xruns=0 err=$ERRS complete=$COMP | $EBU"
+  echo "  Stereo WAV:     $OUT_ST"
+  if [[ "$STEREO_ONLY" -eq 0 ]]; then
+    echo "  Multitrack WAV: $OUT_MT"
+  fi
+  echo "  SC3 Log:        $SCLOG"
+  exit 0
+fi
+
+for cmd in sclang supernova jack_lsp jack_connect jack_disconnect python3; do
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    echo "ABORT: required binary '$cmd' not found on PATH." >&2
+    exit 1
+  fi
+done
+if [[ "$LIVE_ONLY" -eq 0 ]] && ! command -v jack_capture >/dev/null 2>&1; then
+  echo "ABORT: 'jack_capture' not found on PATH (required for WAV recording; pass --live-only to audition)." >&2
+  exit 1
+fi
+if ! jack_lsp >/dev/null 2>&1; then
+  echo "ABORT: JACK2 server is not running. Start JACK2 (e.g. jackd / PipeWire-JACK) first." >&2
+  exit 1
+fi
 
 # Pick two guaranteed-free isolated UDP ports (never default 57110/57120!)
 read -r SP LP < <(python3 - << 'PY'

@@ -61,10 +61,13 @@ function addSc3Options(cmd) {
   return cmd
     .option('--sc3', 'Run SuperCollider post-generation step at the end (.scd patch + .sh silent/audible WAV script; skips TiMidity/SoundFont lookup)')
     .option('--no-sc3', 'Disable SuperCollider post-generation step even when AGENT_SC3=true / SC3_OUTPUT=true')
-    .option('--sc3-mode <mode>', 'Default capture/playback mode embedded in the generated .sh script: silent or play', 'silent')
+    .option('--sc3-mode <mode>', 'Default capture/playback mode embedded in the generated .sh script: nrt (default unless --web), silent, or play', 'nrt')
     .option('--sc3-manifest <path>', 'Path to centralized studio sample manifest (master_studio_manifest.scd)')
     .option('--sc3-deterministic', 'Skip LLM SC3 mix agent and use fast deterministic studio mix mapping', false)
-    .option('--sc3-render', 'Immediately execute the generated .sh script after creation to capture 24-bit/48kHz WAVs', false)
+    .option('--sc3-render', 'Immediately execute the generated .sh script after creation to capture 32-bit float/48kHz WAVs', false)
+    .option('--sc3-nrt', 'Render WAVs via offline scsynth -N NRT (default unless --web, --sc3-mode play, or --sc3-realtime)', true)
+    .option('--no-sc3-nrt', 'Disable offline NRT rendering and use real-time Supernova + JACK2 capture')
+    .option('--sc3-realtime', 'Force real-time Supernova + JACK2 capture instead of default offline NRT', false)
     .option('--sc3-elevenlabs <mode>', 'Unified ElevenLabs asset mode: auto (default when key present), tts, music, sfx, all, or off', 'auto')
     .option('--no-sc3-elevenlabs', 'Disable ElevenLabs vocal/foley generation even when an API key is present')
     .option('--sc3-voice-cast <path>', 'Path to custom ElevenLabs voice-cast-registry JSON')
@@ -80,8 +83,12 @@ function addSc3Options(cmd) {
  */
 function buildSc3Options(options) {
   const elMode = options.sc3Elevenlabs === false ? 'off' : String(options.sc3Elevenlabs || 'auto');
+  const explicitMode = options.sc3Mode === 'play' ? 'play' : options.sc3Mode === 'silent' ? 'silent' : undefined;
   return {
-    mode: options.sc3Mode === 'play' ? 'play' : 'silent',
+    mode: explicitMode || 'silent',
+    nrt: options.sc3Nrt !== false && !options.sc3Realtime && explicitMode !== 'silent',
+    realtime: Boolean(options.sc3Realtime) || explicitMode === 'silent',
+    web: Boolean(options.web),
     manifest: options.sc3Manifest,
     deterministic: Boolean(options.sc3Deterministic),
     render: Boolean(options.sc3Render),
@@ -1008,16 +1015,19 @@ program
   .argument('<abcFile>', 'Path to ABC notation file')
   .option('-o, --output <dir>', 'Output directory for .scd, .sh, and TSV/meta files (default: ABC directory)')
   .option('--manifest <path>', 'Path to centralized studio sample manifest (master_studio_manifest.scd)')
-  .option('--mode <mode>', 'Default capture/playback mode embedded in .sh: silent or play', 'silent')
+  .option('--mode <mode>', 'Default capture/playback mode embedded in .sh: nrt (default), silent, or play', 'nrt')
+  .option('--nrt', 'Render WAVs via offline scsynth -N NRT (default unless --mode play, --mode silent, or --realtime)', true)
+  .option('--no-nrt', 'Disable offline NRT rendering and use real-time Supernova + JACK2 capture')
+  .option('--realtime', 'Force real-time Supernova + JACK2 capture instead of default offline NRT', false)
   .option('--agent', 'Use AI SC3 mix & Section 6 designer agent (requires LLM provider)')
   .option('--deterministic', 'Force fast deterministic SC3 mix mapping without LLM calls', false)
   .option('--seed <n>', 'Optional reproducible random seed passed to abc2midi-llm (-seed)')
-  .option('--render', 'Immediately execute the generated .sh script to produce 24-bit/48kHz WAV outputs', false)
-  .option('--stereo-only', 'When --render is set, capture only the 24-bit/48kHz stereo WAV (skip multitrack)', false)
+  .option('--render', 'Immediately execute the generated .sh script to produce 32-bit float/48kHz WAV outputs', false)
+  .option('--stereo-only', 'When --render is set, capture only the 32-bit float/48kHz stereo WAV (skip multitrack)', false)
   .option('--live-only', 'When --render is set, play live through speakers without writing WAV files', false)
   .option('--start <sec>', 'Start offset in seconds when --render is set')
   .option('--end <sec>', 'End offset in seconds when --render is set')
-  .option('--elevenlabs <mode>', 'Unified ElevenLabs asset mode: auto (default when key present), tts, music, sfx, all, or off', 'auto')
+  .option('--elevenlabs <mode>', 'Unified ElevenLabs asset mode: auto (default when key present), import, tts, music, sfx, all, or off', 'auto')
   .option('--no-elevenlabs', 'Disable ElevenLabs vocal/foley generation even when an API key is present')
   .option('--voice-cast <path>', 'Path to custom ElevenLabs voice-cast-registry JSON')
   .option('--mob-stacks', 'Opt-in 4-voice Haas stereo crowd stacking for mob/chorus TTS cues', false)
@@ -1029,10 +1039,13 @@ program
   .option('--max-audio-revisions <n>', 'Max Orchestrator-approved audio-critic revision rounds (default: 2)', '2')
   .action(async (abcFile, options) => {
     try {
+      const explicitMode = options.mode === 'play' ? 'play' : options.mode === 'silent' ? 'silent' : 'nrt';
       const sc3Opts = {
         output: options.output,
         manifest: options.manifest,
-        mode: options.mode === 'play' ? 'play' : 'silent',
+        mode: explicitMode === 'play' ? 'play' : 'silent',
+        nrt: options.nrt !== false && !options.realtime && explicitMode !== 'silent' && explicitMode !== 'play',
+        realtime: Boolean(options.realtime) || explicitMode === 'silent',
         useAgent: options.agent ? true : undefined,
         deterministic: Boolean(options.deterministic),
         seed: options.seed !== undefined ? parseInt(options.seed, 10) : undefined,

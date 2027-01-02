@@ -117,7 +117,10 @@ export function buildAudioCriticSc3Options({
 
   if (isRevision) {
     const manifestPath = path.join(outDir, 'assets_el', stem, 'assets_manifest.scd');
-    if (fs.existsSync(manifestPath) && !directiveRequestsVocalRegen(revisionDirective)) {
+    const importedMetaPath = path.join(outDir, 'assets_el', stem, 'imported_assets.json');
+    if (fs.existsSync(importedMetaPath)) {
+      opts.elevenLabsMode = 'import';
+    } else if (fs.existsSync(manifestPath) && !directiveRequestsVocalRegen(revisionDirective)) {
       opts.elevenLabsMode = 'off';
     }
   }
