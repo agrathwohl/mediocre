@@ -164,7 +164,7 @@ ${sampleContract}
    - Read score-directive macro buses via: var mA = In.kr(macroA).lag(0.04).clip(0.0, 1.0); var mB = In.kr(macroB).lag(0.04).clip(0.0, 1.0);
 3. MUST free itself cleanly with doneAction: 2 (using sustain-aware EnvGen) so zero nodes leak.
 4. MUST output stereo [2 channels] wrapped in Out.ar(out, Sanitize.ar(LeakDC.ar(sig * env * amp))).
-5. Make the timbre genuinely distinctive, musical, and well-calibrated to studio-sample headroom (target ~ -22 to -16 dBFS RMS and peaks around -12 to -6 dBFS at amp=0.5, with natural dynamics and intact transients — external mastering is handled by Crestiable). NEVER build a -10 dBFS brick wall that drowns out vocals or acoustic stems, and whenever macroA/macroB drives saturation, fuzz, or distortion, compensate output gain and keep upper-mid harmonics (>2.5 kHz) musically filtered so opening drive adds weight/grit without exploding into a harsh buzzsaw! NEVER emit a boring bare sine wave unless explicitly asked for a pure sine.`;
+5. Make the timbre genuinely distinctive, musical, and calibrated to normal studio-sample headroom (~ -22 to -16 dBFS RMS at amp=0.5 with natural dynamics and intact transients — external mastering is handled by Crestiable), faithful to the composer's sonic brief.`;
 
   const makeUserPrompt = (repairErr = null) => `${defName ? `Required SynthDef Name: ${defName}\n` : ''}Voice: "${voiceName}"
 ${voiceRole ? `Voice Role in Score: ${voiceRole}\n` : ''}${genreContext ? `Genre Context: ${genreContext}\n` : ''}${usesSampleBank ? `Source Studio Sample Bank: ${usesSampleBank}\n` : ''}${macroADesc ? `macroA (0..1) controls: ${macroADesc}\n` : ''}${macroBDesc ? `macroB (0..1) controls: ${macroBDesc}\n` : ''}Sound Design Request:
