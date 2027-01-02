@@ -39,6 +39,25 @@ const HYBRID_TAPE_VOICE = `SynthDef(\\mcCustom_HybridTape, {
 	Out.ar(out, Sanitize.ar(LeakDC.ar(sat * env * amp)));
 }).add;`;
 
+const BESPOKE_DRUM_KIT = `SynthDef(\\mcCustom_TestDubKit, {
+	arg out = 0, kickScOut = 0, pbBus = 0, modBus = 0, cutBus = 0, resBus = 0, macroA = 0, macroB = 0,
+		midinote = 36, sustain = 0.25, amp = 0.8, isAcc = 0.0, isStac = 0.0;
+	var isKick = (midinote >= 34.5) * (midinote <= 36.5);
+	var isSnare = ((midinote >= 37.5) * (midinote <= 40.5));
+	var isHat = ((midinote >= 41.5) * (midinote <= 46.5));
+	var isOther = (1.0 - (isKick + isSnare + isHat)).clip(0.0, 1.0);
+	var mA = In.kr(macroA).lag(0.04).clip(0.0, 1.0);
+	var env = EnvGen.kr(Env.perc(0.001, 0.26), doneAction: 2);
+	var kFreq = EnvGen.kr(Env([145, 52, 42], [0.012, 0.14], -4));
+	var kick = SinOsc.ar(kFreq) * EnvGen.kr(Env.perc(0.001, 0.22)) * 0.75;
+	var snare = (SinOsc.ar(190) * EnvGen.kr(Env.perc(0.001, 0.08)) * 0.35) + (BPF.ar(WhiteNoise.ar(0.6), 2400 + (mA * 800), 0.5) * EnvGen.kr(Env.perc(0.001, 0.14)));
+	var hat = HPF.ar(WhiteNoise.ar(0.35), 7200) * EnvGen.kr(Env.perc(0.0008, 0.055));
+	var other = BPF.ar(WhiteNoise.ar(0.45), 1100, 0.3) * EnvGen.kr(Env.perc(0.001, 0.09));
+	var sig = ((kick * isKick) + (snare * isSnare) + (hat * isHat) + (other * isOther)).dup;
+	Out.ar(out, Sanitize.ar(LeakDC.ar(sig * env * amp)));
+	Out.ar(kickScOut, Sanitize.ar(HPF.ar(kick * isKick, 34) * env * amp));
+}).add;`;
+
 const BESPOKE_CRUSH_FX = `SynthDef(\\mcFx_TestCrush, {
 	arg bus = 0, sidechainBus = 0, amtBus = 0, paramABus = 0, paramBBus = 0;
 	var dry = In.ar(bus, 2);
@@ -176,6 +195,10 @@ E,,4 E,,4 | E,,8 |
     expect(vHybrid.ok).toBe(true);
     expect(vHybrid.nanCount).toBe(0);
 
+    const vMetalDrum = await proveCustomVoiceSynthDef({ defName: 'mcCustom_TestDubKit', scdCode: BESPOKE_DRUM_KIT, isDrum: true });
+    expect(vMetalDrum.ok).toBe(true);
+    expect(vMetalDrum.nanCount).toBe(0);
+
     const vSilent = await proveCustomVoiceSynthDef({ defName: 'mcCustom_SilentBug', scdCode: SILENT_VOICE });
     expect(vSilent.ok).toBe(false);
     expect(vSilent.reason).toMatch(/silent/i);
@@ -255,6 +278,15 @@ A,,8 | E,,8 |
     expect(scd).toContain('p[\\customFxGrp]       = Group.after(p[\\srcGrp]);');
     expect(scd).toContain('p[\\masterCustomFxGrp] = Group.after(p[\\globalFxGrp]);');
     expect(scd).toContain('Synth(\\mcCtrlRamp, [\\bus, e[\\ctrl][\\fxCustom][\\crush_v0][\\amt].index');
+    // Unused stock SynthDefs omitted; zero in-patch mastering in mcMaster; zero fake SinOsc drum layers in mcStudioDrum; zero vocal Compander squashing
+    expect(scd).not.toContain('SynthDef(\\mcTB303');
+    expect(scd).not.toContain('SynthDef(\\mcDubSiren');
+    expect(scd).not.toContain('lowCmp');
+    expect(scd).not.toContain('lowDk');
+    expect(scd).not.toContain('kPch');
+    expect(scd).not.toContain('snBd');
+    expect(scd).not.toContain('\\rust_snare');
+    expect(scd).not.toContain('\\perc_snare_orch');
 
     // Parse-compile the ENTIRE emitted .scd file in headless sclang!
     const scdPath = path.join(tmpDir, 'full_bespoke.scd');

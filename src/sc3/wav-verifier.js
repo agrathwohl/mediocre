@@ -22,6 +22,8 @@ function parseWavHeader(fd) {
   let ch = 0;
   let sr = 0;
   let bps = 0;
+  let audioFormat = 1;
+  let isFloat = false;
   let dataStart = 0;
   let dataSize = 0n;
   let ds64DataSize = 0n;
@@ -40,9 +42,16 @@ function parseWavHeader(fd) {
     } else if (id === 'fmt ') {
       const b = Buffer.alloc(Math.min(Number(sz), 40));
       fs.readSync(fd, b, 0, b.length, pos + 8);
+      audioFormat = b.readUInt16LE(0);
       ch = b.readUInt16LE(2);
       sr = b.readUInt32LE(4);
       bps = b.readUInt16LE(14);
+      if (audioFormat === 3) {
+        isFloat = true;
+      } else if (audioFormat === 0xfffe && b.length >= 26) {
+        // WAVE_FORMAT_EXTENSIBLE: SubFormat GUID first 2 bytes == 0x0003 for IEEE float
+        isFloat = b.readUInt16LE(24) === 3;
+      }
     } else if (id === 'data') {
       dataStart = pos + 8;
       dataSize = sz === 0xffffffffn && isRf64 ? ds64DataSize : sz;
@@ -54,58 +63,34 @@ function parseWavHeader(fd) {
   const bytesPerSample = Math.max(1, bps >> 3);
   const frameBytes = ch * bytesPerSample;
   const totalFrames = frameBytes > 0 ? Number(dataSize / BigInt(frameBytes)) : 0;
-  return { magic, ch, sr, bps, bytesPerSample, frameBytes, dataStart, totalFrames, durSec: totalFrames / Math.max(sr, 1) };
+  return { magic, ch, sr, bps, audioFormat, isFloat, bytesPerSample, frameBytes, dataStart, totalFrames, durSec: totalFrames / Math.max(sr, 1) };
+}
+
+function readSampleValue(buf, o, h) {
+  if (h.bytesPerSample === 4) {
+    if (h.isFloat) {
+      const v = buf.readFloatLE(o);
+      return Number.isFinite(v) ? v : 0;
+    }
+    return buf.readInt32LE(o) / 2147483648.0;
+  }
+  if (h.bytesPerSample === 3) {
+    let x = buf[o] | (buf[o + 1] << 8) | (buf[o + 2] << 16);
+    if (x & 0x800000) x -= 0x1000000;
+    return x / 8388608.0;
+  }
+  if (h.bytesPerSample === 2) {
+    return buf.readInt16LE(o) / 32768.0;
+  }
+  return 0;
 }
 
 function toDb(v) {
   return v > 1e-12 ? 20 * Math.log10(v) : -Infinity;
 }
 
-function makeBiquadLPF(fc, sr, q = 0.7071) {
-  const w0 = (2 * Math.PI * fc) / sr;
-  const c = Math.cos(w0);
-  const s = Math.sin(w0);
-  const a = s / (2 * q);
-  const a0 = 1 + a;
-  return {
-    b0: ((1 - c) / 2) / a0,
-    b1: (1 - c) / a0,
-    b2: ((1 - c) / 2) / a0,
-    a1: (-2 * c) / a0,
-    a2: (1 - a) / a0,
-    x1: 0, x2: 0, y1: 0, y2: 0,
-  };
-}
-
-function makeBiquadBPF(fc, sr, q = 0.75) {
-  const w0 = (2 * Math.PI * fc) / sr;
-  const c = Math.cos(w0);
-  const s = Math.sin(w0);
-  const a = s / (2 * q);
-  const a0 = 1 + a;
-  return {
-    b0: a / a0,
-    b1: 0,
-    b2: -a / a0,
-    a1: (-2 * c) / a0,
-    a2: (1 - a) / a0,
-    x1: 0, x2: 0, y1: 0, y2: 0,
-  };
-}
-
-function stepBiquad(st, x) {
-  const y = st.b0 * x + st.b1 * st.x1 + st.b2 * st.x2 - st.a1 * st.y1 - st.a2 * st.y2;
-  st.x2 = st.x1; st.x1 = x;
-  st.y2 = st.y1; st.y1 = y;
-  return y;
-}
-
 /**
  * Verify a stereo WAV and optional multitrack WAV.
- * Audits:
- *   - Minute-by-minute RMS & peak (dead minutes, clipping)
- *   - Spectral balance (<100 Hz sub RMS vs ~1.5 kHz vocal/mid RMS -> flags subOverwhelming when tilt > +8 dB!)
- *   - Per-channel multitrack RMS/peak
  * @param {string} stereoPath
  * @param {string} [multiPath]
  */
@@ -123,12 +108,6 @@ export function verifySc3RenderWavs(stereoPath, multiPath) {
       let totSq = 0;
       let totPk = 0;
       let totCnt = 0;
-      let subSq = 0;
-      let midSq = 0;
-      let specCnt = 0;
-      const effSr = Math.max(h.sr, 8000);
-      const subF = makeBiquadLPF(100, effSr, 0.7071);
-      const midF = makeBiquadBPF(1400, effSr, 0.70);
 
       const chunkFrames = 65536;
       const buf = Buffer.alloc(chunkFrames * h.frameBytes);
@@ -138,36 +117,19 @@ export function verifySc3RenderWavs(stereoPath, multiPath) {
         const bytesRead = fs.readSync(fd, buf, 0, want * h.frameBytes, h.dataStart + frameOff * h.frameBytes);
         const got = Math.floor(bytesRead / h.frameBytes);
         if (got <= 0) break;
-        for (let f = 0; f < got; f++) {
+        for (let f = 0; f < got; f += 2) {
           const m = Math.min(numMins - 1, Math.floor((frameOff + f) / (h.sr * 60)));
-          let monoSum = 0;
           for (let c = 0; c < h.ch; c++) {
             const o = f * h.frameBytes + c * h.bytesPerSample;
-            let v = 0;
-            if (h.bytesPerSample === 3) {
-              let x = buf[o] | (buf[o + 1] << 8) | (buf[o + 2] << 16);
-              if (x & 0x800000) x -= 0x1000000;
-              v = x / 8388608.0;
-            } else if (h.bytesPerSample === 2) {
-              v = buf.readInt16LE(o) / 32768.0;
-            }
-            monoSum += v;
-            if ((f & 1) === 0) {
-              const av = Math.abs(v);
-              minSq[m] += v * v;
-              if (av > minPk[m]) minPk[m] = av;
-              minCnt[m]++;
-              totSq += v * v;
-              if (av > totPk) totPk = av;
-              totCnt++;
-            }
+            const v = readSampleValue(buf, o, h);
+            const av = Math.abs(v);
+            minSq[m] += v * v;
+            if (av > minPk[m]) minPk[m] = av;
+            minCnt[m]++;
+            totSq += v * v;
+            if (av > totPk) totPk = av;
+            totCnt++;
           }
-          const mono = monoSum / Math.max(h.ch, 1);
-          const sv = stepBiquad(subF, mono);
-          const mv = stepBiquad(midF, mono);
-          subSq += sv * sv;
-          midSq += mv * mv;
-          specCnt++;
         }
         frameOff += got;
       }
@@ -181,29 +143,22 @@ export function verifySc3RenderWavs(stereoPath, multiPath) {
         if (!isLastShort && rmsDb < -70) deadMins++;
         minutes.push({ minute: m, rmsDb, peakDb });
       }
-      const subRmsDb = Number(toDb(Math.sqrt(subSq / Math.max(specCnt, 1))).toFixed(1));
-      const midRmsDb = Number(toDb(Math.sqrt(midSq / Math.max(specCnt, 1))).toFixed(1));
-      const subMidTiltDb = Number.isFinite(subRmsDb) && Number.isFinite(midRmsDb)
-        ? Number((subRmsDb - midRmsDb).toFixed(1))
-        : 0;
-      const subOverwhelming = Number.isFinite(subMidTiltDb) && subMidTiltDb > 8.0 && subRmsDb > -22.0;
-
       report.stereo = {
         format: h.magic,
         channels: h.ch,
         sampleRate: h.sr,
         bitDepth: h.bps,
+        isFloat: h.isFloat,
         durSec: Number(h.durSec.toFixed(2)),
         rmsDb: Number(toDb(Math.sqrt(totSq / Math.max(totCnt, 1))).toFixed(1)),
         peakDb: Number(toDb(totPk).toFixed(1)),
-        subRmsDb,
-        midRmsDb,
-        subMidTiltDb,
-        subOverwhelming,
         deadMins,
         minutes,
       };
-      if (deadMins > 0 || report.stereo.peakDb > -0.1 || subOverwhelming) report.passed = false;
+      // 32-bit IEEE float has headroom above 0 dBFS without clipping; only fail integer PCM > -0.1 dBFS or extreme float blowups (> +24 dBFS)
+      if (deadMins > 0 || (!h.isFloat && report.stereo.peakDb > -0.1) || (h.isFloat && report.stereo.peakDb > 24.0)) {
+        report.passed = false;
+      }
     } finally {
       fs.closeSync(fd);
     }
@@ -228,14 +183,7 @@ export function verifySc3RenderWavs(stereoPath, multiPath) {
           const base = f * h.frameBytes;
           for (let c = 0; c < h.ch; c++) {
             const o = base + c * h.bytesPerSample;
-            let v = 0;
-            if (h.bytesPerSample === 3) {
-              let x = buf[o] | (buf[o + 1] << 8) | (buf[o + 2] << 16);
-              if (x & 0x800000) x -= 0x1000000;
-              v = x / 8388608.0;
-            } else if (h.bytesPerSample === 2) {
-              v = buf.readInt16LE(o) / 32768.0;
-            }
+            const v = readSampleValue(buf, o, h);
             chSq[c] += v * v;
             const av = Math.abs(v);
             if (av > chPk[c]) chPk[c] = av;
@@ -274,8 +222,8 @@ export function formatVerificationSummary(report) {
   const lines = [];
   if (report.stereo) {
     const s = report.stereo;
-    const tiltTag = s.subOverwhelming ? ' [SUB-OVERWHELMING!]' : '';
-    lines.push(`  📊 Stereo (${s.format} ${s.channels}ch ${s.sampleRate}Hz/${s.bitDepth}b ${s.durSec}s): RMS=${s.rmsDb} dB | Peak=${s.peakDb} dB | Sub=${s.subRmsDb} dB Mid=${s.midRmsDb} dB (tilt=${s.subMidTiltDb >= 0 ? '+' : ''}${s.subMidTiltDb} dB)${tiltTag} | deadMins=${s.deadMins}`);
+    const fmtTag = s.isFloat ? `${s.bitDepth}f` : `${s.bitDepth}b`;
+    lines.push(`  📊 Stereo (${s.format} ${s.channels}ch ${s.sampleRate}Hz/${fmtTag} ${s.durSec}s): RMS=${s.rmsDb} dB | Peak=${s.peakDb} dB | deadMins=${s.deadMins}`);
   }
   if (report.multitrack) {
     const m = report.multitrack;

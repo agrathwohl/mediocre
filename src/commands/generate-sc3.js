@@ -299,8 +299,12 @@ export async function generateSc3ForFile(abcFilePath, options = {}) {
     await execa(scriptPath, shArgs, { stdio: 'inherit' });
 
     if (!options.liveOnly) {
-      const stWav = path.join(outDir, `${stem}-stereo-24bit-48kHz.wav`);
-      const mtWav = options.stereoOnly ? null : path.join(outDir, `${stem}-multitrack-${parsedData.numChannels}ch-24bit-48kHz.wav`);
+      const st32 = path.join(outDir, `${stem}-stereo-32f-48kHz.wav`);
+      const st24 = path.join(outDir, `${stem}-stereo-24bit-48kHz.wav`);
+      const stWav = fs.existsSync(st32) ? st32 : st24;
+      const mt32 = path.join(outDir, `${stem}-multitrack-${parsedData.numChannels}ch-32f-48kHz.wav`);
+      const mt24 = path.join(outDir, `${stem}-multitrack-${parsedData.numChannels}ch-24bit-48kHz.wav`);
+      const mtWav = options.stereoOnly ? null : (fs.existsSync(mt32) ? mt32 : mt24);
       if (fs.existsSync(stWav)) {
         verification = verifySc3RenderWavs(stWav, mtWav);
         console.log('\n' + formatVerificationSummary(verification));

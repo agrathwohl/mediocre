@@ -38,18 +38,14 @@ export function loadStudioCatalog(manifestPath = DEFAULT_STUDIO_MANIFEST) {
  */
 export const DRUM_BANKS = [
   'kick_elec',
-  'perc_bdrum',
   'kick_virt',
   'rust_kick',
   'snare_elec',
-  'rust_snare',
   'snare_mod',
-  'perc_snare_orch',
   'rim_elec',
   'clap_elec',
   'clap_studio',
   'hh_cl_elec',
-  'hh_cl_vcsl',
   'hh_op_elec',
   'hh_op_vcsl',
   'hh_pedal',
@@ -84,15 +80,15 @@ export const DRUM_BANKS = [
 export function inferGlobalMixProfile(ctx) {
   const combined = `${ctx.genre} ${ctx.classicalGenre} ${ctx.modernGenre} ${ctx.style} ${ctx.section6Text}`.toLowerCase();
 
-  if (/\b(bug|dub|dancehall|riddim|ragga|reggae|king\s*tubby|sound\s*system|goth\s*trad|steppers|dubstep)\b/.test(combined)) {
+  if (/\b(bug|dub|dancehall|riddim|ragga|reggae|king\s*tubby|sound\s*system|goth\s*trad|steppers|dubstep|king\s*midas)\b/.test(combined)) {
     return {
       fxStyle: 'dub_space',
-      masterAmp: 0.84,
-      mbSubDepth: 0.45,
-      kickDuck: 0.30,
-      subDuck: 0.45,
+      masterAmp: 0.68,
+      mbSubDepth: 0.0,
+      kickDuck: 0.0,
+      subDuck: 0.40,
       glueAmt: 0.0,
-      fxAmt: 0.68,
+      fxAmt: 0.62,
       fxDecay: 0.76,
       masterSatDrive: 1.0,
     };
@@ -100,50 +96,50 @@ export function inferGlobalMixProfile(ctx) {
   if (/\b(merzbow|noise|industrial|harsh|power\s*electronics|burial|dark\s*ambient|drone)\b/.test(combined)) {
     return {
       fxStyle: 'industrial_void',
-      masterAmp: 0.84,
-      mbSubDepth: 0.40,
-      kickDuck: 0.25,
-      subDuck: 0.40,
+      masterAmp: 0.68,
+      mbSubDepth: 0.0,
+      kickDuck: 0.0,
+      subDuck: 0.35,
       glueAmt: 0.0,
-      fxAmt: 0.58,
-      fxDecay: 0.82,
+      fxAmt: 0.54,
+      fxDecay: 0.80,
       masterSatDrive: 1.0,
     };
   }
   if (/\b(venetian\s*snares|breakcore|gabber|jungl|dnb|drum\s*and\s*bass|acid|techno|idm|aphex|squarepusher|footwork)\b/.test(combined)) {
     return {
       fxStyle: 'bayreuth_hall',
-      masterAmp: 0.84,
-      mbSubDepth: 0.42,
-      kickDuck: 0.32,
-      subDuck: 0.50,
+      masterAmp: 0.68,
+      mbSubDepth: 0.0,
+      kickDuck: 0.0,
+      subDuck: 0.42,
       glueAmt: 0.0,
-      fxAmt: 0.54,
-      fxDecay: 0.72,
+      fxAmt: 0.50,
+      fxDecay: 0.70,
       masterSatDrive: 1.0,
     };
   }
   if (/\b(wagner|mahler|bruckner|holst|strauss|verdi|shostakovich|symphon|orchestr|opera)\b/.test(combined)) {
     return {
       fxStyle: 'bayreuth_hall',
-      masterAmp: 0.86,
+      masterAmp: 0.70,
       mbSubDepth: 0.0,
       kickDuck: 0.0,
       subDuck: 0.0,
       glueAmt: 0.0,
-      fxAmt: 0.56,
-      fxDecay: 0.78,
+      fxAmt: 0.52,
+      fxDecay: 0.76,
       masterSatDrive: 1.0,
     };
   }
   return {
     fxStyle: 'chamber_room',
-    masterAmp: 0.86,
+    masterAmp: 0.70,
     mbSubDepth: 0.0,
     kickDuck: 0.0,
     subDuck: 0.0,
     glueAmt: 0.0,
-    fxAmt: 0.48,
+    fxAmt: 0.46,
     fxDecay: 0.66,
     masterSatDrive: 1.0,
   };
@@ -238,7 +234,7 @@ export function mapVoiceToSc3(voiceStat, ctx, catalogBanks = null) {
       ...base,
       archetype: 'subBass',
       bank: null,
-      trim: 0.78,
+      trim: 0.94,
       pan: 0.0,
       fxSend: 0.04,
       hpf: 26,

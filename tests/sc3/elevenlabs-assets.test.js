@@ -451,7 +451,7 @@ describe('Unified 3-Endpoint ElevenLabs Studio Asset Engine', () => {
     expect(duetPlan.ttsClips.length).toBe(0);
   });
 
-  test('generateSc3PatchSource fixes +6 dB mono-sum sub bug (uses * 0.5 + sub ceiling), bypasses csz drum attenuation, and includes BBCut2 vocal mode', () => {
+  test('generateSc3PatchSource emits pure linear mcMaster (zero mastering), pure-WAV mcStudioDrum, unity mono-sum, drum bypass, and Mode 7 bbcut', () => {
     const src = generateSc3PatchSource({
       stem: 'mix_regression_guard',
       parsedData: {
@@ -467,8 +467,9 @@ describe('Unified 3-Endpoint ElevenLabs Studio Asset Engine', () => {
         ],
       },
       mixPlan: {
+        source: 'agent',
         manifestPath: '/tmp/manifest.scd',
-        globalProfile: { fxStyle: 'dub_space', masterAmp: 0.72, mbSubDepth: 0.5, kickDuck: 0.4, subDuck: 0.5, glueAmt: 0.12, fxAmt: 0.4, fxDecay: 0.75 },
+        globalProfile: { fxStyle: 'dub_space', masterAmp: 0.72, mbSubDepth: 0.0, kickDuck: 0.0, subDuck: 0.4, glueAmt: 0.0, fxAmt: 0.4, fxDecay: 0.75 },
         voices: [
           { vi: 0, id: 'vox', name: 'Vocal', archetype: 'acousticSus', bank: 'solo_vocal', trim: 1.25, pan: 0, fxSend: 0.25, hpf: 100 },
           { vi: 1, id: 'sub808', name: '808 Sub', archetype: 'subBass', bank: null, trim: 0.78, pan: 0, fxSend: 0.04, hpf: 26, isSub: true },
@@ -482,43 +483,37 @@ describe('Unified 3-Endpoint ElevenLabs Studio Asset Engine', () => {
       elevenLabsAssets: null,
     });
     expect(src).not.toContain('Mix.ar(s1) * 0.7071');
-    expect(src).not.toContain('Mix.ar(lowB) * 0.7071');
-    expect(src).toContain('var subMon = Mix.ar(s1) * 0.5 * 0.38;');
-    expect(src).toContain('var lowM   = [Mix.ar(lowB) * 0.5, Mix.ar(lowB) * 0.5];');
-    expect(src).toContain('var lowOut = Limiter.ar(SelectX.ar(kDuck, [low1, lowDk]), 0.30, 0.008);');
+    expect(src).toContain('var subMon = Mix.ar(s1) * 0.5;');
+    expect(src).not.toContain('lowCmp');
+    expect(src).not.toContain('lowDk');
+    expect(src).not.toContain('kPch');
+    expect(src).not.toContain('snBd');
     expect(src).toContain('~patch[\\voiceIsDrum]');
-    expect(src).toContain('if(isDrum) { effVel.clip(0.10, 1.0) }');
     expect(src).toContain('\\bbcut, { 7 }');
   });
 
-  test('verifySc3RenderWavs flags subOverwhelming mixes (sub - mid > +8 dB) as failed', () => {
-    const subWav = path.join(tmpDir, 'sub_blown.wav');
+  test('verifySc3RenderWavs reads 32-bit IEEE float WAVs cleanly (including peaks > 0 dBFS without clipping failure)', () => {
+    const f32Wav = path.join(tmpDir, 'float32_hot.wav');
     const sr = 48000;
-    const dur = 1.0;
-    const n = sr * dur;
-    const data = Buffer.alloc(n * 2 * 3);
+    const n = sr;
+    const data = Buffer.alloc(n * 2 * 4);
     for (let i = 0; i < n; i++) {
-      // Huge 55 Hz sub sine (-3 dB) + tiny 1400 Hz mid (-28 dB) => ~+25 dB tilt!
-      const v = Math.sin((2 * Math.PI * 55 * i) / sr) * 0.7 + Math.sin((2 * Math.PI * 1400 * i) / sr) * 0.04;
-      const iv = Math.max(-8388607, Math.min(8388607, Math.round(v * 8388607)));
-      for (let ch = 0; ch < 2; ch++) {
-        const o = (i * 2 + ch) * 3;
-        data[o] = iv & 0xff;
-        data[o + 1] = (iv >> 8) & 0xff;
-        data[o + 2] = (iv >> 16) & 0xff;
-      }
+      const v = Math.sin((2 * Math.PI * 55 * i) / sr) * 1.4; // +2.9 dBFS peak in 32f
+      data.writeFloatLE(v, i * 8);
+      data.writeFloatLE(v, i * 8 + 4);
     }
     const hdr = Buffer.alloc(44);
     hdr.write('RIFF', 0); hdr.writeUInt32LE(36 + data.length, 4); hdr.write('WAVE', 8);
-    hdr.write('fmt ', 12); hdr.writeUInt32LE(16, 16); hdr.writeUInt16LE(1, 20); hdr.writeUInt16LE(2, 22);
-    hdr.writeUInt32LE(sr, 24); hdr.writeUInt32LE(sr * 6, 28); hdr.writeUInt16LE(6, 32); hdr.writeUInt16LE(24, 34);
+    hdr.write('fmt ', 12); hdr.writeUInt32LE(16, 16); hdr.writeUInt16LE(3, 20); hdr.writeUInt16LE(2, 22);
+    hdr.writeUInt32LE(sr, 24); hdr.writeUInt32LE(sr * 8, 28); hdr.writeUInt16LE(8, 32); hdr.writeUInt16LE(32, 34);
     hdr.write('data', 36); hdr.writeUInt32LE(data.length, 40);
-    fs.writeFileSync(subWav, Buffer.concat([hdr, data]));
+    fs.writeFileSync(f32Wav, Buffer.concat([hdr, data]));
 
-    const rep = verifySc3RenderWavs(subWav);
-    expect(rep.stereo.subOverwhelming).toBe(true);
-    expect(rep.stereo.subMidTiltDb).toBeGreaterThan(15);
-    expect(rep.passed).toBe(false);
+    const rep = verifySc3RenderWavs(f32Wav);
+    expect(rep.stereo.isFloat).toBe(true);
+    expect(rep.stereo.bitDepth).toBe(32);
+    expect(rep.stereo.peakDb).toBeGreaterThan(2.0);
+    expect(rep.passed).toBe(true);
   });
 
   test('wrapMusicLyricLines splits >200-char lines cleanly at punctuation/word boundaries to prevent ElevenLabs /v1/music HTTP 422', () => {

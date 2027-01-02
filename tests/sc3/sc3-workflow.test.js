@@ -188,11 +188,36 @@ describe('SC3 workflow backed by abc2midi-llm fork', () => {
     });
     expect(sh).toContain('MODE="play"');
     expect(sh).toContain('MT_FMT="rf64"');
+    expect(sh).toContain('-b FLOAT');
+    expect(sh).toContain('-stereo-32f-48kHz.wav');
     expect(sh).toContain('node not found');
     expect(scd).toContain('zone_onsets.scd');
     expect(scd).toContain('p[\\sinkCtrlBus]');
     expect(scd).toContain('\\free_reed');
     expect(scd).toContain('startOffsetSec');
+  });
+
+  test('preserves exact %%MIDI drummap pitches under non-C key signatures (K:Gm)', async () => {
+    const gmDrumAbc = `X:1
+T:Gm Drum Keysig Fix
+M:4/4
+L:1/8
+Q:1/4=120
+K:Gm
+%%MIDI drummap C 36
+%%MIDI drummap D 38
+%%MIDI drummap E 40
+%%MIDI drummap F 42
+%%MIDI drummap B 46
+[V:DR name="Dub Kit" clef=perc]
+%%MIDI channel 10
+C2 F2 D2 F2 | C2 B2 E2 F2 |
+`;
+    const abcPath = path.join(tmpDir, 'gm_drum_keysig.abc');
+    await fs.promises.writeFile(abcPath, gmDrumAbc, 'utf-8');
+    const data = await buildSc3DataFromAbcViaFork(abcPath);
+    const pitches = data.events.map((e) => Math.round(e.midi));
+    expect(pitches).toEqual([36, 42, 38, 42, 36, 46, 40, 42]);
   });
 
   test('preserves exact voice identity when an earlier voice is tacit and applies zero-drift timing', async () => {
@@ -347,7 +372,7 @@ E4 G4 | c4 G4 |
     expect(drums.length).toBeLessThanOrEqual(1);
   });
 
-  test('emits unity mono-sum (* 0.5), calibrated sub headroom, dense-ensemble densSc, drum backbeat bypass, and Mode 7 bbcut', async () => {
+  test('emits unity mono-sum (* 0.5), pure linear mcMaster (zero mastering), pure-WAV mcStudioDrum, drum bypass, and Mode 7 bbcut', async () => {
     const abc = `X:1
 T:Console DSP Headroom Regression Guard
 M:4/4
@@ -387,16 +412,17 @@ C,2 D,2 E,2 F,2 | C,2 D,2 E,2 F,2 |
 
     // ZERO +3 dB correlated mono-sum bugs anywhere in console!
     expect(scd).not.toMatch(/Mix\.ar\([^)]+\)\s*\*\s*0\.7071/);
-    // Dedicated sub-band ceiling + calibrated isSub RMS scaling + dense-ensemble densSc
-    expect(scd).toContain('var subMon = Mix.ar(s1) * 0.5 * 0.38;');
-    expect(scd).toContain('var densSc =');
-    expect(scd).toContain('Limiter.ar(SelectX.ar(kDuck, [low1, lowDk]), 0.30, 0.008)');
-    // Drum backbeat chord-attenuation bypass + snare/clap snap
+    // Pure linear mcMaster — ZERO multiband comp, kick self-ducking, or brickwall limiting
+    expect(scd).toContain('var subMon = Mix.ar(s1) * 0.5;');
+    expect(scd).not.toContain('lowCmp');
+    expect(scd).not.toContain('lowDk');
+    expect(scd).not.toContain('Limiter.ar');
+    // Pure-WAV mcStudioDrum — ZERO fake SinOsc/WhiteNoise drum layers or dead banks
     expect(scd).toContain('~patch[\\voiceIsDrum]');
-    expect(scd).toContain('if(isDrum) { effVel.clip(0.10, 1.0) }');
-    expect(scd).toContain('snSnap = 0.0');
+    expect(scd).not.toContain('kPch');
+    expect(scd).not.toContain('snBd');
+    expect(scd).not.toContain('\\rust_snare');
     // Mode 7 BBCut2 vocal stutter/chop
     expect(scd).toContain('\\bbcut, { 7 }, \\chop, { 7 }');
-    expect(scd).toContain('var cGate  = Demand.kr');
   });
 });
