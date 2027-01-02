@@ -156,7 +156,18 @@ if [[ "$MODE" == "nrt" && "$LIVE_ONLY" -eq 0 ]]; then
     fi
   done
 
-  NRT_TMP="$(mktemp -d "\${TMPDIR:-/tmp}/sc3_nrt_\${$}_XXXXXX")"
+  NRT_TMP_BASE=$(python3 - "$OUT_DIR" "\${TMPDIR:-/tmp}" << 'PY'
+import os, shutil, sys
+out_dir, tmp_dir = sys.argv[1], sys.argv[2]
+def free_bytes(p):
+    try:
+        return shutil.disk_usage(p).free
+    except Exception:
+        return -1
+print(out_dir if free_bytes(out_dir) > free_bytes(tmp_dir) else tmp_dir)
+PY
+)
+  NRT_TMP="$(mktemp -d "\${NRT_TMP_BASE}/.sc3_nrt_\${$}_XXXXXX")"
   trap 'rm -rf "$NRT_TMP" 2>/dev/null || true' EXIT INT TERM
   mkdir -p "$NRT_TMP/xdg"
   NRT_OSC="$NRT_TMP/\${STEM}_nrt.osc"
@@ -179,22 +190,19 @@ if [[ "$MODE" == "nrt" && "$LIVE_ONLY" -eq 0 ]]; then
     exit 1
   fi
 
-  EST_BYTES=$(python3 -c "print(int($NUM_CH) * 3 * 48000 * int($CAP_DUR))")
-  USE_CAF=0
+  # Render intermediate scratch in 32-bit float so scsynth NEVER hard-clips >0 dBFS on dense linear sums,
+  # then apply a pure-linear downward-only headroom pull (if peak > -1.0 dBFS) when quantizing to 24-bit PCM!
+  EST_BYTES=$(python3 -c "print(int($NUM_CH) * 4 * 48000 * int($CAP_DUR))")
   if [[ "$EST_BYTES" -gt 3800000000 ]]; then
-    USE_CAF=1
-    MT_RAW="$NRT_TMP/\${STEM}_mt.caf"
+    MT_RAW="$NRT_TMP/\${STEM}_mt_f32.caf"
     NRT_HDR="CAF"
-    echo "  [RF64 Guard]     Estimated multitrack ~\${EST_BYTES} bytes > 3.8GB: rendering via CAF -> RF64 WAV."
+    echo "  [RF64 Guard]     Estimated float scratch ~\${EST_BYTES} bytes > 3.8GB: rendering via CAF -> 24-bit RF64 WAV."
   else
-    MT_RAW="$OUT_MT"
-    if [[ "$STEREO_ONLY" -eq 1 ]]; then
-      MT_RAW="$NRT_TMP/\${STEM}_mt.wav"
-    fi
+    MT_RAW="$NRT_TMP/\${STEM}_mt_f32.wav"
     NRT_HDR="WAV"
   fi
 
-  scsynth -N "$NRT_OSC" _ "$MT_RAW" 48000 "$NRT_HDR" int24 \\
+  scsynth -N "$NRT_OSC" _ "$MT_RAW" 48000 "$NRT_HDR" float \\
     -o "$NUM_CH" -i 0 -a 256 -c 4096 -b 2048 -n 8192 -m 524288 -w 512 -z 128 >> "$SCLOG" 2>&1
 
   if [[ ! -s "$MT_RAW" ]]; then
@@ -203,12 +211,65 @@ if [[ "$MODE" == "nrt" && "$LIVE_ONLY" -eq 0 ]]; then
     exit 1
   fi
 
-  ffmpeg -y -hide_banner -loglevel error -i "$MT_RAW" \\
-    -af "pan=stereo|c0=c0|c1=c1" -ar 48000 -c:a pcm_s24le "$OUT_ST"
+  read -r ST_PEAK ALL_PEAK ST_GAIN MT_GAIN < <(python3 - "$MT_RAW" << 'PY'
+import math, re, subprocess, sys
+raw = sys.argv[1]
+r = subprocess.run(
+    ["ffmpeg", "-hide_banner", "-i", raw, "-af", "astats=metadata=0:reset=0", "-f", "null", "-"],
+    capture_output=True, text=True
+)
+ch1 = ch2 = overall = float("-inf")
+cur = None
+for line in r.stderr.splitlines():
+    m = re.search(r"Channel:\\s*(\\d+)", line)
+    if m:
+        cur = int(m.group(1))
+    elif "Overall" in line:
+        cur = "overall"
+    elif "Peak level dB:" in line:
+        val_s = line.split("Peak level dB:")[-1].strip()
+        val = float("-inf") if "inf" in val_s.lower() else float(val_s)
+        if cur == 1:
+            ch1 = val
+        elif cur == 2:
+            ch2 = val
+        elif cur == "overall":
+            overall = val
+st_peak = max(ch1, ch2)
+all_peak = overall
+ceiling = -1.0
+if not math.isfinite(all_peak) or all_peak <= ceiling:
+    st_gain = 0.0
+    mt_gain = 0.0
+elif math.isfinite(st_peak) and all_peak <= st_peak + 3.0:
+    g = ceiling - all_peak
+    st_gain = g
+    mt_gain = g
+else:
+    st_gain = min(0.0, ceiling - st_peak) if math.isfinite(st_peak) else 0.0
+    mt_gain = min(0.0, ceiling - all_peak)
+fmt = lambda x: f"{x:.3f}" if math.isfinite(x) else "-inf"
+print(fmt(st_peak), fmt(all_peak), f"{st_gain:.4f}", f"{mt_gain:.4f}")
+PY
+)
 
-  if [[ "$USE_CAF" -eq 1 && "$STEREO_ONLY" -eq 0 ]]; then
-    ffmpeg -y -hide_banner -loglevel error -i "$MT_RAW" \\
-      -c:a pcm_s24le -rf64 auto "$OUT_MT"
+  echo "  [24-bit Guard]   Float peaks: stereo=\${ST_PEAK} dBFS, all=\${ALL_PEAK} dBFS -> linear pull: stereo=\${ST_GAIN} dB, mt=\${MT_GAIN} dB -> pcm_s24le"
+
+  ST_FILTER="pan=stereo|c0=c0|c1=c1"
+  if [[ "$ST_GAIN" != "0.0000" && "$ST_GAIN" != "-0.0000" ]]; then
+    ST_FILTER="\${ST_FILTER},volume=\${ST_GAIN}dB"
+  fi
+  ffmpeg -y -hide_banner -loglevel error -i "$MT_RAW" \\
+    -af "$ST_FILTER" -ar 48000 -c:a pcm_s24le "$OUT_ST"
+
+  if [[ "$STEREO_ONLY" -eq 0 ]]; then
+    if [[ "$MT_GAIN" != "0.0000" && "$MT_GAIN" != "-0.0000" ]]; then
+      ffmpeg -y -hide_banner -loglevel error -i "$MT_RAW" \\
+        -af "volume=\${MT_GAIN}dB" -ar 48000 -c:a pcm_s24le -rf64 auto "$OUT_MT"
+    else
+      ffmpeg -y -hide_banner -loglevel error -i "$MT_RAW" \\
+        -ar 48000 -c:a pcm_s24le -rf64 auto "$OUT_MT"
+    fi
   fi
 
   ERRS=$(grep -ciE "ERROR:|FAILURE|channel mismatch|node not found" "$SCLOG" 2>/dev/null || true)
