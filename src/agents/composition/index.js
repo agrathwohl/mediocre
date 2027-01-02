@@ -433,7 +433,7 @@ ABC OCTAVE NOTATION (CRITICAL - DO NOT USE COMMAS):
 - Example INVALID (will cause errors): a, b, c, d, e, f, g,
 
 ${EXPRESSIVE_ABC_GUIDE}
-Lyrics: put each voice's lyric lines in that voice's 'lyrics' slot (rendered as w: lines). Voice grouping/bracketing: put it in the top-level 'score' slot (rendered as %%score).
+Lyrics & Vocal Text: for every vocal, MC, singer, chant, choir, spoken-word, or libretto voice, place all sung, chanted, toasted, or spoken words in that voice's 'lyrics' slot (rendered as note-aligned ABC w: lines underneath the music: syllables separated by spaces, "-" to split multi-syllable words across notes, "_" to hold a syllable across the next note, "*" to skip a note, and "|" to advance to the next bar). Voice grouping/bracketing: put it in the top-level 'score' slot (rendered as %%score).
 
 ${ABC2MIDI_REFERENCE}${usingFork ? '\n\n' + FORK_DIRECTIVES_REFERENCE + '\n\nThe fork directives are part of your sonic toolbox — available, not required; use them only when they serve the music. If you do use them: global directives (DYNAMICS, BREATH, GRAVITY, ENSEMBLE, SPATIAL) go as forkDirective entries in midiExtensions; per-voice directives (PNEUMA, ARTICULATE, SPECTRAL, ENSEMBLE voice, TRANSFORM, SHADOW, GHOSTTRANCE) go in each voice\'s forkDirectives array.' : ''}`,
 
@@ -493,7 +493,7 @@ ${ABC2MIDI_REFERENCE}${usingFork ? '\n\n' + FORK_DIRECTIVES_REFERENCE + '\n\nThe
           clef: z.enum(['treble', 'bass', 'alto', 'tenor', 'treble+8', 'treble-8', 'bass+8', 'bass-8', 'perc']).optional().describe('Musical clef — use "perc" for drum/percussion voices (auto-assigns MIDI channel 10)'),
           midiProgram: z.number().optional().describe('MIDI instrument 0-127 for this voice'),
           forkDirectives: z.array(z.string()).optional().describe('Per-voice abc2midi-llm fork directives without %% prefix, e.g. ["PNEUMA humanize 10", "ENSEMBLE voice -5", "ARTICULATE auto", "SPECTRAL cc 74 0.5", "TRANSFORM source 1", "SHADOW source 1"]'),
-          lyrics: z.array(z.string()).optional().describe('Lyric lines for this voice, rendered as ABC w: fields. Each string is one w: line: syllables separated by spaces, "-" splits a word across notes, "_" holds a syllable across the next note, "*" skips a note. Omit for instrumental voices.'),
+          lyrics: z.array(z.string()).optional().describe('All sung, chanted, toasted, spoken, or libretto lyric lines for vocal/MC/choir/chant voices, rendered as note-aligned ABC w: fields underneath the music. Each string is one w: line: syllables separated by spaces, "-" splits a word across notes, "_" holds a syllable across the next note, "*" skips a note, "|" advances to the next bar. Omit for instrumental voices.'),
           notes: z.union([
             z.string(),
             z.array(z.string()),
@@ -606,7 +606,7 @@ ${percSection}
   - NEVER use lowercase letters with commas (a, b, c, — INVALID)
 
 ${EXPRESSIVE_ABC_GUIDE}
-- Lyrics: add w: lines immediately under a voice's music line. Voice grouping: add a %%score directive in the header (after K:).`;
+- Lyrics & Vocal Text: for every vocal, MC, singer, chant, choir, spoken-word, or libretto voice, write all sung, chanted, toasted, or spoken words in note-aligned w: lines immediately under that voice's music lines (syllables separated by spaces, "-" splits a word across notes, "_" holds a syllable across the next note, "*" skips a note, "|" advances to the next bar). Voice grouping: add a %%score directive in the header (after K:).`;
 }
 
 const TIMING_WARNING = /time units/;
